@@ -176,7 +176,12 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
           <>
             {(ops?.bots ?? []).length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-800 p-4 text-center text-slate-500">
-                No launchd bots found. Configure prefixes via <code className="text-slate-300">JIDOKA_BOT_PREFIXES</code>.
+                {ops?.botsUnavailableReason ?? (
+                  <>
+                    No launchd (macOS) or systemd user (Linux) bots found. Configure prefixes via{" "}
+                    <code className="text-slate-300">JIDOKA_BOT_PREFIXES</code>.
+                  </>
+                )}
               </div>
             ) : (
               ops!.bots.map((b) => (
