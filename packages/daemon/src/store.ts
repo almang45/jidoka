@@ -32,6 +32,7 @@ export class DataStore {
   };
   private token = "";
   private saveTimer: NodeJS.Timeout | null = null;
+  private flushChain: Promise<void> = Promise.resolve();
 
   constructor(dataDir?: string) {
     const paths = resolveJidokaPaths(dataDir);
@@ -166,7 +167,23 @@ export class DataStore {
     }, 250);
   }
 
-  async flush(): Promise<void> {
+  /**
+   * Writes are serialized: overlapping flushes (debounced save, shutdown) share one temp path,
+   * so running them concurrently lets one rename the other's file away and fail with ENOENT.
+   * Each write serializes the state current at its turn, so a pending debounced save is redundant.
+   */
+  flush(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    const run = this.flushChain.then(() => this.writeState());
+    // A failed write rejects its own caller's promise; the chain only waits for it to settle.
+    this.flushChain = Promise.allSettled([run]).then(() => undefined);
+    return run;
+  }
+
+  private async writeState(): Promise<void> {
     const stateFile = path.join(this.dataDir, "state.json");
     const tmpFile = `${stateFile}.tmp.${process.pid}`;
     await fs.writeFile(tmpFile, JSON.stringify(this.state, null, 2), "utf8");
