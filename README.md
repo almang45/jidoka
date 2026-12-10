@@ -152,9 +152,11 @@ A workspace is `working`, `blocked` (needs you), `done`, `idle` or `error`. Wher
   rules re-judge it once; hooks take over again with the next event.
   The hook command is `JIDOKA_HOOK_COMMAND` (absolute path to the `jidoka` CLI) if set, else the
   desktop app's bundled `jidoka-cli` sidecar (`JIDOKA_CLI_PATH`, set by the Tauri shell), else the CLI
-  built next to the daemon, else `jidoka` on `PATH`. In the desktop app the daemon also links
-  `<data dir>/bin/jidoka` to the sidecar and puts that dir first on agents' `PATH`, so agents can run
-  `jidoka …` without a separate install; with none of these, or with `JIDOKA_CLAUDE_HOOKS=0`,
+  built next to the daemon, else `jidoka` on `PATH`. In the desktop app the daemon (re)links
+  `<data dir>/bin/jidoka` to the current sidecar on every start, points hooks at that link (the
+  sidecar's own path changes with AppImage mounts and app moves/updates, which would break running
+  Claude sessions) and puts that dir first on agents' `PATH`, so agents can run `jidoka …` without a
+  separate install; with none of these, or with `JIDOKA_CLAUDE_HOOKS=0`,
   Claude falls back to screen rules.
 - **Everything else (`agy`, `shell`)** — screen rules (`packages/daemon/src/agentStatus/screenRules.ts`).
   Every 3 s the daemon checks tmux panes; once one has been quiet for 2 s after new output, the bottom

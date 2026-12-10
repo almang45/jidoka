@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 import { whichBin } from "../runtime/engines.js";
-import { bundledCliPath, validateCliExecutable } from "../cliBin.js";
+import { bundledCliPath, ensureCliLink, validateCliExecutable } from "../cliBin.js";
 import { HOOK_EVENTS, type HookEventName } from "./hookPayload.js";
 
 /**
@@ -48,8 +48,11 @@ async function isFile(candidate: string): Promise<boolean> {
  * The shell-quoted command prefix that runs `jidoka`, so hooks work without the CLI on PATH:
  * JIDOKA_HOOK_COMMAND, then the desktop app's bundled sidecar (JIDOKA_CLI_PATH), then the CLI built
  * next to this daemon, then `jidoka` on PATH. Null when none exists.
+ *
+ * The sidecar is referenced through `<dataDir>/bin/jidoka`, not its own path: an AppImage mount or
+ * .app location changes across restarts and updates, while Claude sessions keep the old command.
  */
-export async function resolveHookCommand(): Promise<string | null> {
+export async function resolveHookCommand(dataDir: string): Promise<string | null> {
   const override = process.env.JIDOKA_HOOK_COMMAND?.trim();
   if (override) {
     const valid = await validateCliExecutable(override);
@@ -61,7 +64,15 @@ export async function resolveHookCommand(): Promise<string | null> {
     return valid ? shellQuote(valid) : null;
   }
   const bundled = await bundledCliPath();
-  if (bundled) return shellQuote(bundled);
+  if (bundled) {
+    const link = await ensureCliLink(dataDir, bundled);
+    if (!link) {
+      logEvent("warn", "hooks", "hook_command_unstable", {
+        reason: "using the bundled CLI path directly; hooks in running sessions break if the app moves or restarts",
+      });
+    }
+    return shellQuote(link ?? bundled);
+  }
   if (await isFile(WORKSPACE_CLI)) return `${shellQuote(process.execPath)} ${shellQuote(WORKSPACE_CLI)}`;
   const onPath = await whichBin("jidoka");
   return onPath ? shellQuote(onPath) : null;
@@ -115,7 +126,7 @@ export async function prepareClaudeHooks(dataDir: string, approvalTimeoutMs: num
     logEvent("info", "hooks", "claude_hooks_disabled", { reason: "JIDOKA_CLAUDE_HOOKS=0" });
     return null;
   }
-  const prefix = await resolveHookCommand();
+  const prefix = await resolveHookCommand(dataDir);
   if (!prefix) {
     logEvent("warn", "hooks", "claude_hooks_unavailable", {
       reason: "jidoka CLI not found; set JIDOKA_HOOK_COMMAND or put jidoka on PATH. Falling back to screen rules.",

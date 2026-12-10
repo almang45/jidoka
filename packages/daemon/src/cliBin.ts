@@ -7,6 +7,13 @@ import { errorCode, errorMessage, logEvent } from "./log.js";
 export const CLI_PATH_ENV = "JIDOKA_CLI_PATH";
 /** Directory under the data dir that holds a `jidoka` link to the bundled CLI, prepended to agents' PATH. */
 export const CLI_BIN_DIR = "bin";
+/** Name of the link inside CLI_BIN_DIR; stable across app restarts, moves and updates. */
+export const CLI_LINK_NAME = "jidoka";
+
+/** `<dataDir>/bin/jidoka`: the path hooks and agents use instead of the bundle's own (ephemeral) path. */
+export function cliLinkPath(dataDir: string): string {
+  return path.join(dataDir, CLI_BIN_DIR, CLI_LINK_NAME);
+}
 
 /**
  * Accepts only an absolute path to an executable regular file (symlinks resolved), so an env var
@@ -46,7 +53,7 @@ export async function linkCliIntoDataDir(dataDir: string, cliPath: string): Prom
   const binDir = path.join(dataDir, CLI_BIN_DIR);
   await fs.mkdir(binDir, { recursive: true, mode: 0o700 });
   await fs.chmod(binDir, 0o700);
-  const link = path.join(binDir, "jidoka");
+  const link = path.join(binDir, CLI_LINK_NAME);
   const tmp = `${link}.${process.pid}.tmp`;
   await fs.rm(tmp, { force: true });
   await fs.symlink(cliPath, tmp);
@@ -65,5 +72,30 @@ export async function prepareCliBinDir(dataDir: string): Promise<string | null> 
   } catch (err) {
     logEvent("error", "cli_bin", "cli_link_failed", { cli, error: errorMessage(err) });
     return null;
+  }
+}
+
+/**
+ * The stable `<dataDir>/bin/jidoka` link for the given CLI, (re)pointing it first unless it already
+ * targets that CLI. Null, logged, when the link cannot be made, so callers fall back to the CLI path.
+ */
+export async function ensureCliLink(dataDir: string, cliPath: string): Promise<string | null> {
+  const link = cliLinkPath(dataDir);
+  try {
+    if ((await readLinkTarget(link)) !== cliPath) await linkCliIntoDataDir(dataDir, cliPath);
+    return link;
+  } catch (err) {
+    logEvent("error", "cli_bin", "cli_link_failed", { cli: cliPath, error: errorMessage(err) });
+    return null;
+  }
+}
+
+async function readLinkTarget(link: string): Promise<string | null> {
+  try {
+    return await fs.readlink(link);
+  } catch (err) {
+    // Missing or not a symlink: the caller replaces it.
+    if (errorCode(err) === "ENOENT" || errorCode(err) === "EINVAL") return null;
+    throw err;
   }
 }
