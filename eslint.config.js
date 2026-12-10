@@ -12,7 +12,7 @@ export default tseslint.config(
       "**/*.tsbuildinfo",
       "src-tauri/**",
       ".claude/**",
-      "coverage/**",
+      "**/coverage/**",
     ],
   },
   js.configs.recommended,
