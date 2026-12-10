@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import net from "node:net";
 import path from "node:path";
-import type { Workspace } from "@jidoka/shared";
+import type { StatusExplanation, Workspace } from "@jidoka/shared";
 import { resolveCliSocketPath } from "@jidoka/shared/paths";
+import { runHook } from "./hook.js";
 
 // Same resolver as the daemon's DataStore, so both agree on JIDOKA_DATA and the XDG rules.
 const SOCKET_PATH = resolveCliSocketPath();
@@ -12,7 +13,7 @@ const REQUEST_TIMEOUT_MS = 60_000;
 function callSocket(
   cmd: string,
   args: Record<string, unknown> = {},
-  opts: { wait?: boolean } = {}
+  opts: { wait?: boolean; timeoutMs?: number } = {}
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const conn = net.createConnection(SOCKET_PATH);
@@ -27,14 +28,15 @@ function callSocket(
     };
 
     // `send --wait` blocks for a whole agent turn, so only bounded commands get a timeout.
+    const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const timer = opts.wait
       ? null
       : setTimeout(() => {
           settle(() =>
-            reject(new Error(`Timed out after ${REQUEST_TIMEOUT_MS / 1000}s waiting for the daemon (${cmd})`))
+            reject(new Error(`Timed out after ${timeoutMs / 1000}s waiting for the daemon (${cmd})`))
           );
           conn.destroy();
-        }, REQUEST_TIMEOUT_MS);
+        }, timeoutMs);
 
     conn.on("connect", () => {
       conn.write(`${JSON.stringify({ cmd, args })}\n`);
@@ -81,6 +83,7 @@ Usage:
   jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR] [prompt]
   jidoka send <target> [--wait] <message>
   jidoka read <target> [--screen] [-n N]
+  jidoka explain <target>   why a workspace has its status (hook event or screen rule, and when)
   jidoka interrupt <target>
   jidoka kill <target>
   jidoka notify <message>
@@ -88,6 +91,7 @@ Usage:
   jidoka job add <title> <instructions> [--crew ID]
   jidoka ops
   jidoka login-url          print the Web UI login URL (contains the API token)
+  jidoka hook <event>       internal: Claude Code hook entry point (reads hook JSON on stdin)
 `);
 }
 
@@ -178,6 +182,33 @@ async function main(): Promise<void> {
       for (const m of res.messages ?? []) {
         console.log(`[${m.role}] ${m.content}\n`);
       }
+    }
+    return;
+  }
+
+  if (cmd === "hook") {
+    await runHook(argv[1], callSocket);
+    return;
+  }
+
+  if (cmd === "explain") {
+    const target = argv[1];
+    if (!target) throw new Error("Missing <target>");
+    const info = (await callSocket("explain", { target })) as StatusExplanation;
+    console.log(`${info.name} (${info.workspaceId}) [${info.engine} / ${info.backend}]`);
+    console.log(`status:   ${info.status} — ${info.activity}`);
+    const src = info.source;
+    if (!src) {
+      console.log("source:   none recorded yet");
+    } else {
+      const what =
+        src.kind === "hook" ? `hook ${src.event}` : src.kind === "screen" ? `screen rule ${src.rule}` : "runtime";
+      console.log(`source:   ${what}${src.detail ? ` (${src.detail})` : ""}`);
+      console.log(`since:    ${new Date(src.at).toISOString()}`);
+    }
+    console.log(`tracking: ${info.hooksEnabled ? "Claude Code hooks" : "screen rules"}`);
+    for (const ap of info.pendingApprovals) {
+      console.log(`pending:  ${ap.toolName}: ${ap.inputSummary} (expires ${new Date(ap.expiresAt).toISOString()})`);
     }
     return;
   }

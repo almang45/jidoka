@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import type { ChatMessage, Workspace } from "@jidoka/shared";
-import { buildAgentEnv, isClaudeEngine } from "./engines.js";
+import { buildAgentEnv, claudeSettingsArgs, isClaudeEngine } from "./engines.js";
 
 export interface ChatTurnCallbacks {
   onMessage: (msg: ChatMessage) => void;
@@ -74,6 +74,8 @@ export class ChatRunner {
       socketPath: string;
       serverUrl: string;
       systemPrompt?: string;
+      /** Jidoka hook settings for `claude --settings`; absent when hooks are off. */
+      claudeSettingsPath?: string | null;
     },
     cb: ChatTurnCallbacks
   ): void {
@@ -98,6 +100,7 @@ export class ChatRunner {
       if (opts.systemPrompt) {
         args.push("--append-system-prompt", opts.systemPrompt);
       }
+      args.push(...claudeSettingsArgs(opts.claudeSettingsPath));
     } else if (workspace.engine === "agy") {
       bin = "agy";
       args = ["-p", prompt];

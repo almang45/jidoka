@@ -49,6 +49,10 @@ export interface Workspace {
   updatedAt: number;
   usage: TokenUsage;
   messages: ChatMessage[];
+  /** What set the current status (hook event, screen rule, runtime); see `jidoka explain`. */
+  statusSource?: StatusSource;
+  /** Tool permission requests waiting on a decision from the web UI; never persisted across restarts. */
+  pendingApprovals?: PendingApproval[];
 }
 
 export interface CrewPersonality {
@@ -232,6 +236,8 @@ export interface NotificationToast {
   level: "info" | "success" | "warning" | "error";
   workspaceId?: string;
   timestamp: number;
+  /** Also raise a native OS notification (browser Notification API / Tauri notification plugin). */
+  osNotify?: boolean;
 }
 
 export type ServerEvent =
@@ -243,3 +249,37 @@ export type ServerEvent =
   | { type: "schedules_updated"; schedules: ScheduledPrompt[] }
   | { type: "ops_updated"; ops: OpsSnapshot }
   | { type: "toast"; toast: NotificationToast };
+
+// ---- Agent status sources, explain and permission approvals ----
+
+/** Where a workspace status came from: a Claude Code hook, a screen rule (engines without hooks) or the runtime. */
+export type StatusSource =
+  | { kind: "hook"; event: string; detail?: string; at: number }
+  | { kind: "screen"; rule: string; detail?: string; at: number }
+  | { kind: "runtime"; detail: string; at: number };
+
+/** A tool permission request held by a Claude PermissionRequest hook until the user decides or it times out. */
+export interface PendingApproval {
+  id: string;
+  toolName: string;
+  /** Plain-text, control-character-free summary of the tool input; render as text, never as HTML. */
+  inputSummary: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+/** "always" allows the same tool (Bash: the same command) for the rest of the Claude session. */
+export type ApprovalDecision = "allow" | "always" | "deny";
+
+export interface StatusExplanation {
+  workspaceId: string;
+  name: string;
+  engine: AgentEngine;
+  backend: RuntimeBackend;
+  status: WorkspaceStatus;
+  activity: string;
+  source: StatusSource | null;
+  /** True when the engine reports state through Claude Code hooks rather than screen rules. */
+  hooksEnabled: boolean;
+  pendingApprovals: PendingApproval[];
+}

@@ -28,15 +28,16 @@ import {
 import { OpsManager } from "./ops/index.js";
 import { errorMessage, logEvent } from "./log.js";
 import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
+import { AgentStatusService, type HookReply } from "./agentStatus/statusService.js";
 import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
 
 export type EventListener = (event: ServerEvent) => void;
 
 const OPS_POLL_MS = 15_000;
+// Screen rules need a quick look after output stops; list-sessions is cheap enough for this cadence.
+const STATUS_POLL_MS = 3_000;
 
 const DEFAULT_MAX_MESSAGES = 500;
-// tmux gives no "agent busy" signal; quiet output for this long means the sent turn is done.
-const TMUX_IDLE_AFTER_MS = 30_000;
 
 function tmuxSessionNameFor(workspaceId: string): string {
   return `jd-${workspaceId.slice(-6)}`;
@@ -61,16 +62,26 @@ export class JidokaHarness {
   readonly tmux = new TmuxBackend();
   readonly chat = new ChatRunner();
   readonly ops = new OpsManager();
+  readonly agentStatus: AgentStatusService;
   private scheduler: PromptScheduler;
   private listeners = new Set<EventListener>();
   private opsCache: OpsSnapshot | null = null;
   private opsTimer: NodeJS.Timeout | null = null;
+  private statusTimer: NodeJS.Timeout | null = null;
   private stopped = false;
   private serverUrl: string;
 
   constructor(options: { dataDir?: string; serverUrl: string }) {
     this.store = new DataStore(options.dataDir);
     this.serverUrl = options.serverUrl;
+    this.agentStatus = new AgentStatusService({
+      findWorkspace: (id) => this.store.getState().workspaces.find((w) => w.id === id),
+      publish: (ws) => {
+        this.emit({ type: "workspace_updated", workspace: ws });
+        this.store.scheduleSave();
+      },
+      notify: (title, body, level, workspaceId) => this.notify(title, body, level, workspaceId, true),
+    });
     this.scheduler = new PromptScheduler(
       () => this.store.getState().schedules,
       async (sched) => {
@@ -81,12 +92,33 @@ export class JidokaHarness {
 
   async init(): Promise<void> {
     await this.store.init();
+    await this.agentStatus.prepare(this.store.dataDir);
     await killLegacyHerdrViewerSessions(this.tmux, this.store.getState().workspaces);
     this.reconcileAfterRestart();
     await this.syncExternalTerminals();
     this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
     this.scheduler.start();
     this.scheduleOpsPoll();
+    this.scheduleStatusPoll();
+  }
+
+  private scheduleStatusPoll(): void {
+    if (this.stopped) return;
+    this.statusTimer = setTimeout(() => {
+      void this.pollAgentStatus().finally(() => this.scheduleStatusPoll());
+    }, STATUS_POLL_MS);
+  }
+
+  private async pollAgentStatus(): Promise<void> {
+    try {
+      const sessions = await this.tmux.listSessions();
+      // -S 0: the visible pane only; the rules look at what the user would see right now.
+      await this.agentStatus.pollScreens(this.store.getState().workspaces, sessions, (name) =>
+        this.tmux.captureScreen(name, 0)
+      );
+    } catch (err) {
+      logEvent("error", "harness", "status_poll_failed", { error: errorMessage(err) });
+    }
   }
 
   // Self-rescheduling so a slow poll (kubectl, gcloud, find, gh) never overlaps the next one.
@@ -113,6 +145,11 @@ export class JidokaHarness {
     let changed = false;
     for (const ws of state.workspaces) {
       if (this.trimMessages(ws)) changed = true;
+      // The hook processes that were waiting on these died with the old daemon.
+      if (ws.pendingApprovals) {
+        delete ws.pendingApprovals;
+        changed = true;
+      }
       if (ws.backend === "chat" && ws.status === "working") {
         ws.status = "idle";
         ws.activity = "Interrupted (daemon restarted)";
@@ -136,6 +173,8 @@ export class JidokaHarness {
     this.stopped = true;
     this.scheduler.stop();
     if (this.opsTimer) clearTimeout(this.opsTimer);
+    if (this.statusTimer) clearTimeout(this.statusTimer);
+    this.agentStatus.stop();
     this.chat.killAll();
   }
 
@@ -158,7 +197,8 @@ export class JidokaHarness {
     title: string,
     body: string,
     level: NotificationToast["level"] = "info",
-    workspaceId?: string
+    workspaceId?: string,
+    osNotify?: boolean
   ): void {
     this.emit({
       type: "toast",
@@ -169,6 +209,7 @@ export class JidokaHarness {
         level,
         workspaceId,
         timestamp: Date.now(),
+        ...(osNotify ? { osNotify } : {}),
       },
     });
   }
@@ -214,8 +255,6 @@ export class JidokaHarness {
     const state = this.store.getState();
     const tmuxSessions = await this.tmux.listSessions();
     const tmuxByName = new Map(tmuxSessions.map((s) => [s.name, s]));
-    const now = Date.now();
-
     const touched = new Set<Workspace>();
     for (const w of state.workspaces) {
       if (w.backend === "tmux" && w.externalRef) {
@@ -224,17 +263,15 @@ export class JidokaHarness {
           const nextActivity = live.currentCommand
             ? `tmux · ${live.currentCommand}`
             : "tmux session";
-          if (w.activity !== nextActivity) {
+          // Hook activity ("Using Bash…") and a blocked reason are more useful than the foreground command.
+          if (w.activity !== nextActivity && w.statusSource?.kind !== "hook" && w.status !== "blocked") {
             w.activity = nextActivity;
-            touched.add(w);
-          }
-          if (w.status === "working" && live.activity > 0 && now - live.activity >= TMUX_IDLE_AFTER_MS) {
-            w.status = "idle";
             touched.add(w);
           }
         } else if (w.status !== "idle") {
           w.status = "idle";
           w.activity = "Session ended";
+          this.agentStatus.recordRuntime(w, "tmux session not found");
           touched.add(w);
         }
       }
@@ -306,7 +343,7 @@ export class JidokaHarness {
       await this.tmux.createSession({
         sessionName,
         cwd,
-        command: engineCommand(opts.engine),
+        command: engineCommand(opts.engine, { claudeSettingsPath: this.agentStatus.claudeSettingsPath }),
         sessionEnv: sessionEnv(agentEnv),
       });
       ws.externalRef = sessionName;
@@ -355,6 +392,7 @@ export class JidokaHarness {
       await this.tmux.sendText(ws.externalRef, formatted, true);
       ws.status = "working";
       ws.activity = "Sent to tmux";
+      this.agentStatus.recordRuntime(ws, "prompt sent to tmux");
       this.emit({ type: "workspace_updated", workspace: ws });
       return { workspace: ws };
     }
@@ -384,6 +422,7 @@ export class JidokaHarness {
           socketPath: this.store.socketPath,
           serverUrl: this.serverUrl,
           systemPrompt,
+          claudeSettingsPath: this.agentStatus.claudeSettingsPath,
         },
         {
           onMessage: (msg) => {
@@ -395,6 +434,7 @@ export class JidokaHarness {
           },
           onUpdateWorkspace: (patch) => {
             Object.assign(ws, patch);
+            if (patch.status) this.agentStatus.recordRuntime(ws, `chat turn: ${patch.activity ?? patch.status}`);
             this.emit({ type: "workspace_updated", workspace: ws });
             this.store.scheduleSave();
           },
@@ -495,6 +535,7 @@ export class JidokaHarness {
     }
     ws.status = "idle";
     ws.activity = "Interrupted";
+    this.agentStatus.recordRuntime(ws, "interrupted by user");
     ws.updatedAt = Date.now();
     this.emit({ type: "workspace_updated", workspace: ws });
     this.store.scheduleSave();
@@ -520,7 +561,7 @@ export class JidokaHarness {
     const created = await this.tmux.ensureSession({
       sessionName,
       cwd,
-      command: engineCommand(ws.engine),
+      command: engineCommand(ws.engine, { claudeSettingsPath: this.agentStatus.claudeSettingsPath }),
       sessionEnv: sessionEnv(agentEnv),
     });
     if (created || ws.externalRef !== sessionName) {
@@ -542,10 +583,22 @@ export class JidokaHarness {
     } else {
       this.chat.interrupt(ws.id);
     }
+    this.agentStatus.forget(ws.id);
     const state = this.store.getState();
     state.workspaces = state.workspaces.filter((w) => w.id !== ws.id);
     this.store.scheduleSave();
     this.emit({ type: "workspace_removed", id: ws.id });
+  }
+
+  /** Forwarded from `jidoka hook <event>`; `signal` aborts when the hook process disconnects. */
+  handleHook(args: Record<string, unknown>, signal?: AbortSignal): Promise<HookReply> {
+    return this.agentStatus.handleHook(args, signal);
+  }
+
+  explainWorkspace(idOrName: string): ReturnType<AgentStatusService["explain"]> {
+    const ws = this.findWorkspace(idOrName);
+    if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
+    return this.agentStatus.explain(ws);
   }
 
   markRead(id: string): void {

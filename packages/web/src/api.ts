@@ -1,11 +1,13 @@
 import type {
   AgentEngine,
+  ApprovalDecision,
   CrewJob,
   CrewMember,
   OpsSnapshot,
   RuntimeBackend,
   ScheduledPrompt,
   SkillEntry,
+  StatusExplanation,
   Workspace,
 } from "@jidoka/shared";
 import { UnauthorizedError, authHeaders, markAuthorized, markUnauthorized } from "./auth";
@@ -84,6 +86,15 @@ export const api = {
     req<{ ok: boolean }>(`/api/workspaces/${encodeURIComponent(id)}/mark-read`, {
       method: "POST",
     }),
+
+  explainWorkspace: (id: string) =>
+    req<StatusExplanation>(`/api/workspaces/${encodeURIComponent(id)}/explain`),
+
+  decideApproval: (workspaceId: string, approvalId: string, decision: ApprovalDecision) =>
+    req<{ ok: boolean }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/approvals/${encodeURIComponent(approvalId)}`,
+      { method: "POST", body: JSON.stringify({ decision }) }
+    ),
 
   splitTmux: (id: string, direction: "h" | "v") =>
     req<{ ok: boolean }>(`/api/workspaces/${encodeURIComponent(id)}/split`, {

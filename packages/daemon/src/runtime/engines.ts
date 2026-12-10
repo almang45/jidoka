@@ -168,15 +168,21 @@ export function buildAgentEnv(options: {
   return env;
 }
 
-export function engineCommand(engine: AgentEngine): string[] {
+/** Extra `claude` args that load Jidoka's hook settings on top of the user's own (never replacing them). */
+export function claudeSettingsArgs(settingsPath: string | null | undefined): string[] {
+  return settingsPath ? ["--settings", settingsPath] : [];
+}
+
+export function engineCommand(engine: AgentEngine, opts: { claudeSettingsPath?: string | null } = {}): string[] {
   const home = os.homedir();
   const profile = claudeProfileFromEngine(engine);
+  const settings = claudeSettingsArgs(opts.claudeSettingsPath);
   if (profile) {
-    return ["env", `CLAUDE_CONFIG_DIR=${path.join(home, `.claude-${profile}`)}`, "claude"];
+    return ["env", `CLAUDE_CONFIG_DIR=${path.join(home, `.claude-${profile}`)}`, "claude", ...settings];
   }
   switch (engine) {
     case "claude":
-      return ["claude"];
+      return ["claude", ...settings];
     case "agy":
       return ["agy"];
     case "shell":

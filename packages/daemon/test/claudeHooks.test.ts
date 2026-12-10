@@ -1,0 +1,68 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  HOOK_SETTINGS_DIR,
+  HOOK_SETTINGS_FILE,
+  buildHookSettings,
+  prepareClaudeHooks,
+  shellQuote,
+} from "../src/agentStatus/claudeHooks.js";
+import { HOOK_EVENTS } from "../src/agentStatus/hookPayload.js";
+import { engineCommand } from "../src/runtime/engines.js";
+
+describe("claude hook settings", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-hooks-"));
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it("shell-quotes paths with quotes and spaces", () => {
+    expect(shellQuote("/a b/it's")).toBe(`'/a b/it'\\''s'`);
+  });
+
+  it("registers every event, with a longer timeout for approvals", () => {
+    const settings = buildHookSettings("'/bin/jidoka'", 60_000);
+    expect(Object.keys(settings.hooks).sort()).toEqual([...HOOK_EVENTS].sort());
+    expect(settings.hooks.Stop[0]).toEqual({ hooks: [{ type: "command", command: "'/bin/jidoka' hook Stop", timeout: 10 }] });
+    expect(settings.hooks.PermissionRequest[0].matcher).toBe("*");
+    expect(settings.hooks.PermissionRequest[0].hooks[0].timeout).toBe(75);
+  });
+
+  it("writes an owner-only settings file in the data dir", async () => {
+    const cli = path.join(dir, "jidoka");
+    await fs.writeFile(cli, "#!/bin/sh\n", { mode: 0o700 });
+    vi.stubEnv("JIDOKA_HOOK_COMMAND", cli);
+
+    const file = await prepareClaudeHooks(dir, 60_000);
+
+    expect(file).toBe(path.join(dir, HOOK_SETTINGS_DIR, HOOK_SETTINGS_FILE));
+    expect((await fs.stat(file!)).mode & 0o777).toBe(0o600);
+    expect((await fs.stat(path.dirname(file!))).mode & 0o777).toBe(0o700);
+    const parsed = JSON.parse(await fs.readFile(file!, "utf8")) as { hooks: Record<string, unknown> };
+    expect(JSON.stringify(parsed.hooks.SessionStart)).toContain(`'${cli}' hook SessionStart`);
+  });
+
+  it("is disabled by JIDOKA_CLAUDE_HOOKS=0 or an unusable override", async () => {
+    vi.stubEnv("JIDOKA_CLAUDE_HOOKS", "0");
+    await expect(prepareClaudeHooks(dir, 60_000)).resolves.toBeNull();
+    vi.stubEnv("JIDOKA_CLAUDE_HOOKS", "");
+    vi.stubEnv("JIDOKA_HOOK_COMMAND", "relative/jidoka");
+    await expect(prepareClaudeHooks(dir, 60_000)).resolves.toBeNull();
+  });
+
+  it("passes --settings to claude engines only", () => {
+    const opts = { claudeSettingsPath: "/data/hooks/claude-settings.json" };
+    expect(engineCommand("claude", opts)).toEqual(["claude", "--settings", opts.claudeSettingsPath]);
+    expect(engineCommand("claude:work", opts).slice(-3)).toEqual(["claude", "--settings", opts.claudeSettingsPath]);
+    expect(engineCommand("agy", opts)).toEqual(["agy"]);
+    expect(engineCommand("claude")).toEqual(["claude"]);
+  });
+});
