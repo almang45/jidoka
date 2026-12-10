@@ -38,7 +38,14 @@ pnpm build
 pnpm start
 ```
 
-Open **http://127.0.0.1:3210** (or bind to your Tailscale address with `--bind 100.x.y.z:3210`).
+The daemon prints a one-time login URL (Jupyter-style). Open it to authenticate the Web UI:
+
+```text
+   JIDOKA_LOGIN_URL=http://127.0.0.1:3210/?token=<hex>
+```
+
+Lost it? Run `node packages/cli/dist/index.js login-url` on the daemon host. You can also bind to a
+Tailscale address with `--bind 100.x.y.z:3210`; every API and terminal request still requires the token.
 
 ## Native Desktop Apps (macOS, Windows, Linux — Tauri v2)
 
@@ -78,5 +85,24 @@ Optional `~/.config/jidoka/config.json`:
   "botPrefixes": ["actions.runner."]
 }
 ```
+
+### Security
+
+The daemon can spawn shells and agents, so the HTTP/WebSocket surface is locked down:
+
+- **Bearer token** on every `/api/*` route (`Authorization: Bearer <token>`) except `GET /api/health`,
+  which only returns `{"ok":true}`. WebSockets (`/ws/events`, `/ws/terminal/:id`) carry the token in
+  `Sec-WebSocket-Protocol: jidoka.v1, token.<token>` so it never lands in URLs or access logs.
+- The token lives in `$JIDOKA_DATA/token` (mode `0600`) and is generated on first start.
+  `JIDOKA_TOKEN` overrides it (32-256 chars of `[A-Za-z0-9._~-]`; the daemon refuses weaker values).
+- The Web UI reads `?token=` from the login URL once, keeps it in `sessionStorage` (cleared when the
+  tab closes), and strips it from the address bar. A `401` shows an "Unauthorized" screen.
+- **Origin allowlist** for CORS and WebSocket upgrades (no wildcard): the daemon's own origins, the
+  Vite dev server (`http://127.0.0.1:5173`, `http://localhost:5173`) and Tauri
+  (`tauri://localhost`, `http(s)://tauri.localhost`). Add more with
+  `JIDOKA_ALLOWED_ORIGINS=https://jidoka.example.ts.net,http://myhost:3210`.
+- Binding a non-loopback address logs a `non_loopback_bind` warning. Auth rejections are logged to
+  stderr as JSON lines (`event: "auth_rejected"`, reason, path, origin — never the token).
+- The CLI uses the `0600` Unix control socket, which is its trust boundary; it needs no token.
 
 See [AGENTS.md](AGENTS.md) for architecture details and agent development conventions.
