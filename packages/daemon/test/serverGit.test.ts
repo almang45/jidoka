@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -6,6 +5,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Checkpoint, CrewJob, RollbackResult, Workspace } from "@jidoka/shared";
+import { git, initRepo } from "./gitFixtures.js";
 
 vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/runtime/tmux.js")>()),
@@ -22,22 +22,6 @@ vi.mock("../src/ops/index.js", async () => ({
 const { startServer } = await import("../src/server.js");
 
 type Server = Awaited<ReturnType<typeof startServer>>;
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
-}
 
 function socketCommand(socketPath: string, cmd: string, args: Record<string, unknown>): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   return new Promise((resolve, reject) => {
@@ -83,7 +67,7 @@ describe("worktree & checkpoint API", { timeout: 30_000 }, () => {
     tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-srvgit-")));
     repo = path.join(tmp, "repo");
     await fs.mkdir(repo);
-    git(repo, "init", "-q", "-b", "main");
+    initRepo(repo, { branch: "main" });
     await fs.writeFile(path.join(repo, "f.txt"), "v1\n");
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "init");
@@ -128,6 +112,16 @@ describe("worktree & checkpoint API", { timeout: 30_000 }, () => {
     expect((await post(`/api/workspaces/${ws.id}/rollback`, { checkpoint: 1, force: "true" })).status).toBe(400);
     expect((await post(`/api/workspaces/${ws.id}/rollback`, { checkpoint: 9 })).status).toBe(400);
     expect((await post(`/api/workspaces/${ws.id}/checkpoints`, { label: 42 })).status).toBe(400);
+  });
+
+  it("answers 422 with the git error when a checkpoint cannot be signed", async () => {
+    const ws = (await post<Workspace>("/api/workspaces", { engine: "shell", backend: "tmux", cwd: repo })).body;
+    git(repo, "config", "commit.gpgsign", "true");
+    git(repo, "config", "gpg.program", "false");
+    const res = await post<{ error: string; code: string }>(`/api/workspaces/${ws.id}/checkpoints`, { label: "x" });
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe("checkpoint_failed");
+    expect(res.body.error).toMatch(/gpg failed to sign/);
   });
 
   it("accepts worktree on POST /api/jobs", async () => {

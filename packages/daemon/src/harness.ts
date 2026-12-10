@@ -37,9 +37,9 @@ import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
 import { AgentStatusService, type HookReply } from "./agentStatus/statusService.js";
 import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
 import { prepareCliBinDir } from "./cliBin.js";
-import { createJidokaWorktree, removeJidokaWorktree } from "./git/worktree.js";
+import { removeJidokaWorktree } from "./git/worktree.js";
 import { createCheckpoint, listCheckpoints, restoreCheckpoint } from "./git/checkpoints.js";
-import { autoCheckpoint, jidokaWorktreeRepos, releaseWorkspaceGit } from "./git/workspaceGit.js";
+import { autoCheckpoint, jidokaWorktreeRepos, prepareWorktree, releaseWorkspaceGit } from "./git/workspaceGit.js";
 
 export type EventListener = (event: ServerEvent) => void;
 
@@ -341,6 +341,8 @@ export class JidokaHarness {
     outliveParent?: boolean;
     /** Run in a fresh git worktree branched from HEAD of the repo containing cwd. */
     worktree?: boolean;
+    /** A retried job's previous worktree, reused while git still has it registered. */
+    reuseWorktree?: WorkspaceWorktree;
     /** Checkpoint taken before the initial prompt is sent (job start). */
     checkpointLabel?: string;
   }): Promise<Workspace> {
@@ -353,10 +355,12 @@ export class JidokaHarness {
       opts.name?.trim() || `${opts.engine}-${id.slice(-4)}`;
 
     let worktree: WorkspaceWorktree | undefined;
+    let worktreeCreated = false;
     if (opts.worktree) {
-      const created = await createJidokaWorktree({ cwd, name, fallbackSlug: id });
-      worktree = created.worktree;
-      cwd = created.agentCwd;
+      const prepared = await prepareWorktree({ cwd, name, fallbackSlug: id, previous: opts.reuseWorktree });
+      worktree = prepared.worktree;
+      worktreeCreated = prepared.created;
+      cwd = prepared.agentCwd;
     }
 
     const ws: Workspace = {
@@ -405,7 +409,7 @@ export class JidokaHarness {
         });
       } catch (err) {
         // Roll back the fresh (still clean) worktree so a failed launch leaves nothing behind.
-        if (worktree) await this.discardWorktree(worktree);
+        if (worktree && worktreeCreated) await this.discardWorktree(worktree);
         throw err;
       }
       ws.externalRef = sessionName;
@@ -427,7 +431,7 @@ export class JidokaHarness {
     this.store.scheduleSave();
     this.emit({ type: "workspace_updated", workspace: ws });
     if (worktree) this.refreshWorktreeBoard();
-    if (opts.checkpointLabel) await autoCheckpoint(ws, opts.checkpointLabel);
+    if (opts.checkpointLabel) await this.startCheckpoint(ws, opts.checkpointLabel);
 
     if (opts.prompt) {
       await this.sendMessage(ws.id, opts.prompt);
@@ -683,7 +687,8 @@ export class JidokaHarness {
     this.store.scheduleSave();
     this.emit({ type: "workspace_removed", id: ws.id });
 
-    const warning = await releaseWorkspaceGit(ws);
+    const worktreeInUse = Boolean(ws.worktree) && state.workspaces.some((w) => w.worktree?.path === ws.worktree?.path);
+    const warning = await releaseWorkspaceGit(ws, { worktreeInUse });
     if (warning) this.notify(`${ws.name}: worktree kept`, warning, "warning");
     if (ws.worktree) this.refreshWorktreeBoard();
     return warning;
@@ -698,6 +703,21 @@ export class JidokaHarness {
     } catch (err) {
       logEvent("error", "harness", "worktree_rollback_failed", { path: worktree.path, error: errorMessage(err) });
     }
+  }
+
+  /** A failed start checkpoint must not block the agent, but the user has to see it. */
+  private async startCheckpoint(ws: Workspace, label: string): Promise<void> {
+    const res = await autoCheckpoint(ws, label);
+    if (res.kind !== "failed") return;
+    this.appendMessage(ws, {
+      id: crypto.randomUUID(),
+      role: "system",
+      content: `Warning: start checkpoint not created, rollback to the start state is unavailable. ${res.error}`,
+      timestamp: Date.now(),
+    });
+    this.emit({ type: "workspace_updated", workspace: ws });
+    this.store.scheduleSave();
+    this.notify(`${ws.name}: checkpoint failed`, res.error.slice(0, 200), "warning", ws.id);
   }
 
   private refreshWorktreeBoard(): void {
@@ -871,6 +891,7 @@ export class JidokaHarness {
         crewId: member.id,
         jobId: job.id,
         worktree: job.worktree === true,
+        reuseWorktree: job.worktreeInfo,
         checkpointLabel: `job start: ${job.title}`,
         prompt: `Job: ${job.title}\n\nInstructions:\n${job.instructions}`,
       });
@@ -883,6 +904,7 @@ export class JidokaHarness {
       throw err;
     }
     job.workspaceId = ws.id;
+    if (ws.worktree) job.worktreeInfo = ws.worktree;
     this.store.scheduleSave();
     this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
     return job;

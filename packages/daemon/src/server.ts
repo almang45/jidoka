@@ -15,7 +15,7 @@ import { errorCode, errorMessage, logEvent } from "./log.js";
 import { ValidationError, parseBackend, parseEngine } from "./runtime/engines.js";
 import { discoverSkills } from "./ops/skills.js";
 import { WaitAbortedError, parseWaitMode, parseWaitTimeout } from "./hierarchy.js";
-import { normalizeLabel, parseCheckpointId } from "./git/checkpoints.js";
+import { CheckpointError, normalizeLabel, parseCheckpointId } from "./git/checkpoints.js";
 import {
   Authenticator,
   WS_SUBPROTOCOL,
@@ -587,6 +587,10 @@ export async function startServer(options: {
     } catch (err) {
       if (err instanceof HttpError || err instanceof ValidationError) {
         sendJson(res, err instanceof HttpError ? err.status : 400, { error: err.message });
+        return;
+      }
+      if (err instanceof CheckpointError) {
+        sendJson(res, 422, { error: err.message, code: "checkpoint_failed" });
         return;
       }
       if (err instanceof ChatBusyError) {

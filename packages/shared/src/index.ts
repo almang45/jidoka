@@ -99,6 +99,8 @@ export interface CrewJob {
   resultSummary?: string;
   /** Run the job in its own git worktree (see WorkspaceWorktree). */
   worktree?: boolean;
+  /** The worktree the job last ran in; a retry reuses it while it still exists. */
+  worktreeInfo?: WorkspaceWorktree;
   createdAt: number;
   updatedAt: number;
   usage: TokenUsage;

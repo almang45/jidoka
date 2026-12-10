@@ -1,29 +1,14 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OpsManager } from "../src/ops/index.js";
 import { createJidokaWorktree } from "../src/git/worktree.js";
-
-function git(cwd: string, ...args: string[]): void {
-  execFileSync("git", args, {
-    cwd,
-    env: {
-      ...process.env,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
-}
+import { git, initRepo } from "./gitFixtures.js";
 
 async function makeRepo(dir: string): Promise<void> {
   await fs.mkdir(dir, { recursive: true });
-  git(dir, "init", "-q", "-b", "main");
+  initRepo(dir, { branch: "main" });
   await fs.writeFile(path.join(dir, "f.txt"), "x\n");
   git(dir, "add", "-A");
   git(dir, "commit", "-q", "-m", "init");

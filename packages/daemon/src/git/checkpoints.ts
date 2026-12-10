@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Checkpoint } from "@jidoka/shared";
 import { ValidationError } from "../runtime/engines.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
-import { runGit, tryGit } from "./gitExec.js";
+import { GitCommandError, runGit, tryGit } from "./gitExec.js";
 import { ensureJidokaExcluded, requireGitTopLevel } from "./worktree.js";
 
 const REF_ROOT = "refs/jidoka/checkpoints";
@@ -12,13 +12,9 @@ const DEFAULT_MAX_CHECKPOINTS = 20;
 const MAX_LABEL_LENGTH = 200;
 // `add -A` and `checkout-index -a` walk the whole tree; give big repos room.
 const TREE_WALK_TIMEOUT_MS = 120_000;
-// Checkpoints are private snapshot objects: a fixed identity keeps them independent of user config.
-const SNAPSHOT_IDENTITY: Record<string, string> = {
-  GIT_AUTHOR_NAME: "Jidoka",
-  GIT_AUTHOR_EMAIL: "jidoka@localhost",
-  GIT_COMMITTER_NAME: "Jidoka",
-  GIT_COMMITTER_EMAIL: "jidoka@localhost",
-};
+
+/** The snapshot commit could not be written (signing or identity failure); nothing was recorded. */
+export class CheckpointError extends Error {}
 const WORKSPACE_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 export function maxCheckpointsPerWorkspace(): number {
@@ -137,12 +133,7 @@ async function createAt(top: string, prefix: string, workspaceKey: string, label
   const tree = await snapshotTree(top);
   const parent = await headCommit(top);
   const message = `${label}\n\nJidoka-Workspace: ${workspaceKey}\n`;
-  const commit = (
-    await runGit(["commit-tree", "--no-gpg-sign", ...(parent ? ["-p", parent] : []), "-m", message, tree], {
-      cwd: top,
-      env: SNAPSHOT_IDENTITY,
-    })
-  ).trim();
+  const commit = await commitSnapshot(top, workspaceKey, tree, parent, message);
 
   const existing = await listAt(top, prefix);
   const id = (existing.at(-1)?.id ?? 0) + 1;
@@ -155,6 +146,38 @@ async function createAt(top: string, prefix: string, workspaceKey: string, label
   logEvent("info", "git", "checkpoint_created", { workspaceId: workspaceKey, id, commit, label });
   await pruneAt(top, prefix, maxCheckpointsPerWorkspace());
   return created;
+}
+
+/** commit-tree ignores commit.gpgSign, so the repo's own setting is read and applied explicitly. */
+async function signingArgs(top: string): Promise<string[]> {
+  const value = await tryGit(["config", "--type=bool", "--get", "commit.gpgsign"], { cwd: top });
+  return value?.trim() === "true" ? ["-S"] : [];
+}
+
+/**
+ * Write the snapshot commit with the repo's identity and signing config. A signing failure is never
+ * retried unsigned: the caller gets a CheckpointError and no ref is created.
+ */
+async function commitSnapshot(
+  top: string,
+  workspaceKey: string,
+  tree: string,
+  parent: string | null,
+  message: string
+): Promise<string> {
+  const sign = await signingArgs(top);
+  try {
+    const out = await runGit(["commit-tree", ...sign, ...(parent ? ["-p", parent] : []), "-m", message, tree], { cwd: top });
+    return out.trim();
+  } catch (err) {
+    const detail = err instanceof GitCommandError ? err.stderr.trim() || err.message : errorMessage(err);
+    const hint =
+      sign.length > 0
+        ? " Checkpoints are signed per your git config (commit.gpgsign); the daemon needs access to your signing agent (e.g. SSH_AUTH_SOCK or gpg-agent)."
+        : "";
+    logEvent("error", "git", "checkpoint_commit_failed", { workspaceId: workspaceKey, repo: top, signed: sign.length > 0, error: detail });
+    throw new CheckpointError(`Checkpoint failed: could not write the snapshot commit: ${detail}.${hint}`);
+  }
 }
 
 async function pruneAt(top: string, prefix: string, keep: number): Promise<number> {

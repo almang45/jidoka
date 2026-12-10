@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  CheckpointError,
   createCheckpoint,
   deleteAllCheckpoints,
   listCheckpoints,
@@ -17,21 +17,7 @@ import { GitCommandError, resolveGitBin, runGit, tryGit } from "../src/git/gitEx
 import { autoCheckpoint, jidokaWorktreeRepos, releaseWorkspaceGit } from "../src/git/workspaceGit.js";
 import type { Workspace } from "@jidoka/shared";
 import { ValidationError } from "../src/runtime/engines.js";
-
-// Isolate from the developer's git config (signing, hooks, templates) so tests behave the same everywhere.
-const GIT_ENV: NodeJS.ProcessEnv = {
-  ...process.env,
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_AUTHOR_NAME: "Test",
-  GIT_AUTHOR_EMAIL: "test@example.com",
-  GIT_COMMITTER_NAME: "Test",
-  GIT_COMMITTER_EMAIL: "test@example.com",
-};
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd, env: GIT_ENV, encoding: "utf8" });
-}
+import { git, initRepo } from "./gitFixtures.js";
 
 async function write(file: string, content: string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -56,7 +42,7 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
     tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-git-")));
     repo = path.join(tmp, "repo");
     await fs.mkdir(repo);
-    git(repo, "init", "-q", "-b", "main");
+    initRepo(repo, { branch: "main" });
     await write(path.join(repo, "README.md"), "hello\n");
     await write(path.join(repo, "src", "a.txt"), "a1\n");
     await write(path.join(repo, ".gitignore"), "node_modules/\n");
@@ -141,7 +127,7 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
     it("refuses a repository without commits", async () => {
       const fresh = path.join(tmp, "empty-repo");
       await fs.mkdir(fresh);
-      git(fresh, "init", "-q");
+      initRepo(fresh);
       await expect(createJidokaWorktree({ cwd: fresh, name: "x", fallbackSlug: "x" })).rejects.toThrow(/no commits yet/);
     });
 
@@ -235,7 +221,7 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
     it("works in a repository without commits", async () => {
       const fresh = path.join(tmp, "fresh");
       await fs.mkdir(fresh);
-      git(fresh, "init", "-q");
+      initRepo(fresh);
       await write(path.join(fresh, "f.txt"), "x\n");
       const cp = await createCheckpoint(fresh, "ws-test", "initial");
       expect(git(fresh, "ls-tree", "-r", "--name-only", cp.tree).trim()).toBe("f.txt");
@@ -325,6 +311,32 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
       expect(await exists(path.join(repo, "logs", "debug.log"))).toBe(true);
     });
 
+    it("uses the repo's own identity for snapshot commits", async () => {
+      const cp = await createCheckpoint(repo, "ws-test", "who");
+      expect(git(repo, "log", "-1", "--format=%an <%ae>", cp.commit).trim()).toBe("Test <test@example.com>");
+    });
+
+    it("signs when commit.gpgsign is set and fails, without an unsigned fallback, when signing fails", async () => {
+      git(repo, "config", "commit.gpgsign", "true");
+      git(repo, "config", "gpg.program", "false");
+      const err: unknown = await createCheckpoint(repo, "ws-test", "must sign").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(CheckpointError);
+      expect((err as Error).message).toMatch(/gpg failed to sign/);
+      expect((err as Error).message).toMatch(/signing agent/);
+      expect(await listCheckpoints(repo, "ws-test")).toEqual([]);
+      expect(git(repo, "for-each-ref", "refs/jidoka/")).toBe("");
+    });
+
+    it("aborts a rollback when the pre-rollback checkpoint cannot be signed", async () => {
+      const cp = await createCheckpoint(repo, "ws-test", "good");
+      await write(path.join(repo, "src", "a.txt"), "keep me\n");
+      git(repo, "config", "commit.gpgsign", "true");
+      git(repo, "config", "gpg.program", "false");
+      await expect(restoreCheckpoint(repo, "ws-test", cp.id)).rejects.toBeInstanceOf(CheckpointError);
+      expect(await fs.readFile(path.join(repo, "src", "a.txt"), "utf8")).toBe("keep me\n");
+      expect((await listCheckpoints(repo, "ws-test")).map((c) => c.id)).toEqual([cp.id]);
+    });
+
     it("rejects an unknown checkpoint id", async () => {
       await expect(restoreCheckpoint(repo, "ws-test", 42)).rejects.toThrow(/Checkpoint 42 not found/);
     });
@@ -377,9 +389,11 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
     });
 
     it("autoCheckpoint skips non-repos and never throws", async () => {
-      expect(await autoCheckpoint(ws({ cwd: tmp }), "x")).toBeNull();
-      expect(await autoCheckpoint(ws({ id: "../bad" }), "x")).toBeNull();
-      expect(await autoCheckpoint(ws({}), "ok")).toMatchObject({ id: 1, label: "ok" });
+      expect(await autoCheckpoint(ws({ cwd: tmp }), "x")).toEqual({ kind: "skipped" });
+      const failed = await autoCheckpoint(ws({ id: "../bad" }), "x");
+      expect(failed.kind).toBe("failed");
+      const created = await autoCheckpoint(ws({}), "ok");
+      expect(created.kind === "created" && created.checkpoint.label).toBe("ok");
     });
 
     it("releaseWorkspaceGit turns git failures into a warning", async () => {

@@ -1,10 +1,10 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerEvent } from "@jidoka/shared";
 import type { MockChatRunner, MockTmuxBackend } from "./runtimeMocks.js";
+import { git, initRepo } from "./gitFixtures.js";
 
 vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/runtime/tmux.js")>()),
@@ -24,22 +24,6 @@ const { listCheckpoints } = await import("../src/git/checkpoints.js");
 
 type Harness = InstanceType<typeof JidokaHarness>;
 
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
-}
-
 describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () => {
   let tmp: string;
   let repo: string;
@@ -56,7 +40,7 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
     tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-hgit-")));
     repo = path.join(tmp, "repo");
     await fs.mkdir(repo);
-    git(repo, "init", "-q", "-b", "main");
+    initRepo(repo, { branch: "main" });
     await fs.writeFile(path.join(repo, "file.txt"), "v1\n");
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "init");
@@ -129,6 +113,49 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
     expect(chat().turns).toHaveLength(1);
     const cps = await harness.listWorkspaceCheckpoints(ws?.id ?? "");
     expect(cps.map((c) => c.label)).toEqual(["job start: Refactor"]);
+  });
+
+  it("starts a job even when its start checkpoint fails, with a visible warning", async () => {
+    git(repo, "config", "commit.gpgsign", "true");
+    git(repo, "config", "gpg.program", "false");
+    const member = await harness.hireCrew({ name: "Dev", role: "dev", engine: "claude", defaultCwd: repo });
+    const job = await harness.addJob({ title: "Signed", instructions: "x", crewId: member.id, worktree: true });
+    expect(job.status).toBe("in_progress");
+    expect(chat().turns).toHaveLength(1);
+    const ws = harness.findWorkspace(job.workspaceId ?? "");
+    expect(ws?.messages.some((m) => m.role === "system" && m.content.includes("start checkpoint not created"))).toBe(true);
+    expect(toasts().some((t) => t.level === "warning" && t.title.includes("checkpoint failed"))).toBe(true);
+    await expect(harness.checkpointWorkspace(ws?.id ?? "", "manual")).rejects.toThrow(/gpg failed to sign/);
+  });
+
+  it("reuses a retried job's worktree while it exists and recreates it once it is gone", async () => {
+    const member = await harness.hireCrew({ name: "Dev", role: "dev", engine: "claude", defaultCwd: repo });
+    const job = await harness.addJob({ title: "Retry", instructions: "x", crewId: member.id, worktree: true });
+    const first = harness.findWorkspace(job.workspaceId ?? "");
+    const wt = first?.worktree;
+    expect(wt?.branch).toBe("jidoka/dev-retry");
+    await fs.writeFile(path.join(wt?.path ?? "", "progress.txt"), "half done\n");
+    chat().turns[0].cb.onError("boom");
+    expect(job.status).toBe("failed");
+
+    await harness.startJob(job.id);
+    const second = harness.findWorkspace(job.workspaceId ?? "");
+    expect(second?.id).not.toBe(first?.id);
+    expect(second?.worktree).toEqual(wt);
+    expect(second?.cwd).toBe(wt?.path);
+    expect(await fs.readFile(path.join(wt?.path ?? "", "progress.txt"), "utf8")).toBe("half done\n");
+
+    // Removing the old workspace must not pull the worktree out from under the retry.
+    expect(await harness.removeWorkspace(first?.id ?? "")).toEqual({ ok: true });
+    expect(await fs.readFile(path.join(wt?.path ?? "", "progress.txt"), "utf8")).toBe("half done\n");
+
+    chat().turns[1].cb.onError("boom again");
+    git(repo, "worktree", "remove", "--force", wt?.path ?? "");
+    await harness.startJob(job.id);
+    const third = harness.findWorkspace(job.workspaceId ?? "");
+    expect(third?.worktree?.path).not.toBe(wt?.path);
+    expect(third?.worktree?.branch).toBe("jidoka/dev-retry-2");
+    expect(job.worktreeInfo).toEqual(third?.worktree);
   });
 
   it("refuses rollback while the agent works unless forced, then interrupts first", async () => {

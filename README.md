@@ -234,10 +234,18 @@ shows **Allow / Always / Deny** with the tool name and an input summary on the w
   excluded — through a temporary `GIT_INDEX_FILE` + `write-tree` + `commit-tree`, stored as
   `refs/jidoka/checkpoints/<workspace-id>/<n>`. HEAD, the branch, the index and the stash are never touched.
   Only the newest `JIDOKA_MAX_CHECKPOINTS` (default 20) per workspace are kept.
+- **Signing**: checkpoint commits follow the repo's own git config — `user.name`/`user.email` and, when
+  `commit.gpgsign` is true, signing via `gpg.format` and `user.signingkey`. The daemon therefore needs access to
+  your signing agent (e.g. `SSH_AUTH_SOCK` for SSH or 1Password signing, a running `gpg-agent` for GPG) in the
+  environment it was started from. If signing fails, the checkpoint fails and no ref is written; Jidoka never
+  falls back to an unsigned commit. A manual checkpoint or the pre-rollback checkpoint failing aborts that
+  operation; a failed job-start checkpoint does not block the job but shows a warning.
 - **Rollback** (`jidoka rollback <target> <n> [--force]`, or the UI with a confirmation dialog) refuses while
   the agent is working unless forced (then it interrupts the agent first), saves the current state as a
   `pre-rollback` checkpoint, deletes files added since checkpoint `n` and restores its files. HEAD and the
   branch stay where they are; undo by rolling back to the pre-rollback checkpoint.
+- **Retries**: retrying a worktree job reuses the job's previous worktree (and its work in progress) while git
+  still lists it; only if it is gone is a new one created.
 - **Cleanup**: removing a workspace removes its worktree only when `git status` is clean (the `jidoka/<slug>`
   branch is deleted too if it gained no commits). A dirty worktree and its checkpoints are kept and a warning
   is shown. Checkpoint refs of other removed workspaces are deleted.

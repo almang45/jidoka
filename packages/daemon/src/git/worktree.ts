@@ -122,13 +122,36 @@ export async function createJidokaWorktree(opts: {
     timeoutMs: WORKTREE_ADD_TIMEOUT_MS,
   });
 
-  // Keep the caller's sub-directory so `--cwd repo/packages/x` lands in the same place inside the worktree.
-  const rel = path.relative(top, await fs.realpath(opts.cwd));
-  const sub = rel && !rel.startsWith("..") ? path.join(wtPath, rel) : wtPath;
-  const agentCwd = (await pathExists(sub)) ? sub : wtPath;
-
+  const worktree: WorkspaceWorktree = { repoRoot: top, path: wtPath, branch, baseCommit };
   logEvent("info", "git", "worktree_created", { repo: top, path: wtPath, branch, baseCommit });
-  return { worktree: { repoRoot: top, path: wtPath, branch, baseCommit }, agentCwd };
+  return { worktree, agentCwd: await agentCwdIn(worktree, opts.cwd) };
+}
+
+/** The caller's sub-directory inside the worktree, so `--cwd repo/packages/x` lands in the same place. */
+export async function agentCwdIn(wt: WorkspaceWorktree, cwd: string): Promise<string> {
+  let real = cwd;
+  try {
+    real = await fs.realpath(cwd);
+  } catch (err) {
+    if (errorCode(err) !== "ENOENT") throw err;
+  }
+  const rel = path.relative(wt.repoRoot, real);
+  const sub = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? path.join(wt.path, rel) : wt.path;
+  return (await pathExists(sub)) ? sub : wt.path;
+}
+
+/** True when the worktree directory exists and git still lists it for its repo. */
+export async function isRegisteredWorktree(wt: WorkspaceWorktree): Promise<boolean> {
+  if (!(await pathExists(wt.repoRoot)) || !(await pathExists(wt.path))) return false;
+  const listing = await tryGit(["worktree", "list", "--porcelain"], { cwd: wt.repoRoot });
+  if (!listing) return false;
+  const target = await fs.realpath(wt.path);
+  for (const line of listing.split("\n")) {
+    if (!line.startsWith("worktree ")) continue;
+    const listed = line.slice("worktree ".length);
+    if (listed === wt.path || listed === target) return true;
+  }
+  return false;
 }
 
 export interface WorktreeCleanupResult {
