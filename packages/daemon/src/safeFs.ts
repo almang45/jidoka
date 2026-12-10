@@ -1,6 +1,7 @@
+import crypto from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
-import { errorCode } from "./log.js";
+import { errorCode, errorMessage, logEvent } from "./log.js";
 
 export interface BoundedRead {
   text: string;
@@ -33,5 +34,23 @@ export async function readRegularFile(file: string, maxBytes: number): Promise<B
     return { text: buf.subarray(0, bytesRead).toString("utf8"), size: stat.size, mtimeMs: stat.mtimeMs };
   } finally {
     await handle.close();
+  }
+}
+
+/**
+ * Writes via a temp file and rename so readers never see a partial file. The temp name is unique per
+ * call: concurrent writers to the same path would otherwise rename each other's temp file away.
+ */
+export async function writeFileAtomic(file: string, content: string, opts: { mode?: number } = {}): Promise<void> {
+  const tmp = `${file}.tmp.${process.pid}.${crypto.randomUUID()}`;
+  try {
+    // "wx": a leftover or planted file at the temp path is never followed or truncated.
+    await fs.writeFile(tmp, content, { encoding: "utf8", mode: opts.mode ?? 0o666, flag: "wx" });
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.rm(tmp, { force: true }).catch((cleanupErr: unknown) => {
+      logEvent("warn", "safe-fs", "atomic_write_tmp_cleanup_failed", { file, error: errorMessage(cleanupErr) });
+    });
+    throw err;
   }
 }

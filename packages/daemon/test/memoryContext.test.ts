@@ -84,6 +84,27 @@ describe("MemoryStore", () => {
     expect(lines).toHaveLength(20);
   });
 
+  it("never lets a first-read seed overwrite a concurrent write or append", async () => {
+    const [, written] = await Promise.all([store.read("USER"), store.write("USER", "# U\n- written\n")]);
+    expect(written.content).toBe("# U\n- written\n");
+    expect((await store.read("USER")).content).toBe("# U\n- written\n");
+
+    await Promise.all([store.read("MEMORY"), store.append("MEMORY", "kept"), store.read("MEMORY")]);
+    const content = (await store.read("MEMORY")).content;
+    expect(content).toContain("# Shared Memory");
+    expect(content).toContain("- kept");
+  });
+
+  it("keeps a file created by hand between the missing read and the seed", async () => {
+    const real = fs.writeFile.bind(fs);
+    const spy = vi.spyOn(fs, "writeFile").mockImplementationOnce(async (file, data, opts) => {
+      await real(store.pathFor("USER"), "# Hand made\n");
+      return real(file, data, opts);
+    });
+    expect((await store.read("USER")).content).toBe("# Hand made\n");
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
   it("truncates hand-edited oversize files for injection only", async () => {
     await fs.writeFile(store.pathFor("MEMORY"), "y".repeat(MEMORY_LIMIT_BYTES * 2));
     expect(Buffer.byteLength(await store.readForInjection("MEMORY"))).toBe(MEMORY_LIMIT_BYTES);

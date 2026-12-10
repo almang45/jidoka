@@ -4,6 +4,7 @@ import type { AgentEngine, CrewMember, RoleTemplate } from "@jidoka/shared";
 import { isClaudeEngine } from "./runtime/engines.js";
 import { MEMORY_LIMIT_BYTES, truncateUtf8 } from "./memory.js";
 import { errorCode } from "./log.js";
+import { writeFileAtomic } from "./safeFs.js";
 
 /** Crew memory files are free-form and unbounded on disk; only their head is injected. */
 export const CREW_MEMORY_INJECT_BYTES = 4 * 1024;
@@ -91,9 +92,7 @@ export class ContextFiles {
   async write(workspaceId: string, context: string): Promise<string> {
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
     const file = this.pathFor(workspaceId);
-    const tmp = `${file}.tmp.${process.pid}`;
-    await fs.writeFile(tmp, context, { encoding: "utf8", mode: 0o600 });
-    await fs.rename(tmp, file);
+    await writeFileAtomic(file, context, { mode: 0o600 });
     return file;
   }
 

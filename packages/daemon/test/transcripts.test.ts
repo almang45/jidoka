@@ -146,4 +146,33 @@ describe("TranscriptStore", () => {
     expect(entries).toHaveLength(TRANSCRIPT_MAX_FILES);
     expect(entries).toContain("ws-new.txt");
   });
+
+  it("tolerates concurrent saves and prunes over the same files", async () => {
+    await fs.mkdir(store.dir, { recursive: true });
+    const old = new Date(Date.now() - 60_000);
+    for (let i = 0; i < TRANSCRIPT_MAX_FILES; i++) {
+      const f = path.join(store.dir, `ws-${i}.txt`);
+      await fs.writeFile(f, "x");
+      await fs.utimes(f, old, old);
+    }
+    await Promise.all(
+      Array.from({ length: 5 }, (_, i) => store.save({ id: `ws-new-${i}`, name: "n" }, "chat", `fresh ${i}`))
+    );
+    await Promise.all([store.prune(), store.prune()]);
+    const entries = await fs.readdir(store.dir);
+    expect(entries).toHaveLength(TRANSCRIPT_MAX_FILES);
+    expect(entries.filter((e) => e.startsWith("ws-new-"))).toHaveLength(5);
+  });
+
+  it("skips files that vanish while pruning", async () => {
+    await fs.mkdir(store.dir, { recursive: true });
+    for (let i = 0; i <= TRANSCRIPT_MAX_FILES; i++) await fs.writeFile(path.join(store.dir, `ws-${i}.txt`), "x");
+    const realUnlink = fs.unlink.bind(fs);
+    vi.spyOn(fs, "unlink").mockImplementation(async (file) => {
+      await realUnlink(file);
+      return realUnlink(file);
+    });
+    await expect(store.prune()).resolves.toBeUndefined();
+    expect(await fs.readdir(store.dir)).toHaveLength(TRANSCRIPT_MAX_FILES);
+  });
 });

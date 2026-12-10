@@ -3,7 +3,7 @@ import path from "node:path";
 import type { ChatMessage, TranscriptSearchHit, Workspace } from "@jidoka/shared";
 import { ValidationError } from "./runtime/engines.js";
 import { errorCode, errorMessage, logEvent } from "./log.js";
-import { readRegularFile } from "./safeFs.js";
+import { readRegularFile, writeFileAtomic } from "./safeFs.js";
 
 export const TRANSCRIPT_MAX_BYTES = 256 * 1024;
 /** Oldest transcripts beyond this are pruned so the directory (and every search) stays bounded. */
@@ -96,8 +96,31 @@ function parseHeader(line: string): Header | null {
   }
 }
 
+/** A file removed by hand or by a workspace kill meanwhile is simply skipped. */
+async function statMtime(file: string): Promise<number | null> {
+  try {
+    return (await fs.stat(file)).mtimeMs;
+  } catch (err) {
+    if (errorCode(err) === "ENOENT") return null;
+    throw err;
+  }
+}
+
+async function unlinkIfPresent(file: string): Promise<boolean> {
+  try {
+    await fs.unlink(file);
+    return true;
+  } catch (err) {
+    if (errorCode(err) === "ENOENT") return false;
+    throw err;
+  }
+}
+
 /** Persists transcripts as `<dir>/<workspaceId>.txt` (JSON header line, then plain text). */
 export class TranscriptStore {
+  // Saves from several workspaces can finish together; one prune at a time keeps their deletes apart.
+  private pruneChain: Promise<unknown> = Promise.resolve();
+
   constructor(readonly dir: string) {}
 
   fileFor(workspaceId: string): string {
@@ -113,25 +136,34 @@ export class TranscriptStore {
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
     const header: Header = { workspaceId: ws.id, name: ws.name, source, savedAt: Date.now() };
     const file = this.fileFor(ws.id);
-    const tmp = `${file}.tmp.${process.pid}`;
-    await fs.writeFile(tmp, `${HEADER_PREFIX}${JSON.stringify(header)}\n${body}\n`, { encoding: "utf8", mode: 0o600 });
-    await fs.rename(tmp, file);
+    await writeFileAtomic(file, `${HEADER_PREFIX}${JSON.stringify(header)}\n${body}\n`, { mode: 0o600 });
     await this.prune();
     return file;
   }
 
+  /** Serialized so concurrent saves never race each other's deletes. */
+  prune(): Promise<void> {
+    const run = this.pruneChain.then(() => this.pruneOnce());
+    // The chain only orders prunes; each caller still sees its own failure.
+    this.pruneChain = Promise.allSettled([run]);
+    return run;
+  }
+
   /** Drops the oldest files beyond TRANSCRIPT_MAX_FILES. */
-  private async prune(): Promise<void> {
+  private async pruneOnce(): Promise<void> {
     const entries = (await fs.readdir(this.dir)).filter((e) => FILE_PATTERN.test(e));
     if (entries.length <= TRANSCRIPT_MAX_FILES) return;
-    const stats = await Promise.all(
-      entries.map(async (e) => ({ e, mtime: (await fs.stat(path.join(this.dir, e))).mtimeMs }))
-    );
-    stats.sort((a, b) => a.mtime - b.mtime);
-    for (const { e } of stats.slice(0, stats.length - TRANSCRIPT_MAX_FILES)) {
-      await fs.unlink(path.join(this.dir, e));
+    const stats: { e: string; mtime: number }[] = [];
+    for (const e of entries) {
+      const mtime = await statMtime(path.join(this.dir, e));
+      if (mtime !== null) stats.push({ e, mtime });
     }
-    logEvent("info", "transcripts", "transcripts_pruned", { removed: stats.length - TRANSCRIPT_MAX_FILES });
+    stats.sort((a, b) => a.mtime - b.mtime);
+    let removed = 0;
+    for (const { e } of stats.slice(0, Math.max(0, stats.length - TRANSCRIPT_MAX_FILES))) {
+      if (await unlinkIfPresent(path.join(this.dir, e))) removed++;
+    }
+    if (removed > 0) logEvent("info", "transcripts", "transcripts_pruned", { removed });
   }
 
   async loadDocs(): Promise<TranscriptDoc[]> {

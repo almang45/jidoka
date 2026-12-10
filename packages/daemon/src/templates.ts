@@ -3,7 +3,7 @@ import path from "node:path";
 import type { CrewPersonality, RoleTemplate } from "@jidoka/shared";
 import { ValidationError, parseEngine } from "./runtime/engines.js";
 import { errorCode, logEvent } from "./log.js";
-import { readRegularFile } from "./safeFs.js";
+import { readRegularFile, writeFileAtomic } from "./safeFs.js";
 
 // The slug is the file name, so it is restricted to a path-safe subset.
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -393,9 +393,7 @@ export class TemplateStore {
     } else {
       // Existence only, not validity: an update is how a malformed hand-edited file gets fixed.
       if (!(await exists(file))) throw new TemplateNotFoundError(slug);
-      const tmp = `${file}.tmp.${process.pid}`;
-      await fs.writeFile(tmp, text, "utf8");
-      await fs.rename(tmp, file);
+      await writeFileAtomic(file, text);
     }
     logEvent("info", "templates", opts.create ? "template_created" : "template_updated", { slug });
     return template;

@@ -1,9 +1,9 @@
-import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { MemoryFile, MemoryKind } from "@jidoka/shared";
 import { ValidationError } from "./runtime/engines.js";
 import { errorCode, logEvent } from "./log.js";
+import { writeFileAtomic } from "./safeFs.js";
 
 /** Each file is injected into every agent's context, so it stays small and curated. */
 export const MEMORY_LIMIT_BYTES = 8 * 1024;
@@ -91,18 +91,39 @@ export class MemoryStore {
     return path.join(this.dir, FILE_NAMES[kind]);
   }
 
+  /** Reads outside the write queue; only a missing file joins the queue, to be seeded. */
   private async readRaw(kind: MemoryKind): Promise<string> {
+    const content = await this.tryRead(kind);
+    if (content !== null) return content;
+    return await this.serialize(kind, () => this.readOrSeed(kind));
+  }
+
+  private async tryRead(kind: MemoryKind): Promise<string | null> {
     try {
       return await fs.readFile(this.pathFor(kind), "utf8");
     } catch (err) {
       if (errorCode(err) !== "ENOENT") throw err;
-      await this.writeAtomic(kind, SEED[kind]);
-      return SEED[kind];
+      return null;
     }
   }
 
-  async read(kind: MemoryKind): Promise<MemoryFile> {
-    const content = await this.readRaw(kind);
+  /** Must run inside serialize(): the seed is created only if absent, so it never clobbers a write. */
+  private async readOrSeed(kind: MemoryKind): Promise<string> {
+    const existing = await this.tryRead(kind);
+    if (existing !== null) return existing;
+    await fs.mkdir(this.dir, { recursive: true });
+    try {
+      await fs.writeFile(this.pathFor(kind), SEED[kind], { encoding: "utf8", flag: "wx" });
+      logEvent("info", "memory", "memory_seeded", { kind });
+      return SEED[kind];
+    } catch (err) {
+      // Created by hand (edit-path) since the read above: keep that content.
+      if (errorCode(err) !== "EEXIST") throw err;
+      return await fs.readFile(this.pathFor(kind), "utf8");
+    }
+  }
+
+  private toFile(kind: MemoryKind, content: string): MemoryFile {
     return {
       kind,
       path: this.pathFor(kind),
@@ -110,6 +131,10 @@ export class MemoryStore {
       bytes: byteLength(content),
       limitBytes: MEMORY_LIMIT_BYTES,
     };
+  }
+
+  async read(kind: MemoryKind): Promise<MemoryFile> {
+    return this.toFile(kind, await this.readRaw(kind));
   }
 
   /** Content as injected into agents: hand edits via edit-path can exceed the cap, so it is enforced here too. */
@@ -129,17 +154,18 @@ export class MemoryStore {
     return await this.serialize(kind, async () => {
       await this.writeAtomic(kind, valid);
       logEvent("info", "memory", "memory_written", { kind, bytes: byteLength(valid) });
-      return this.read(kind);
+      // Built from what was written: re-reading here could re-enter the queue and deadlock.
+      return this.toFile(kind, valid);
     });
   }
 
   async append(kind: MemoryKind, text: unknown, source?: string): Promise<MemoryFile> {
     const entry = normalizeMemoryEntry(text);
     return await this.serialize(kind, async () => {
-      const next = appendMemoryEntry(await this.readRaw(kind), entry);
+      const next = appendMemoryEntry(await this.readOrSeed(kind), entry);
       await this.writeAtomic(kind, next);
       logEvent("info", "memory", "memory_appended", { kind, bytes: byteLength(next), source: source ?? null });
-      return this.read(kind);
+      return this.toFile(kind, next);
     });
   }
 
@@ -152,10 +178,6 @@ export class MemoryStore {
 
   private async writeAtomic(kind: MemoryKind, content: string): Promise<void> {
     await fs.mkdir(this.dir, { recursive: true });
-    const file = this.pathFor(kind);
-    // Unique per write: a first-read seed may run beside a queued write to the same file.
-    const tmp = `${file}.tmp.${process.pid}.${crypto.randomUUID()}`;
-    await fs.writeFile(tmp, content, "utf8");
-    await fs.rename(tmp, file);
+    await writeFileAtomic(this.pathFor(kind), content);
   }
 }

@@ -7,6 +7,7 @@ import { assertValidToken } from "./auth.js";
 import { logEvent } from "./log.js";
 import { migrateLegacyState, migrationChanged } from "./stateMigration.js";
 import { normalizeHierarchy } from "./hierarchy.js";
+import { writeFileAtomic } from "./safeFs.js";
 import type {
   CrewJob,
   CrewMember,
@@ -174,8 +175,8 @@ export class DataStore {
   }
 
   /**
-   * Writes are serialized: overlapping flushes (debounced save, shutdown) share one temp path,
-   * so running them concurrently lets one rename the other's file away and fail with ENOENT.
+   * Writes are serialized so overlapping flushes (debounced save, shutdown) land in call order and an
+   * older snapshot can never rename over a newer one.
    * Each write serializes the state current at its turn, so a pending debounced save is redundant.
    */
   flush(): Promise<void> {
@@ -191,8 +192,6 @@ export class DataStore {
 
   private async writeState(): Promise<void> {
     const stateFile = path.join(this.dataDir, "state.json");
-    const tmpFile = `${stateFile}.tmp.${process.pid}`;
-    await fs.writeFile(tmpFile, JSON.stringify(this.state, null, 2), "utf8");
-    await fs.rename(tmpFile, stateFile);
+    await writeFileAtomic(stateFile, JSON.stringify(this.state, null, 2));
   }
 }
