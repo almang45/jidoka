@@ -194,11 +194,16 @@ describe("git edge cases", { timeout: 60_000 }, () => {
 
   it("sees a same-size edit made in the index's last timestamp tick (racy-git)", async () => {
     git(repo, "config", "core.trustctime", "false");
-    const file = path.join(repo, "src", "a.txt");
-    const { mtime } = await fs.stat(file);
     // Same size, same mtime as the index entry, and the index written in that same tick: only a racy check catches it.
-    await fs.writeFile(file, "zz\n", "utf8");
-    await fs.utimes(file, mtime, mtime);
+    const handle = await fs.open(path.join(repo, "src", "a.txt"), "r+");
+    let mtime: Date;
+    try {
+      mtime = (await handle.stat()).mtime;
+      await handle.write("zz\n", 0, "utf8");
+      await handle.utimes(mtime, mtime);
+    } finally {
+      await handle.close();
+    }
     await fs.utimes(path.join(repo, ".git", "index"), mtime, mtime);
     const cp = await createCheckpoint(repo, "ws-test", "racy");
     expect(git(repo, "show", `${cp.tree}:src/a.txt`)).toBe("zz\n");
