@@ -3,6 +3,33 @@
   "version": "0.1.0",
   "private": true,
   "description": "Unified AI Agent Harness combining Hermes Agent, Herdr, Claude CLI, Antigravity CLI, Tmux, and Cmux — inspired by havban/awak",
+  "keywords": [
+    "ai-agents",
+    "agent-harness",
+    "claude",
+    "claude-code",
+    "multi-agent",
+    "tmux",
+    "terminal",
+    "xterm",
+    "tauri",
+    "cli",
+    "developer-tools"
+  ],
+  "license": "MIT",
+  "author": "Alfonsus Manggala N Subiakto",
+  "homepage": "https://github.com/almang45/jidoka#readme",
+  "bugs": {
+    "url": "https://github.com/almang45/jidoka/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/almang45/jidoka.git"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "type": "module",
   "scripts": {
     "dev": "pnpm --parallel --filter @jidoka/daemon --filter @jidoka/web dev",

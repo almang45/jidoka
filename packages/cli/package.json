@@ -1,6 +1,24 @@
 {
   "name": "@jidoka/cli",
   "version": "0.1.0",
+  "description": "Jidoka inter-agent CLI talking to the daemon over its Unix control socket",
+  "keywords": [
+    "jidoka",
+    "cli",
+    "ai-agents",
+    "multi-agent"
+  ],
+  "license": "MIT",
+  "author": "Alfonsus Manggala N Subiakto",
+  "homepage": "https://github.com/almang45/jidoka#readme",
+  "bugs": {
+    "url": "https://github.com/almang45/jidoka/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/almang45/jidoka.git",
+    "directory": "packages/cli"
+  },
   "type": "module",
   "bin": {
     "jidoka": "./dist/index.js"

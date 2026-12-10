@@ -1,6 +1,23 @@
 {
   "name": "@jidoka/shared",
   "version": "0.1.0",
+  "description": "Jidoka shared TypeScript protocol, domain types and data-dir path rules",
+  "keywords": [
+    "jidoka",
+    "types",
+    "protocol"
+  ],
+  "license": "MIT",
+  "author": "Alfonsus Manggala N Subiakto",
+  "homepage": "https://github.com/almang45/jidoka#readme",
+  "bugs": {
+    "url": "https://github.com/almang45/jidoka/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/almang45/jidoka.git",
+    "directory": "packages/shared"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

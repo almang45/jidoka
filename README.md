@@ -177,3 +177,7 @@ The daemon can spawn shells and agents, so the HTTP/WebSocket surface is locked 
 - The CLI uses the `0600` Unix control socket, which is its trust boundary; it needs no token.
 
 See [AGENTS.md](AGENTS.md) for architecture details and agent development conventions.
+
+## License
+
+[MIT](LICENSE) © Alfonsus Manggala N Subiakto
