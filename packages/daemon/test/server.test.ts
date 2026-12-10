@@ -67,6 +67,21 @@ describe("server error mapping", () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
+  it("CORS preflight from an allowed origin permits PUT (memory and template saves)", async () => {
+    const res = await fetch(`${baseUrl}/api/memory/MEMORY`, {
+      method: "OPTIONS",
+      headers: {
+        origin: "http://localhost:5173",
+        "access-control-request-method": "PUT",
+        "access-control-request-headers": "authorization, content-type",
+      },
+    });
+    expect(res.status).toBe(204);
+    expect(res.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+    const methods = (res.headers.get("access-control-allow-methods") ?? "").split(",").map((m) => m.trim());
+    expect(methods).toContain("PUT");
+  });
+
   it.each([
     ["5- * * * *", /minute field has invalid value "5-"/],
     ["0 0 30 2 *", /never fires/],
