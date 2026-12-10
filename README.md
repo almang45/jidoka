@@ -66,32 +66,6 @@ Windows is not supported: terminals and agent sessions run on tmux (>= 3.2, cont
 - `.AppImage`: `chmod +x Jidoka_<version>_*.AppImage && ./Jidoka_<version>_*.AppImage`. It needs FUSE 2: install `libfuse2t64` on Ubuntu 24.04+ (`libfuse2` on older releases), or run it with `--appimage-extract-and-run`. Install `tmux` 3.2 or newer yourself (`tmux -V`), because the AppImage cannot pull in system packages. In-app updates apply to the AppImage.
 - Both need the WebKitGTK 4.1 runtime (`libwebkit2gtk-4.1-0`), which ships with current GNOME/KDE desktops.
 
-### Release configuration
-
-| Name | Kind | Required | Purpose |
-| --- | --- | --- | --- |
-| `TAURI_UPDATER_PUBKEY` | Actions **variable** | Yes | Updater public key (contents of the `.pub` file), injected into `plugins.updater.pubkey` at build time |
-| `TAURI_SIGNING_PRIVATE_KEY` | Actions **secret** | Yes | Updater private key used to sign the update bundle |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Actions secret | If the key has a password | Password for the private key |
-| `APPLE_CERTIFICATE` | Actions secret | No | Base64 of the Developer ID Application `.p12` |
-| `APPLE_CERTIFICATE_PASSWORD` | Actions secret | With `APPLE_CERTIFICATE` | `.p12` export password |
-| `APPLE_SIGNING_IDENTITY` | Actions secret | No | e.g. `Developer ID Application: <Name> (<TEAMID>)` |
-| `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` | Actions secrets | No (all three together) | Notarization (Apple ID, app-specific password, team ID) |
-
-The release workflow fails fast if the updater variable or secret is missing. Apple signing is optional: **unsigned or un-notarized builds are blocked by Gatekeeper** on first launch (right-click → Open, or `xattr -dr com.apple.quarantine /Applications/Jidoka.app`).
-
-Generate the updater key pair once and keep the private key out of the repo:
-
-```bash
-pnpm dlx @tauri-apps/cli@2.13.0 signer generate -w ~/.tauri/jidoka.key
-# (equivalent to `pnpm tauri signer generate -w ~/.tauri/jidoka.key` once @tauri-apps/cli is a devDependency)
-gh variable set TAURI_UPDATER_PUBKEY < ~/.tauri/jidoka.key.pub
-gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/jidoka.key
-gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # only if you set a password
-```
-
-Losing the private key means existing installs can no longer auto-update; back it up in your password manager.
-
 ### Cutting a release
 
 1. Bump `version` in `src-tauri/tauri.conf.json` (and `src-tauri/Cargo.toml`) and merge to `main`.
