@@ -4,16 +4,44 @@ import os from "node:os";
 import path from "node:path";
 import type { Workspace } from "@jidoka/shared";
 
-const SOCKET_PATH =
-  process.env.JIDOKA_SOCKET ||
-  (process.platform === "win32"
-    ? "\\\\.\\pipe\\jidoka"
-    : path.join(os.homedir(), ".local", "share", "jidoka", "jidoka.sock"));
+// Must mirror the daemon's DataStore: data dir from JIDOKA_DATA, socket inside it (named pipe on Windows).
+function resolveSocketPath(): string {
+  if (process.env.JIDOKA_SOCKET) return process.env.JIDOKA_SOCKET;
+  if (process.platform === "win32") return "\\\\.\\pipe\\jidoka";
+  const dataDir = process.env.JIDOKA_DATA || path.join(os.homedir(), ".local", "share", "jidoka");
+  return path.join(dataDir, "jidoka.sock");
+}
 
-function callSocket(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
+const SOCKET_PATH = resolveSocketPath();
+// Non-waiting commands answer quickly; `ops` refreshes kubectl/gcloud/gh and is the slowest.
+const REQUEST_TIMEOUT_MS = 60_000;
+
+function callSocket(
+  cmd: string,
+  args: Record<string, unknown> = {},
+  opts: { wait?: boolean } = {}
+): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const conn = net.createConnection(SOCKET_PATH);
     let buf = "";
+    let settled = false;
+
+    const settle = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      fn();
+    };
+
+    // `send --wait` blocks for a whole agent turn, so only bounded commands get a timeout.
+    const timer = opts.wait
+      ? null
+      : setTimeout(() => {
+          settle(() =>
+            reject(new Error(`Timed out after ${REQUEST_TIMEOUT_MS / 1000}s waiting for the daemon (${cmd})`))
+          );
+          conn.destroy();
+        }, REQUEST_TIMEOUT_MS);
 
     conn.on("connect", () => {
       conn.write(`${JSON.stringify({ cmd, args })}\n`);
@@ -22,25 +50,32 @@ function callSocket(cmd: string, args: Record<string, unknown> = {}): Promise<un
     conn.on("data", (chunk) => {
       buf += chunk.toString("utf8");
       const idx = buf.indexOf("\n");
-      if (idx >= 0) {
-        const line = buf.slice(0, idx);
-        conn.end();
+      if (idx < 0) return;
+      const line = buf.slice(0, idx);
+      conn.end();
+      settle(() => {
         try {
           const parsed = JSON.parse(line) as { ok: boolean; data?: unknown; error?: string };
           if (parsed.ok) resolve(parsed.data);
           else reject(new Error(parsed.error || "Unknown daemon error"));
         } catch (err) {
-          reject(err);
+          reject(err instanceof Error ? err : new Error(String(err)));
         }
-      }
+      });
     });
 
     conn.on("error", (err) => {
-      reject(
-        new Error(
-          `Cannot connect to Jidoka daemon at ${SOCKET_PATH} (${err.message}). Is the daemon running?`
+      settle(() =>
+        reject(
+          new Error(
+            `Cannot connect to Jidoka daemon at ${SOCKET_PATH} (${err.message}). Is the daemon running?`
+          )
         )
       );
+    });
+
+    conn.on("close", () => {
+      settle(() => reject(new Error(`Jidoka daemon closed the connection without a response (${cmd})`)));
     });
   });
 }
@@ -121,12 +156,11 @@ async function main(): Promise<void> {
     }
     const text = parts.join(" ").trim();
     if (!text) throw new Error("Missing <message>");
-    const res = (await callSocket("send", {
-      target,
-      text,
-      wait,
-      fromWorkspace,
-    })) as { reply?: string };
+    const res = (await callSocket(
+      "send",
+      { target, text, wait, fromWorkspace },
+      { wait }
+    )) as { reply?: string };
     if (res.reply) console.log(res.reply);
     else console.log(`Sent to ${target}`);
     return;
