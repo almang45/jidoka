@@ -15,11 +15,16 @@ import type {
   WorktreeItem,
   WorktreeRepo,
 } from "@jidoka/shared";
-import { detectTools } from "../runtime/engines.js";
+import { ValidationError, detectTools } from "../runtime/engines.js";
 
 const execFileAsync = promisify(execFile);
 
 const DEFAULT_CAP = 90;
+const WORKTREE_CACHE_MS = 120_000;
+// kubectl context names come from kubeconfig (EKS ARNs, GKE ids, user@cluster); a leading '-' would be a flag.
+const KUBE_CONTEXT_PATTERN = /^[A-Za-z0-9_.:@/+=~][A-Za-z0-9_.:@/+=~-]{0,252}$/;
+// gcloud's own rule for configuration names.
+const GCLOUD_CONFIG_PATTERN = /^[a-z][-a-z0-9]{0,62}$/;
 const STALE_S = 15 * 60;
 
 export interface JidokaLocalConfig {
@@ -74,6 +79,7 @@ export class OpsManager {
   private readonly andonDir = path.join(this.home, ".cache", "claude-andon", "sessions");
   private lastWorktrees: WorktreeRepo[] = [];
   private lastWorktreeScan = 0;
+  private worktreeScanInFlight: Promise<WorktreeRepo[]> | null = null;
 
   private async loadConfig(): Promise<JidokaLocalConfig> {
     const cfg = await readJsonSafe(
@@ -237,12 +243,19 @@ export class OpsManager {
   }
 
   async switchKubeContext(context: string): Promise<void> {
-    await execFileAsync("kubectl", ["config", "use-context", context], {
+    if (!KUBE_CONTEXT_PATTERN.test(context)) {
+      throw new ValidationError("context must be a kubeconfig context name (no leading '-', no whitespace)");
+    }
+    await execFileAsync("kubectl", ["config", "use-context", "--", context], {
       timeout: 10000,
     });
   }
 
   async switchGcloudConfig(configName: string): Promise<void> {
+    // gcloud reserves `--` for pass-through args, so the strict name pattern is the guard here.
+    if (!GCLOUD_CONFIG_PATTERN.test(configName)) {
+      throw new ValidationError("config must be a gcloud configuration name ([a-z][-a-z0-9]*)");
+    }
     await execFileAsync("gcloud", ["config", "configurations", "activate", configName], {
       timeout: 20000,
     });
@@ -414,13 +427,18 @@ export class OpsManager {
   }
 
   async readWorktrees(force = false): Promise<WorktreeRepo[]> {
-    if (
-      !force &&
-      Date.now() - this.lastWorktreeScan < 120_000 &&
-      this.lastWorktrees.length > 0
-    ) {
+    // Time-based regardless of result: an empty scan is just as expensive to repeat.
+    if (!force && this.lastWorktreeScan > 0 && Date.now() - this.lastWorktreeScan < WORKTREE_CACHE_MS) {
       return this.lastWorktrees;
     }
+    if (this.worktreeScanInFlight) return this.worktreeScanInFlight;
+    this.worktreeScanInFlight = this.scanWorktrees().finally(() => {
+      this.worktreeScanInFlight = null;
+    });
+    return this.worktreeScanInFlight;
+  }
+
+  private async scanWorktrees(): Promise<WorktreeRepo[]> {
 
     const localCfg = await this.loadConfig();
     const roots = (
@@ -444,6 +462,7 @@ export class OpsManager {
     }
 
     if (existingRoots.length === 0) {
+      this.lastWorktrees = [];
       this.lastWorktreeScan = Date.now();
       return [];
     }

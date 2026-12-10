@@ -5,6 +5,8 @@ import { errorMessage, logEvent } from "../log.js";
 
 const execFileAsync = promisify(execFile);
 const TMUX_SOCKET = process.env.JIDOKA_TMUX_SOCKET || "jidoka";
+// A wedged tmux server must not hang the ops poll or an API request indefinitely.
+const TMUX_TIMEOUT_MS = 10_000;
 
 export interface TmuxSessionInfo {
   name: string;
@@ -36,6 +38,7 @@ export class TmuxBackend {
     const { stdout } = await execFileAsync(tmux, ["-L", TMUX_SOCKET, ...args], {
       // The first command starts the jidoka tmux server, whose global env every pane inherits.
       env: clientEnv(),
+      timeout: TMUX_TIMEOUT_MS,
       maxBuffer: 4 * 1024 * 1024,
     });
     return stdout;

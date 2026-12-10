@@ -27,9 +27,12 @@ import {
   sessionEnv,
 } from "./runtime/engines.js";
 import { OpsManager } from "./ops/index.js";
+import { errorMessage, logEvent } from "./log.js";
 import { nextCronRun, PromptScheduler } from "./scheduler.js";
 
 export type EventListener = (event: ServerEvent) => void;
+
+const OPS_POLL_MS = 15_000;
 
 const DEFAULT_MAX_MESSAGES = 500;
 // tmux gives no "agent busy" signal; quiet output for this long means the sent turn is done.
@@ -50,6 +53,7 @@ export class JidokaHarness {
   private listeners = new Set<EventListener>();
   private opsCache: OpsSnapshot | null = null;
   private opsTimer: NodeJS.Timeout | null = null;
+  private stopped = false;
   private serverUrl: string;
 
   constructor(options: { dataDir?: string; serverUrl: string }) {
@@ -69,16 +73,25 @@ export class JidokaHarness {
     await this.syncExternalTerminals();
     this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
     this.scheduler.start();
+    this.scheduleOpsPoll();
+  }
 
-    this.opsTimer = setInterval(async () => {
-      try {
-        await this.syncExternalTerminals();
-        this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
-        this.emit({ type: "ops_updated", ops: this.opsCache });
-      } catch (err) {
-        console.error("[harness] ops poll error:", err);
-      }
-    }, 15_000);
+  // Self-rescheduling so a slow poll (kubectl, gcloud, find, gh) never overlaps the next one.
+  private scheduleOpsPoll(): void {
+    if (this.stopped) return;
+    this.opsTimer = setTimeout(() => {
+      this.pollOps().finally(() => this.scheduleOpsPoll());
+    }, OPS_POLL_MS);
+  }
+
+  private async pollOps(): Promise<void> {
+    try {
+      await this.syncExternalTerminals();
+      this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
+      this.emit({ type: "ops_updated", ops: this.opsCache });
+    } catch (err) {
+      logEvent("error", "harness", "ops_poll_failed", { error: errorMessage(err) });
+    }
   }
 
   /** Turns die with the daemon, so nothing persisted as running can still be running. */
@@ -107,8 +120,9 @@ export class JidokaHarness {
   }
 
   stop(): void {
+    this.stopped = true;
     this.scheduler.stop();
-    if (this.opsTimer) clearInterval(this.opsTimer);
+    if (this.opsTimer) clearTimeout(this.opsTimer);
     this.chat.killAll();
   }
 
