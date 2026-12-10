@@ -106,7 +106,7 @@ export function parseHookRequest(args: Record<string, unknown>): HookEvent {
 
 // C0/C1 controls (incl. ESC, so no ANSI sequences) and bidi overrides that could disguise text in the UI.
 // eslint-disable-next-line no-control-regex
-const UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
+const UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 
 /** Strips control and bidi-override characters and caps the length; output is plain text. */
 export function sanitizeText(text: string, maxChars: number): string {

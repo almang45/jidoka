@@ -44,9 +44,17 @@ describe("claude hook settings", () => {
     const file = await prepareClaudeHooks(dir, 60_000);
 
     expect(file).toBe(path.join(dir, HOOK_SETTINGS_DIR, HOOK_SETTINGS_FILE));
-    expect((await fs.stat(file!)).mode & 0o777).toBe(0o600);
     expect((await fs.stat(path.dirname(file!))).mode & 0o777).toBe(0o700);
-    const parsed = JSON.parse(await fs.readFile(file!, "utf8")) as { hooks: Record<string, unknown> };
+    // Mode and content come from one open handle, so both describe the same file.
+    const handle = await fs.open(file!, "r");
+    let text: string;
+    try {
+      expect((await handle.stat()).mode & 0o777).toBe(0o600);
+      text = await handle.readFile("utf8");
+    } finally {
+      await handle.close();
+    }
+    const parsed = JSON.parse(text) as { hooks: Record<string, unknown> };
     expect(JSON.stringify(parsed.hooks.SessionStart)).toContain(`'${cli}' hook SessionStart`);
   });
 

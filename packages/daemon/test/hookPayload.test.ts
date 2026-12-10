@@ -58,7 +58,7 @@ describe("parseHookRequest", () => {
     const evt = parseHookRequest({
       workspace: WS,
       event: "SessionEnd",
-      payload: { reason: "logout", message: "\u001b[31mhi‮" },
+      payload: { reason: "logout", message: "\u001b[31mhi\u202e" },
     });
     expect(evt.trigger).toBe("logout");
     expect(evt.message).toBe("[31mhi");
@@ -67,7 +67,7 @@ describe("parseHookRequest", () => {
 
 describe("sanitizeText / summarizeToolInput", () => {
   it("strips control and bidi characters and caps length", () => {
-    expect(sanitizeText("a\u0007b⁦c\nd", 100)).toBe("abc\nd");
+    expect(sanitizeText("a\u0007b\u2066c\nd", 100)).toBe("abc\nd");
     expect(sanitizeText("abcdef", 4)).toBe("abc…");
   });
 
