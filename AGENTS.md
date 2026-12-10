@@ -36,6 +36,11 @@ jidoka/
 │   │       ├── scheduler.ts     # 5-field cron prompt scheduler
 │   │       ├── server.ts        # REST API, static web app, /ws/events, /ws/terminal/:id, Unix socket
 │   │       ├── stateMigration.ts # One-shot removal of legacy herdr state + viewer sessions
+│   │       ├── templates.ts     # Role templates (frontmatter parse/validate, CRUD, default seeds)
+│   │       ├── memory.ts        # MEMORY.md / USER.md with byte caps and serialized appends
+│   │       ├── agentContext.ts  # Context assembly + tmux context files
+│   │       ├── transcripts.ts   # Transcript snapshots (ANSI strip, caps) and ranked search
+│   │       ├── knowledgeRoutes.ts # REST + socket handlers for templates, memory, search, un-archive
 │   │       └── store.ts         # Persistent JSON state & memory files (data dir, see README)
 │   ├── cli/                     # @jidoka/cli — `jidoka` CLI client talking over the Unix control socket
 │   └── web/                     # @jidoka/web — React 19 + Vite + Tailwind v4 + xterm.js PWA
@@ -83,9 +88,15 @@ jidoka checkpoint "$JIDOKA_WORKSPACE" "before risky change"
 jidoka checkpoints "$JIDOKA_WORKSPACE"
 jidoka rollback "$JIDOKA_WORKSPACE" 3     # refuses while working unless --force; saves a pre-rollback checkpoint
 jidoka login-url   # Web UI login URL (contains the API token)
+jidoka new --template reviewer --backend tmux
+jidoka template list | show <slug>
+jidoka memory show [MEMORY|USER] | edit-path [MEMORY|USER] | append <MEMORY|USER> "<fact>"
+jidoka search "<query>" [-n N]
 ```
 
 Child agents additionally get `JIDOKA_PARENT`. The parent/child tree lives in `packages/daemon/src/hierarchy.ts` (`AgentHierarchy`): it validates parents (exists, no cycles, `JIDOKA_MAX_TREE_DEPTH` default 4 levels, `JIDOKA_MAX_CHILDREN` default 10), turns `workspace_updated`/`workspace_removed` events into debounced `[from <child>] status: …` notes (opt-out `--no-notify`; never to `shell` parents; held after the parent is interrupted until its next turn ends), owns `wait --children` waiters (aborted on socket disconnect) and the cascade kill (`--outlive-parent` children re-parent to null). It never detects status itself. Persisted `parentId` is normalized on load (absent/dangling/cyclic → `null`).
+
+Every agent Jidoka launches receives a context built by `packages/daemon/src/agentContext.ts`: harness/CLI notes, its role template body (`templates.ts`, `<data dir>/templates/<slug>.md`), skill names, crew persona and crew memory, then `MEMORY.md` and `USER.md` (`memory.ts`, 8 KB each). Record durable facts with `jidoka memory append` rather than editing those files wholesale. Transcripts (`transcripts.ts`) are snapshotted to `<data dir>/transcripts/` and searched with `jidoka search`. REST routes for these live in `knowledgeRoutes.ts`.
 
 `JIDOKA_URL` is the HTTP API; it requires `Authorization: Bearer <token>` (token in `$JIDOKA_DATA/token`). Prefer the CLI/socket for agent coordination.
 

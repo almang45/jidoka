@@ -24,6 +24,7 @@ Jidoka is **tmux-only**: tmux is its single terminal runtime and it does not she
 - **Cmux-Style Workspace UI**: Vertical sidebar with live status dots (`working`, `blocked`, `done`, `idle`, `error`), orange notification rings, unread counters, side-by-side Split View, and keyboard shortcuts (`Alt+U` jump to urgent, `Alt+↑/↓` navigate).
 - **Crew Mode & Kanban Board**: Hire specialized AI crew members with persistent Markdown memory, dispatch sub-agent jobs, and Approve or Send Back with feedback.
 - **Git Worktrees, Checkpoints & Rollback**: Launch any workspace or crew job in its own `git worktree` (`<repo>/.jidoka/worktrees/<slug>` on branch `jidoka/<slug>`), snapshot its files on job start or on demand, and roll back with an automatic "pre-rollback" checkpoint. See [Worktrees & checkpoints](#worktrees--checkpoints).
+- **Role Templates, Shared Memory & Transcript Search**: Reusable roles in `<data dir>/templates/<slug>.md` (frontmatter: `name`, `description`, `engine`, `skills`, `personality`; body = role instructions; `reviewer`, `implementer` and `researcher` are seeded into an empty dir). `MEMORY.md` (shared facts) and `USER.md` (user profile), 8 KB each, are injected into every agent Jidoka launches together with the role and crew memory. Chat history and tmux scrollback are snapshotted into `<data dir>/transcripts/` and searchable from the **Memory & Search** view or `jidoka search`. See [Role templates, memory & transcripts](#role-templates-memory--transcripts).
 - **Scheduled Prompts & Skills**: 5-field cron scheduled prompts plus unified discovery of installed skills (`~/.config/skillshare/skills`, `~/.agents/skills`, `~/.gemini/config/skills`).
 - **Built-In Factory Floor Ops**:
   - **Andon Bridge**: Atomically mirrors live agent status to `~/.cache/claude-andon/sessions/jidoka-*.json` and drives the top-bar lamp.
@@ -104,6 +105,11 @@ node packages/cli/dist/index.js new --name fixer --worktree --cwd ~/repo   # iso
 node packages/cli/dist/index.js checkpoint fixer "before refactor"
 node packages/cli/dist/index.js checkpoints fixer
 node packages/cli/dist/index.js rollback fixer 1            # --force to interrupt a working agent
+node packages/cli/dist/index.js new --template reviewer --backend tmux --cwd ~/repo
+node packages/cli/dist/index.js template list            # or: template show reviewer
+node packages/cli/dist/index.js memory append USER "Prefers terse answers"
+node packages/cli/dist/index.js memory edit-path MEMORY  # e.g. $EDITOR "$(jidoka memory edit-path)"
+node packages/cli/dist/index.js search "flaky integration test" -n 5
 ```
 
 ### Agent trees
@@ -131,7 +137,31 @@ jidoka wait --children all --timeout 600                        # exit 124 on ti
   `--timeout` must be a finite positive number of seconds.
 - Killing a workspace kills its descendants depth-first; children started with `--outlive-parent` are re-parented
   to the root (`parentId: null`) and logged as `orphan_reparented`.
-- Child agents get `JIDOKA_PARENT`; Claude agents get a one-paragraph system-prompt note about `report`/`wait`.
+- Child agents get `JIDOKA_PARENT`; every agent's context (below) includes a short note about `report`/`wait`.
+
+
+## Role templates, memory & transcripts
+
+**Templates** live in `<data dir>/templates/<slug>.md` (slug `[a-z0-9][a-z0-9-]{0,47}`, file ≤ 16 KiB, body ≤ 12 KiB):
+
+```markdown
+---
+name: "Reviewer"
+description: "Careful code reviewer"
+engine: "claude"            # claude | claude:<profile> | agy | shell
+skills: ["code-review", "security-review"]
+personality: { verbosity: 2, directness: 5 }
+---
+Role instructions…
+```
+
+The frontmatter is a strict YAML subset (scalars, quoted strings, `[flow, lists]`, `- block` lists, `{flow: maps}`); unknown keys are rejected. CRUD: `GET/POST /api/templates`, `GET/PUT/DELETE /api/templates/<slug>`. Launch with `jidoka new --template <slug>` (or the template picker in the UI) or hire crew from a template; crew cards show the role's skills, which are named in the agent's context (Claude discovers the skills itself).
+
+**Memory**: `<data dir>/memory/MEMORY.md` and `USER.md`, 8 KB each (enforced on write and on injection). Agents add entries with `jidoka memory append <MEMORY|USER> <text>` (one bullet, ≤ 1 KiB, refused when the file is full). REST: `GET /api/memory`, `GET/PUT /api/memory/<MEMORY|USER>`, `POST /api/memory/<kind>/append`.
+
+**Context injection**: Claude gets the assembled context (harness/CLI notes, role body, skills, crew persona + crew memory, MEMORY.md, USER.md; ≤ 48 KiB) via `--append-system-prompt`. Chat turns pass it directly; tmux sessions read it from a `0600` file in `<data dir>/context/` because tmux rejects commands over ~16 KiB. `agy` has no system-prompt flag: chat turns prepend the context to every prompt (`agy -p` is stateless), tmux sessions get a one-line pointer to the context file in front of the initial prompt. Shell workspaces get no injection (their prompt is a command).
+
+**Transcripts**: on kill, a tmux workspace's whole scrollback (`capture-pane -J -S -`) is saved to `<data dir>/transcripts/<workspace-id>.txt` (ANSI stripped, newest 256 KiB, oldest files pruned beyond 300), plus a throttled snapshot every ~2 min while a session produces output, so sessions that exit on their own still leave a transcript. Chat history is saved on removal and searched live from state until then. `GET /api/search?q=…&n=N` / `jidoka search` rank by distinct query words matched, then exact phrase, then frequency, newest first on ties.
 
 ## Configuration
 
