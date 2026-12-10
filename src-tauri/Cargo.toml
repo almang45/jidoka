@@ -4,6 +4,13 @@ version = "0.1.0"
 description = "Jidoka — Unified AI Agent Factory Harness"
 authors = ["Alfonsus Manggala N Subiakto"]
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/almang45/jidoka"
+homepage = "https://github.com/almang45/jidoka"
+readme = "../README.md"
+keywords = ["ai-agents", "tauri", "tmux", "claude", "terminal"]
+categories = ["development-tools", "command-line-utilities"]
+publish = false
 
 [lib]
 name = "jidoka_desktop_lib"
