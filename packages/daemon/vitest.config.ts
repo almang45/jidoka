@@ -23,7 +23,8 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      reporter: ["text", "text-summary", "lcov", "json-summary"],
+      // Sonar runs from the repo root, so lcov paths must be repo-relative (packages/daemon/src/...).
+      reporter: ["text", "text-summary", ["lcov", { projectRoot: "../.." }], "json-summary"],
       reportsDirectory: "coverage",
     },
   },

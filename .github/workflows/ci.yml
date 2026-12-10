@@ -147,6 +147,9 @@ jobs:
           # Full history so Sonar can attribute new-code issues and blame.
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      # Produces packages/daemon/coverage/lcov.info, which sonar-project.properties points Sonar at.
+      - run: pnpm --filter ./packages/daemon test:coverage
       - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
