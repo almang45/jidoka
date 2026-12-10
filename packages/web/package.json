@@ -12,6 +12,7 @@
     "@jidoka/shared": "workspace:*",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
+    "dompurify": "^3.5.1",
     "lucide-react": "^0.475.0",
     "marked": "^15.0.7",
     "react": "^19.0.0",

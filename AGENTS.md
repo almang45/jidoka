@@ -68,7 +68,10 @@ jidoka notify "Build and tests passed"
 jidoka crew
 jidoka job add "Fix auth bug" "Verify token refresh flow" --crew crew-concierge
 jidoka ops
+jidoka login-url   # Web UI login URL (contains the API token)
 ```
+
+`JIDOKA_URL` is the HTTP API; it requires `Authorization: Bearer <token>` (token in `$JIDOKA_DATA/token`). Prefer the CLI/socket for agent coordination.
 
 ## Configuration & Privacy Rules
 
@@ -79,5 +82,8 @@ jidoka ops
   - `JIDOKA_WORKTREE_ROOTS`: colon-separated directories to scan for `.claude/worktrees`
   - `JIDOKA_BOT_PREFIXES`: comma-separated launchd label prefixes
   - `JIDOKA_TMUX_SOCKET`: dedicated tmux socket name (default `jidoka`)
+  - `JIDOKA_TOKEN`: pin the HTTP/WS bearer token instead of `$JIDOKA_DATA/token` (32-256 chars of `[A-Za-z0-9._~-]`)
+  - `JIDOKA_ALLOWED_ORIGINS`: comma-separated extra browser origins allowed for CORS and WebSocket upgrades
   - `JIDOKA_USE_API_KEY=1`: opt-in to keep `ANTHROPIC_API_KEY` in spawned Claude processes (stripped by default to prevent accidental API billing)
+- **Security invariants** (do not regress): no `Access-Control-Allow-Origin: *`; every `/api/*` route except `/api/health` goes through the bearer check in `packages/daemon/src/auth.ts`; WebSocket upgrades check Origin and the `token.<value>` subprotocol; request bodies are capped at 1 MiB and engine/backend values are validated (`parseEngine`/`parseBackend`); agent markdown is sanitized with DOMPurify before rendering; never log the token.
 - **Zero native C++ addons**: `ptyBridge.ts` uses an inline Python 3 `pty.fork` + `termios` bridge so `jidoka` runs across modern Node.js versions (including Node 24/26+) without `node-gyp` compilation.

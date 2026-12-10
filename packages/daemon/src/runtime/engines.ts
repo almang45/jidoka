@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
-import type { AgentEngine } from "@jidoka/shared";
+import type { AgentEngine, RuntimeBackend } from "@jidoka/shared";
 
 const execFileAsync = promisify(execFile);
 
@@ -60,11 +60,39 @@ export async function detectTools(): Promise<ToolAvailability> {
   };
 }
 
-export function claudeProfileFromEngine(engine: AgentEngine): string | null {
-  if (engine.startsWith("claude:")) {
-    return engine.slice("claude:".length) || null;
+const BASE_ENGINES: ReadonlySet<string> = new Set(["claude", "agy", "hermes", "shell"]);
+const RUNTIME_BACKENDS: ReadonlySet<string> = new Set(["tmux", "herdr", "chat"]);
+// The profile becomes a directory name (~/.claude-<profile>), so path separators and dots are banned.
+const CLAUDE_PROFILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+export class ValidationError extends Error {}
+
+export function parseEngine(value: unknown, fallback: AgentEngine = "claude"): AgentEngine {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value !== "string") throw new ValidationError("engine must be a string");
+  if (BASE_ENGINES.has(value)) return value as AgentEngine;
+  if (value.startsWith("claude:") && CLAUDE_PROFILE_PATTERN.test(value.slice("claude:".length))) {
+    return value as AgentEngine;
   }
-  return null;
+  throw new ValidationError(
+    "engine must be one of claude, claude:<profile> ([A-Za-z0-9_-], max 64), agy, hermes, shell"
+  );
+}
+
+export function parseBackend(value: unknown): RuntimeBackend | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value === "string" && RUNTIME_BACKENDS.has(value)) return value as RuntimeBackend;
+  throw new ValidationError("backend must be one of tmux, herdr, chat");
+}
+
+export function claudeProfileFromEngine(engine: AgentEngine): string | null {
+  if (!engine.startsWith("claude:")) return null;
+  const profile = engine.slice("claude:".length);
+  // Re-checked here because persisted state may predate request validation.
+  if (!CLAUDE_PROFILE_PATTERN.test(profile)) {
+    throw new ValidationError(`Invalid Claude profile name in engine "${engine}"`);
+  }
+  return profile;
 }
 
 export function isClaudeEngine(engine: AgentEngine): boolean {
