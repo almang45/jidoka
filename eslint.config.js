@@ -61,6 +61,24 @@ export default tseslint.config(
     },
   },
   {
+    files: ["packages/*/test/**/*.ts"],
+    languageOptions: {
+      // Test files sit outside each package's build tsconfig; tsconfig.test.json covers them.
+      parserOptions: { projectService: false, project: ["packages/*/tsconfig.test.json"] },
+    },
+    rules: {
+      // Vitest's `importOriginal<typeof import("…")>()` inside hoisted vi.mock factories needs inline import types.
+      "@typescript-eslint/consistent-type-imports": ["error", { disallowTypeAnnotations: false }],
+      // `expect(mock.method)` and async mock implementations of async interfaces are idiomatic in Vitest.
+      "@typescript-eslint/unbound-method": "off",
+      "@typescript-eslint/require-await": "off",
+      // Mock payloads and parsed JSON responses are `any` by nature in tests.
+      "@typescript-eslint/no-unsafe-assignment": "warn",
+      "@typescript-eslint/no-unsafe-member-access": "warn",
+      "@typescript-eslint/no-unsafe-return": "warn",
+    },
+  },
+  {
     files: ["packages/daemon/**/*.ts", "packages/cli/**/*.ts", "packages/shared/**/*.ts"],
     languageOptions: { globals: globals.node },
   },
