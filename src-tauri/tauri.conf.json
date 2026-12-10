@@ -31,7 +31,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg"],
+    "targets": ["app", "dmg", "appimage", "deb"],
     "createUpdaterArtifacts": true,
     "externalBin": [
       "binaries/jidoka-daemon"
@@ -44,6 +44,11 @@
     ],
     "macOS": {
       "minimumSystemVersion": "12.0"
+    },
+    "linux": {
+      "deb": {
+        "depends": ["python3", "tmux"]
+      }
     }
   },
   "plugins": {

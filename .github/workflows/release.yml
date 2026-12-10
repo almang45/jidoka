@@ -1,10 +1,9 @@
-name: Release macOS Desktop App (Tauri v2)
+name: Release Desktop Apps (macOS + Linux, Tauri v2)
 
-# macOS only: the daemon's PTY bridge (packages/daemon/src/runtime/ptyBridge.ts) shells out to
-# python3 pty.fork/termios and the primary session backend is tmux, neither of which exists on
-# Windows. Windows is unblocked by a ConPTY-based PTY bridge that does not depend on python3/tmux
-# (and no node-pty native module, which bun --compile cannot embed); Linux is unblocked by
-# validating tmux + PTY sessions end to end on a Linux desktop and adding .deb/AppImage targets back.
+# Windows is intentionally unsupported: the daemon's PTY bridge (packages/daemon/src/runtime/ptyBridge.ts)
+# shells out to python3 pty.fork/termios and the primary session backend is tmux; neither exists on
+# Windows and there is no ConPTY path. Linux bundles are built in CI but remain unvalidated on real
+# hardware until a manual smoke test (launch, tmux session, PTY terminal, update) has passed.
 
 on:
   push:
@@ -23,9 +22,6 @@ env:
   NODE_VERSION: "22"
   BUN_VERSION: "1.4.5"
   TAURI_CLI_VERSION: "2.13.0"
-  # One universal binary instead of a per-arch matrix: a single job owns the draft release and
-  # latest.json (no cross-job upload race), and users get one .dmg regardless of chip.
-  TAURI_TARGET: universal-apple-darwin
 
 jobs:
   preflight:
@@ -76,28 +72,111 @@ jobs:
             echo "::warning title=Not notarized::Signed but not notarized; Gatekeeper will still warn users on first launch."
           fi
 
-  publish-macos:
-    name: Build & publish (${{ github.ref_name }})
+  # The draft release is created exactly once so parallel build jobs never race to create duplicates.
+  create-release:
+    name: Create draft release
     needs: preflight
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      release-id: ${{ steps.release.outputs.id }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve version and verify tag
+        id: version
+        run: |
+          set -euo pipefail
+          app_version="$(jq -er '.version' src-tauri/tauri.conf.json)"
+          tag="v${app_version}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "${tag}" ]; then
+            echo "::error title=Version mismatch::Tag ${GITHUB_REF_NAME} does not match src-tauri/tauri.conf.json version ${tag}."
+            exit 1
+          fi
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+
+      - name: Create or reuse draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Drafts are not addressable via /releases/tags/{tag}, so search the list.
+          existing="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft)"' | head -n1)"
+          if [ -n "${existing}" ]; then
+            read -r release_id is_draft <<< "${existing}"
+            if [ "${is_draft}" != "true" ]; then
+              echo "::error title=Release already published::${TAG} is already published; bump the version instead of overwriting it."
+              exit 1
+            fi
+            echo "Reusing draft release ${release_id} for ${TAG}"
+          else
+            body_file="${RUNNER_TEMP}/release-body.md"
+            cat > "${body_file}" <<'BODY'
+          Native desktop apps for macOS (universal: Apple Silicon + Intel) and Linux (x86_64, aarch64: AppImage, deb). See Assets below.
+
+          - macOS: if this build is not signed and notarized, Gatekeeper blocks the first launch. Right-click the app and choose Open, or run `xattr -dr com.apple.quarantine /Applications/Jidoka.app`.
+          - Linux: AppImage needs FUSE 2 (`libfuse2` / `libfuse2t64`), or run it with `--appimage-extract-and-run`. Linux builds have not yet been smoke-tested on real hardware.
+          BODY
+            release_id="$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="${TAG}" \
+              -f target_commitish="${GITHUB_SHA}" \
+              -f name="Jidoka ${TAG}" \
+              -F draft=true \
+              -F prerelease=false \
+              -F body=@"${body_file}" \
+              --jq '.id')"
+            echo "Created draft release ${release_id} for ${TAG}"
+          fi
+          echo "id=${release_id}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: create-release
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
-      # Only this job creates the draft release and uploads assets.
+      # Uploads bundles and merges latest.json into the draft release.
       contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Universal macOS: one .dmg for both chips and a single darwin updater artifact.
+          - runner: macos-15
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            bun-targets: bun-darwin-arm64 bun-darwin-x64
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            rust-targets: x86_64-unknown-linux-gnu
+            bun-targets: bun-linux-x64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            rust-targets: aarch64-unknown-linux-gnu
+            bun-targets: bun-linux-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Verify tag matches app version
-        if: github.ref_type == 'tag'
+      - name: Install Linux Tauri build dependencies
+        if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          app_version="$(jq -r '.version' src-tauri/tauri.conf.json)"
-          if [ "${GITHUB_REF_NAME}" != "v${app_version}" ]; then
-            echo "::error title=Version mismatch::Tag ${GITHUB_REF_NAME} does not match src-tauri/tauri.conf.json version v${app_version}."
-            exit 1
-          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+            libxdo-dev libssl-dev build-essential file
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -114,29 +193,41 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch (no release tags upstream)
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.rust-targets }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "./src-tauri -> target"
+          key: ${{ matrix.target }}
 
       - name: Install dependencies and build web + daemon + CLI
         run: |
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Compile universal jidoka-daemon sidecar
+      - name: Compile jidoka-daemon sidecar
+        env:
+          TARGET: ${{ matrix.target }}
+          BUN_TARGETS: ${{ matrix.bun-targets }}
         run: |
           set -euo pipefail
-          out_dir="src-tauri/binaries"
+          out="src-tauri/binaries/jidoka-daemon-${TARGET}"
           work_dir="${RUNNER_TEMP}/sidecar"
-          mkdir -p "${out_dir}" "${work_dir}"
-          bun build --compile --target=bun-darwin-arm64 packages/daemon/dist/index.js --outfile "${work_dir}/jidoka-daemon-arm64"
-          bun build --compile --target=bun-darwin-x64 packages/daemon/dist/index.js --outfile "${work_dir}/jidoka-daemon-x64"
-          # Tauri resolves externalBin by target triple, so a universal build needs a fat sidecar.
-          lipo -create "${work_dir}/jidoka-daemon-arm64" "${work_dir}/jidoka-daemon-x64" \
-            -output "${out_dir}/jidoka-daemon-${TAURI_TARGET}"
-          lipo "${out_dir}/jidoka-daemon-${TAURI_TARGET}" -verify_arch arm64 x86_64
+          mkdir -p "$(dirname "${out}")" "${work_dir}"
+          slices=()
+          for bun_target in ${BUN_TARGETS}; do
+            slice="${work_dir}/jidoka-daemon-${bun_target}"
+            bun build --compile --target="${bun_target}" packages/daemon/dist/index.js --outfile "${slice}"
+            slices+=("${slice}")
+          done
+          if [ "${TARGET}" = "universal-apple-darwin" ]; then
+            # Tauri resolves externalBin by target triple, so a universal build needs a fat sidecar.
+            lipo -create "${slices[@]}" -output "${out}"
+            lipo "${out}" -verify_arch arm64 x86_64
+          else
+            mv "${slices[0]}" "${out}"
+          fi
+          file "${out}"
 
       - name: Write release config override (updater pubkey)
         env:
@@ -152,12 +243,12 @@ jobs:
       - name: Export optional signing secrets
         env:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
         run: |
           set -euo pipefail
           for name in TAURI_SIGNING_PRIVATE_KEY_PASSWORD APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
@@ -173,20 +264,48 @@ jobs:
             fi
           done
 
-      - name: Build Tauri app & publish draft GitHub Release
+      - name: Build Tauri bundles & upload to draft release
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         with:
           tauriScript: pnpm dlx @tauri-apps/cli@${{ env.TAURI_CLI_VERSION }}
-          tagName: v__VERSION__
-          releaseName: "Jidoka v__VERSION__"
-          releaseBody: |
-            Native macOS desktop app (universal: Apple Silicon + Intel). See Assets below.
+          releaseId: ${{ needs.create-release.outputs.release-id }}
+          args: --target ${{ matrix.target }} --config ${{ env.TAURI_RELEASE_OVERRIDE }}
 
-            If this build is not signed and notarized, macOS Gatekeeper will block the first launch:
-            right-click the app and choose Open, or run `xattr -dr com.apple.quarantine /Applications/Jidoka.app`.
-          releaseDraft: true
-          prerelease: false
-          args: --target ${{ env.TAURI_TARGET }} --config ${{ env.TAURI_RELEASE_OVERRIDE }}
+  # tauri-action merges latest.json by read-modify-write, so two jobs finishing within seconds of
+  # each other can drop a platform; fail loudly instead of shipping an incomplete updater manifest.
+  verify-updater-manifest:
+    name: Verify latest.json platforms
+    needs: [create-release, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # Draft releases and their assets are only visible to tokens with push access.
+      contents: write
+    steps:
+      - name: Check every platform is present
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release-id }}
+        run: |
+          set -euo pipefail
+          asset_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
+            --jq '.[] | select(.name == "latest.json") | .id')"
+          if [ -z "${asset_id}" ]; then
+            echo "::error title=Missing latest.json::Draft release ${RELEASE_ID} has no latest.json asset."
+            exit 1
+          fi
+          manifest="${RUNNER_TEMP}/latest.json"
+          gh api -H "Accept: application/octet-stream" \
+            "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" > "${manifest}"
+          missing=0
+          for platform in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64; do
+            if ! jq -e --arg p "${platform}" '.platforms[$p].signature and .platforms[$p].url' "${manifest}" > /dev/null; then
+              echo "::error title=Incomplete latest.json::Platform ${platform} missing; re-run the matching build job (it re-merges latest.json), then re-run this job."
+              missing=1
+            fi
+          done
+          jq '.platforms | keys' "${manifest}"
+          exit "${missing}"

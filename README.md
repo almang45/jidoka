@@ -49,11 +49,22 @@ The daemon prints a one-time login URL (Jupyter-style). Open it to authenticate 
 Lost it? Run `node packages/cli/dist/index.js login-url` on the daemon host. You can also bind to a
 Tailscale address with `--bind 100.x.y.z:3210`; every API and terminal request still requires the token.
 
-## Native Desktop Apps (macOS — Tauri v2)
+## Native Desktop Apps (macOS + Linux — Tauri v2)
 
 Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the compiled daemon as a sidecar, adds a native system tray, OS notifications, and signed auto-updates from GitHub Releases (`latest.json`).
 
-Desktop releases are **macOS only** (universal `.dmg` / `.app` for Apple Silicon and Intel, macOS 12+). The daemon's PTY bridge relies on `python3` `pty`/`termios` and the main session backend is tmux, so Windows is blocked until there is a ConPTY-based PTY bridge, and Linux until tmux/PTY sessions are validated there. Linux users can still run the daemon + web UI directly (`pnpm build && pnpm start`).
+Desktop releases cover:
+
+- **macOS 12+**: universal `.dmg` / `.app` (Apple Silicon + Intel).
+- **Linux x86_64 and aarch64**: `.AppImage` and `.deb`. These are built in CI but **not yet smoke-tested on real hardware**.
+
+Windows is not supported. The daemon's PTY bridge relies on `python3` `pty`/`termios`, and the main session backend is tmux; Windows has neither and there is no ConPTY path.
+
+**Linux install notes**
+
+- `.deb`: `sudo apt install ./Jidoka_<version>_amd64.deb` (or `_arm64.deb`). It declares `python3` and `tmux` as dependencies, so apt pulls them in.
+- `.AppImage`: `chmod +x Jidoka_<version>_*.AppImage && ./Jidoka_<version>_*.AppImage`. It needs FUSE 2: install `libfuse2t64` on Ubuntu 24.04+ (`libfuse2` on older releases), or run it with `--appimage-extract-and-run`. Install `python3` and `tmux` yourself, because the AppImage cannot pull in system packages. In-app updates apply to the AppImage.
+- Both need the WebKitGTK 4.1 runtime (`libwebkit2gtk-4.1-0`), which ships with current GNOME/KDE desktops.
 
 ### Release configuration
 
@@ -84,12 +95,13 @@ Losing the private key means existing installs can no longer auto-update; back i
 ### Cutting a release
 
 1. Bump `version` in `src-tauri/tauri.conf.json` (and `src-tauri/Cargo.toml`) and merge to `main`.
-2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0` (the tag must equal `v` + the app version), or run **Actions → Release macOS Desktop App (Tauri v2)** manually.
-3. The workflow creates a **draft** release with the `.dmg`, the signed updater bundle (`.app.tar.gz` + `.sig`) and `latest.json`. Review it and publish; installed apps only see the update once the release is published.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0` (the tag must equal `v` + the app version), or run **Actions → Release Desktop Apps (macOS + Linux, Tauri v2)** manually.
+3. The workflow creates **one draft** release. Each build job (macOS universal, Linux x86_64, Linux aarch64) uploads its bundles and signed updater artifacts to it and merges its platforms into `latest.json`. A final job then checks that `latest.json` lists `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64` and `linux-aarch64`. If a platform is missing, re-run that build job, then the verify job.
+4. Review the draft and publish it. Installed apps only see the update once the release is published.
 
 ### Local desktop dev
 
-Requires Rust, Bun and the Tauri CLI. The committed config has an empty updater `pubkey`, so local builds start fine but update checks fail verification by design.
+Requires Rust, Bun and the Tauri CLI (on Linux, also the WebKitGTK 4.1 / appindicator dev packages listed in `.github/workflows/release.yml`). The committed config has an empty updater `pubkey`, so local builds start fine but update checks fail verification by design.
 
 ```bash
 pnpm build
