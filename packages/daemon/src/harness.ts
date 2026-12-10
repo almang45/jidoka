@@ -68,6 +68,7 @@ export class JidokaHarness {
   stop(): void {
     this.scheduler.stop();
     if (this.opsTimer) clearInterval(this.opsTimer);
+    this.chat.killAll();
   }
 
   subscribe(fn: EventListener): () => void {

@@ -4,10 +4,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { NotificationToast } from "@jidoka/shared";
 import { JidokaHarness } from "./harness.js";
-import { attachPtyWebSocket } from "./runtime/ptyBridge.js";
+import { attachPtyWebSocket, type PtyBridgeHandle } from "./runtime/ptyBridge.js";
+import { errorCode, errorMessage, logEvent } from "./log.js";
 import {
   ValidationError,
   buildAgentEnv,
@@ -42,6 +44,9 @@ const MIME: Record<string, string> = {
 
 // Bodies are small JSON commands; memory files are the largest legitimate payload.
 const MAX_BODY_BYTES = 1024 * 1024;
+// A control-socket request is one JSON line; anything larger is a misbehaving or hostile client.
+const MAX_CONTROL_LINE_CHARS = 1024 * 1024;
+const SOCKET_PROBE_TIMEOUT_MS = 1000;
 const NOTIFY_LEVELS: ReadonlySet<string> = new Set(["info", "success", "warning", "error"]);
 
 class HttpError extends Error {
@@ -125,6 +130,40 @@ function resolveStaticPath(pathname: string): string | null {
   return resolved;
 }
 
+/** True when another process is accepting connections on the control socket. */
+function isControlSocketLive(socketPath: string): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const probe = net.createConnection(socketPath);
+    // A hung connect means something owns the path; err on the side of not stealing it.
+    const timer = setTimeout(() => {
+      probe.destroy();
+      resolve(true);
+    }, SOCKET_PROBE_TIMEOUT_MS);
+    probe.once("connect", () => {
+      clearTimeout(timer);
+      probe.end();
+      resolve(true);
+    });
+    probe.once("error", (err) => {
+      clearTimeout(timer);
+      const code = errorCode(err);
+      if (code === "ENOENT" || code === "ECONNREFUSED") resolve(false);
+      else reject(new Error(`Cannot probe control socket ${socketPath}: ${err.message}`));
+    });
+  });
+}
+
+function listenOn(server: net.Server, ...args: unknown[]): Promise<void> {
+  return new Promise<void>((resolve, rejectListen) => {
+    const onError = (err: Error) => rejectListen(err);
+    server.once("error", onError);
+    (server.listen as (...a: unknown[]) => net.Server)(...args, () => {
+      server.off("error", onError);
+      resolve();
+    });
+  });
+}
+
 export async function startServer(options: {
   host: string;
   port: number;
@@ -134,9 +173,15 @@ export async function startServer(options: {
   httpServer: http.Server;
   unixServer: net.Server;
   loginUrl: string;
+  close: () => Promise<void>;
 }> {
   const serverUrl = `http://${options.host}:${options.port}`;
   const harness = new JidokaHarness({ dataDir: options.dataDir, serverUrl });
+  const socketPath = harness.store.socketPath;
+  // Probe before init so a second instance never touches the live daemon's state or socket.
+  if (await isControlSocketLive(socketPath)) {
+    throw new Error(`Jidoka daemon already running (control socket ${socketPath} is accepting connections)`);
+  }
   await harness.init();
 
   const token = harness.store.getToken();
@@ -530,6 +575,37 @@ export async function startServer(options: {
     }
   });
 
+  const ptyBridges = new Set<PtyBridgeHandle>();
+
+  const attachTerminal = async (
+    ws: WebSocket,
+    wsModel: NonNullable<ReturnType<JidokaHarness["findWorkspace"]>>
+  ): Promise<void> => {
+    const env = buildAgentEnv({
+      engine: wsModel.engine,
+      workspaceId: wsModel.id,
+      socketPath,
+      serverUrl,
+    });
+
+    let attachCmd: string[];
+    if (wsModel.backend === "tmux" && wsModel.externalRef) {
+      const tmuxBin = await harness.tmux.bin();
+      attachCmd = [tmuxBin, "-L", harness.tmux.getSocketName(), "attach-session", "-t", wsModel.externalRef];
+    } else if (wsModel.backend === "herdr" && wsModel.externalRef) {
+      const hcBin = (await harness.herdr.bin()) || "hc";
+      attachCmd = [hcBin, "attach", wsModel.externalRef];
+    } else {
+      attachCmd = engineCommand(wsModel.engine);
+    }
+
+    // The client may have gone away while the binaries were resolved.
+    if (ws.readyState !== ws.OPEN) return;
+    const bridge = attachPtyWebSocket(ws, attachCmd, wsModel.cwd, env);
+    ptyBridges.add(bridge);
+    ws.once("close", () => ptyBridges.delete(bridge));
+  };
+
   httpServer.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url || "/", serverUrl);
     const failure = auth.checkWebSocket(req);
@@ -546,10 +622,22 @@ export async function startServer(options: {
     }
 
     if (url.pathname === "/ws/events") {
-      wss.handleUpgrade(req, socket, head, async (ws) => {
-        eventClients.add(ws);
-        ws.send(JSON.stringify(await harness.getSnapshot()));
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        // Listeners first: the client may disconnect while the snapshot is being built.
         ws.on("close", () => eventClients.delete(ws));
+        ws.on("error", (err) => {
+          logEvent("warn", "ws", "events_socket_error", { error: err.message });
+        });
+        eventClients.add(ws);
+        harness.getSnapshot().then(
+          (snapshot) => {
+            if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(snapshot));
+          },
+          (err: unknown) => {
+            logEvent("error", "ws", "snapshot_failed", { error: errorMessage(err) });
+            ws.close(1011, "snapshot failed");
+          }
+        );
       });
       return;
     }
@@ -563,33 +651,17 @@ export async function startServer(options: {
         return;
       }
 
-      wss.handleUpgrade(req, socket, head, async (ws) => {
-        const env = buildAgentEnv({
-          engine: wsModel.engine,
-          workspaceId: wsModel.id,
-          socketPath: harness.store.socketPath,
-          serverUrl,
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        attachTerminal(ws, wsModel).catch((err: unknown) => {
+          logEvent("error", "ws", "terminal_attach_failed", {
+            workspaceId: wsModel.id,
+            error: errorMessage(err),
+          });
+          if (ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: "error", message: errorMessage(err) }));
+            ws.close(1011, "terminal attach failed");
+          }
         });
-
-        let attachCmd: string[];
-        if (wsModel.backend === "tmux" && wsModel.externalRef) {
-          const tmuxBin = await harness.tmux.bin();
-          attachCmd = [
-            tmuxBin,
-            "-L",
-            harness.tmux.getSocketName(),
-            "attach-session",
-            "-t",
-            wsModel.externalRef,
-          ];
-        } else if (wsModel.backend === "herdr" && wsModel.externalRef) {
-          const hcBin = (await harness.herdr.bin()) || "hc";
-          attachCmd = [hcBin, "attach", wsModel.externalRef];
-        } else {
-          attachCmd = engineCommand(wsModel.engine);
-        }
-
-        attachPtyWebSocket(ws, attachCmd, wsModel.cwd, env);
       });
       return;
     }
@@ -598,43 +670,86 @@ export async function startServer(options: {
   });
 
   // ---- Control Socket (Unix socket on macOS/Linux, Named Pipe on Windows) ----
-  if (process.platform !== "win32") {
-    await fs.unlink(harness.store.socketPath).catch(() => {});
-  }
   const unixServer = net.createServer((conn) => {
+    const decoder = new StringDecoder("utf8");
     let buf = "";
-    conn.on("data", async (chunk) => {
-      buf += chunk.toString("utf8");
+    let closed = false;
+    // Commands on one connection run in order, like the original sequential loop.
+    let queue: Promise<void> = Promise.resolve();
+
+    const reply = (payload: unknown): void => {
+      // The CLI may exit mid-turn (e.g. Ctrl-C on `send --wait`); writing then raises EPIPE.
+      if (closed || conn.destroyed || !conn.writable) return;
+      conn.write(`${JSON.stringify(payload)}\n`);
+    };
+
+    const handleLine = async (line: string): Promise<void> => {
+      let cmd = "unknown";
+      try {
+        const req = JSON.parse(line) as { cmd: string; args?: Record<string, unknown> };
+        cmd = String(req.cmd);
+        const result = await handleSocketCommand(harness, cmd, req.args ?? {}, login);
+        reply({ ok: true, data: result });
+      } catch (err) {
+        const msg = errorMessage(err);
+        logEvent("error", "control", "command_failed", { cmd, error: msg });
+        reply({ ok: false, error: msg });
+      }
+    };
+
+    conn.on("error", (err) => {
+      closed = true;
+      logEvent("warn", "control", "connection_error", { error: err.message, code: errorCode(err) });
+    });
+    conn.on("close", () => {
+      closed = true;
+    });
+
+    conn.on("data", (chunk: Buffer) => {
+      if (closed) return;
+      buf += decoder.write(chunk);
       const lines = buf.split("\n");
       buf = lines.pop() ?? "";
+      if (buf.length > MAX_CONTROL_LINE_CHARS) {
+        logEvent("warn", "control", "request_too_large", { limit: MAX_CONTROL_LINE_CHARS });
+        reply({ ok: false, error: "Request too large" });
+        closed = true;
+        buf = "";
+        conn.end();
+        return;
+      }
       for (const line of lines) {
         if (!line.trim()) continue;
-        try {
-          const req = JSON.parse(line) as {
-            cmd: string;
-            args?: Record<string, unknown>;
-          };
-          const result = await handleSocketCommand(harness, req.cmd, req.args ?? {}, login);
-          conn.write(`${JSON.stringify({ ok: true, data: result })}\n`);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          conn.write(`${JSON.stringify({ ok: false, error: msg })}\n`);
-        }
+        queue = queue.then(() => handleLine(line));
       }
     });
   });
 
-  await new Promise<void>((resolve, rejectListen) => {
-    unixServer.once("error", rejectListen);
-    unixServer.listen(harness.store.socketPath, () => {
-      unixServer.off("error", rejectListen);
-      // The socket is the CLI's trust boundary, so a failed chmod must abort startup.
-      const tighten =
-        process.platform === "win32"
-          ? Promise.resolve()
-          : fs.chmod(harness.store.socketPath, 0o600);
-      tighten.then(resolve, rejectListen);
-    });
+  try {
+    // HTTP first: if the port is taken we fail before disturbing any socket file.
+    await listenOn(httpServer, options.port, options.host);
+
+    if (process.platform !== "win32") {
+      // The probe above proved nobody is listening, so any file left here is stale.
+      await fs.unlink(socketPath).catch((err: unknown) => {
+        if (errorCode(err) !== "ENOENT") throw err;
+      });
+    }
+    await listenOn(unixServer, socketPath);
+    // The socket is the CLI's trust boundary, so a failed chmod must abort startup.
+    if (process.platform !== "win32") await fs.chmod(socketPath, 0o600);
+  } catch (err) {
+    harness.stop();
+    unixServer.close();
+    httpServer.close();
+    throw err;
+  }
+
+  httpServer.on("error", (err) => {
+    logEvent("error", "http", "server_error", { error: err.message, code: errorCode(err) });
+  });
+  unixServer.on("error", (err) => {
+    logEvent("error", "control", "server_error", { error: err.message, code: errorCode(err) });
   });
 
   if (!isLoopbackHost(options.host)) {
@@ -652,15 +767,18 @@ export async function startServer(options: {
     );
   }
 
-  await new Promise<void>((resolve, rejectListen) => {
-    httpServer.once("error", rejectListen);
-    httpServer.listen(options.port, options.host, () => {
-      httpServer.off("error", rejectListen);
-      resolve();
-    });
-  });
+  const close = async (): Promise<void> => {
+    harness.stop();
+    for (const bridge of ptyBridges) bridge.dispose();
+    for (const client of wss.clients) client.terminate();
+    unixServer.close();
+    httpServer.close();
+    // Upgraded and keep-alive sockets would otherwise keep close() pending forever.
+    httpServer.closeAllConnections();
+    await harness.store.flush();
+  };
 
-  return { harness, httpServer, unixServer, loginUrl: login };
+  return { harness, httpServer, unixServer, loginUrl: login, close };
 }
 
 

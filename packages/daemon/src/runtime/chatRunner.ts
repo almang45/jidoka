@@ -24,6 +24,13 @@ export class ChatRunner {
     return true;
   }
 
+  /** Terminate every running turn; used on daemon shutdown so agents are not orphaned. */
+  killAll(): void {
+    for (const proc of this.active.values()) {
+      if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGTERM");
+    }
+  }
+
   runTurn(
     workspace: Workspace,
     prompt: string,
