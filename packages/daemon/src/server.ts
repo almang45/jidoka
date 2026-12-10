@@ -529,7 +529,13 @@ export async function startServer(options: {
         return;
       }
 
-      const knowledge = await handleKnowledgeRoute(harness, req.method ?? "GET", url, () => readBody(req));
+      const knowledge = await handleKnowledgeRoute(
+        harness,
+        req.method ?? "GET",
+        url,
+        () => readBody(req),
+        (err) => err instanceof HttpError
+      );
       if (knowledge) {
         sendJson(res, knowledge.status, knowledge.data);
         return;
@@ -621,7 +627,8 @@ export async function startServer(options: {
         sendJson(res, 404, { error: err.message });
         return;
       }
-      const message = err instanceof Error ? err.message : String(err);
+      // Never echo a non-Error throwable: String() of an arbitrary value may carry a stack trace.
+      const message = err instanceof Error ? err.message : "Internal server error";
       process.stderr.write(
         `${JSON.stringify({
           ts: new Date().toISOString(),
@@ -630,7 +637,7 @@ export async function startServer(options: {
           event: "request_failed",
           method: req.method,
           path: pathname,
-          error: message,
+          error: errorMessage(err),
         })}\n`
       );
       if (!res.headersSent) sendJson(res, 500, { error: message });

@@ -534,8 +534,11 @@ export function App() {
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             />
             <div>
-              <label className="block text-[10px] uppercase text-slate-400 mb-1">Role template</label>
+              <label htmlFor="new-workspace-template" className="block text-[10px] uppercase text-slate-400 mb-1">
+                Role template
+              </label>
               <select
+                id="new-workspace-template"
                 value={newTemplate}
                 onChange={(e) => {
                   setNewTemplate(e.target.value);

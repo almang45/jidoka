@@ -2,8 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { ChatMessage, TranscriptSearchHit, Workspace } from "@jidoka/shared";
 import { ValidationError } from "./runtime/engines.js";
-import { truncateUtf8 } from "./memory.js";
 import { errorCode, errorMessage, logEvent } from "./log.js";
+import { readRegularFile } from "./safeFs.js";
 
 export const TRANSCRIPT_MAX_BYTES = 256 * 1024;
 /** Oldest transcripts beyond this are pruned so the directory (and every search) stays bounded. */
@@ -147,27 +147,22 @@ export class TranscriptStore {
       const match = FILE_PATTERN.exec(entry);
       if (!match) continue;
       const file = path.join(this.dir, entry);
-      let raw: string;
-      try {
-        const stat = await fs.stat(file);
-        // Files are written capped; anything larger was put there by hand and is read only partially.
-        raw = truncateUtf8(await fs.readFile(file, "utf8"), TRANSCRIPT_MAX_BYTES + 4096);
-        const nl = raw.indexOf("\n");
-        const header = parseHeader(nl >= 0 ? raw.slice(0, nl) : raw);
-        docs.push({
-          // The validated file name is authoritative; the header is only descriptive.
-          workspaceId: match[1],
-          name: header?.name ?? match[1],
-          source: header?.source ?? "tmux",
-          live: false,
-          updatedAt: header?.savedAt || Math.round(stat.mtimeMs),
-          text: header ? raw.slice(nl + 1) : raw,
-        });
-      } catch (err) {
-        // A file deleted mid-scan (prune, concurrent kill) is not an error for search.
-        if (errorCode(err) === "ENOENT") continue;
-        throw err;
-      }
+      // Files are written capped; anything larger was put there by hand and is read only partially.
+      // A file deleted mid-scan (prune, concurrent kill) reads as null and is skipped.
+      const read = await readRegularFile(file, TRANSCRIPT_MAX_BYTES + 4096);
+      if (!read) continue;
+      const raw = read.text;
+      const nl = raw.indexOf("\n");
+      const header = parseHeader(nl >= 0 ? raw.slice(0, nl) : raw);
+      docs.push({
+        // The validated file name is authoritative; the header is only descriptive.
+        workspaceId: match[1],
+        name: header?.name ?? match[1],
+        source: header?.source ?? "tmux",
+        live: false,
+        updatedAt: header?.savedAt || Math.round(read.mtimeMs),
+        text: header ? raw.slice(nl + 1) : raw,
+      });
     }
     return docs;
   }

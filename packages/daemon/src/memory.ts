@@ -38,11 +38,19 @@ export function validateMemoryContent(content: unknown): string {
   return content;
 }
 
+// C0 controls except tab and newline, plus DEL; newlines are folded separately.
+// eslint-disable-next-line no-control-regex -- stripping control characters is the point
+const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
+
 /** One bullet per append; newlines are folded so an entry cannot forge headings or extra bullets. */
 export function normalizeMemoryEntry(text: unknown): string {
   if (typeof text !== "string") throw new ValidationError("text must be a string");
-  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
-  const entry = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/\s*\n\s*/g, " ").trim();
+  const entry = text
+    .replace(CONTROL_CHARS, "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ");
   if (!entry) throw new ValidationError("text must not be empty");
   if (byteLength(entry) > MEMORY_APPEND_MAX_BYTES) {
     throw new ValidationError(`an entry is limited to ${MEMORY_APPEND_MAX_BYTES} bytes`);

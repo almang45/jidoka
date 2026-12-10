@@ -3,6 +3,7 @@ import path from "node:path";
 import type { CrewPersonality, RoleTemplate } from "@jidoka/shared";
 import { ValidationError, parseEngine } from "./runtime/engines.js";
 import { errorCode, logEvent } from "./log.js";
+import { readRegularFile } from "./safeFs.js";
 
 // The slug is the file name, so it is restricted to a path-safe subset.
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -94,6 +95,13 @@ function parseScalarOrFlow(raw: string, line: number): FrontmatterValue {
   return unquote(raw, line);
 }
 
+/** The value of an indented `- item` line, or null; string ops instead of a backtracking-prone regex. */
+function blockListItem(line: string): string | null {
+  const rest = line.trimStart();
+  if (rest.length === line.length || !rest.startsWith("-")) return null;
+  return rest.slice(1).trim();
+}
+
 /**
  * Parses the YAML subset role templates use: `key: value` scalars (plain, "json" or 'single'
  * quoted), flow lists `[a, b]`, flow maps `{a: 1}` and block lists (`key:` then `- item` lines).
@@ -112,10 +120,10 @@ export function parseFrontmatter(text: string): { data: Record<string, Frontmatt
     const lineNo = i + 1;
     const line = lines[i];
     if (!line.trim() || line.trimStart().startsWith("#")) continue;
-    const item = /^\s+-\s*(.*)$/.exec(line);
-    if (item) {
+    const item = blockListItem(line);
+    if (item !== null) {
       if (!listKey) throw new ValidationError(`frontmatter line ${lineNo}: list item without a key`);
-      (data[listKey] as string[]).push(unquote(item[1].trim(), lineNo));
+      (data[listKey] as string[]).push(unquote(item, lineNo));
       continue;
     }
     const kv = /^([A-Za-z_][A-Za-z0-9_-]*):(.*)$/.exec(line);
@@ -338,7 +346,7 @@ export class TemplateStore {
   async list(): Promise<RoleTemplate[]> {
     await this.ensureReady();
     const out: RoleTemplate[] = [];
-    for (const entry of (await fs.readdir(this.dir)).sort()) {
+    for (const entry of (await fs.readdir(this.dir)).sort((a, b) => a.localeCompare(b))) {
       if (!entry.endsWith(".md")) continue;
       const slug = entry.slice(0, -3);
       if (!isValidTemplateSlug(slug)) {
@@ -359,22 +367,12 @@ export class TemplateStore {
   /** null when the template does not exist; ValidationError when its file is malformed. */
   async get(slug: string): Promise<RoleTemplate | null> {
     await this.ensureReady();
-    const file = this.fileFor(slug);
-    let text: string;
-    let mtimeMs: number;
-    try {
-      const stat = await fs.stat(file);
-      if (!stat.isFile()) return null;
-      if (stat.size > TEMPLATE_LIMITS.fileBytes) {
-        throw new ValidationError(`template ${slug} exceeds ${TEMPLATE_LIMITS.fileBytes} bytes`);
-      }
-      mtimeMs = stat.mtimeMs;
-      text = await fs.readFile(file, "utf8");
-    } catch (err) {
-      if (errorCode(err) === "ENOENT") return null;
-      throw err;
+    const read = await readRegularFile(this.fileFor(slug), TEMPLATE_LIMITS.fileBytes);
+    if (!read) return null;
+    if (read.size > TEMPLATE_LIMITS.fileBytes) {
+      throw new ValidationError(`template ${slug} exceeds ${TEMPLATE_LIMITS.fileBytes} bytes`);
     }
-    return parseTemplate(slug, text, Math.round(mtimeMs));
+    return parseTemplate(slug, read.text, Math.round(read.mtimeMs));
   }
 
   async save(slug: string, input: TemplateInput, opts: { create: boolean }): Promise<RoleTemplate> {

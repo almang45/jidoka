@@ -244,6 +244,18 @@ describe("role templates, memory and transcripts", () => {
       expect((await api("/api/search?q=x&n=500")).status).toBe(400);
     });
 
+    it("answers unexpected failures with a generic 500 and logs the detail", async () => {
+      const errSpy = vi.mocked(process.stderr.write);
+      vi.spyOn(harness().templates, "list").mockRejectedValue(new Error("EACCES: open '/private/data/templates'"));
+      const res = await api("/api/templates");
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "Internal server error" });
+      expect(errSpy.mock.calls.map((c) => String(c[0])).join("")).toContain("knowledge_route_failed");
+      // The server's own HTTP errors still pass through the route wrapper with their status.
+      const tooBig = await api("/api/memory/USER", { method: "PUT", body: JSON.stringify({ content: "x".repeat(1100 * 1024) }) });
+      expect(tooBig.status).toBe(413);
+    });
+
     it("requires the bearer token for the new routes", async () => {
       for (const p of ["/api/templates", "/api/memory", "/api/search?q=x"]) {
         expect((await fetch(`${baseUrl}${p}`)).status).toBe(401);

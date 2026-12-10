@@ -1,7 +1,8 @@
 import type { AgentEngine } from "@jidoka/shared";
 import type { JidokaHarness } from "./harness.js";
-import { parseEngine } from "./runtime/engines.js";
-import { assertTemplateSlug, type TemplateInput } from "./templates.js";
+import { ValidationError, parseEngine } from "./runtime/engines.js";
+import { TemplateNotFoundError, assertTemplateSlug, type TemplateInput } from "./templates.js";
+import { errorMessage, logEvent } from "./log.js";
 import { parseMemoryKind } from "./memory.js";
 import { parseSearchLimit, validateSearchQuery } from "./transcripts.js";
 
@@ -12,6 +13,18 @@ export interface RouteResult {
 
 /** 404-mapped by the HTTP layer; kept separate from ValidationError (400). */
 export class NotFoundError extends Error {}
+
+/** Unexpected failure in these routes: details go to the log, the client gets a constant message. */
+export class InternalRouteError extends Error {
+  constructor() {
+    super("Internal server error");
+    this.name = "InternalRouteError";
+  }
+}
+
+function isClientError(err: unknown): boolean {
+  return err instanceof ValidationError || err instanceof NotFoundError || err instanceof TemplateNotFoundError;
+}
 
 function templateInput(body: Record<string, unknown>): TemplateInput {
   return {
@@ -39,6 +52,24 @@ export function optionalTemplateSlug(value: unknown): string | undefined {
  * Callers have already passed the bearer/Origin checks.
  */
 export async function handleKnowledgeRoute(
+  harness: JidokaHarness,
+  method: string,
+  url: URL,
+  readBody: () => Promise<Record<string, unknown>>,
+  /** The caller's own client-facing errors (e.g. 413 from readBody), forwarded untouched. */
+  isCallerError: (err: unknown) => boolean = () => false
+): Promise<RouteResult | null> {
+  try {
+    return await routeKnowledge(harness, method, url, readBody);
+  } catch (err) {
+    if (isClientError(err) || isCallerError(err)) throw err;
+    // fs errors embed absolute paths under the data dir; keep them out of HTTP responses.
+    logEvent("error", "http", "knowledge_route_failed", { method, path: url.pathname, error: errorMessage(err) });
+    throw new InternalRouteError();
+  }
+}
+
+async function routeKnowledge(
   harness: JidokaHarness,
   method: string,
   url: URL,
