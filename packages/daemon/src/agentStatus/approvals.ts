@@ -24,10 +24,18 @@ export function approvalTimeoutMs(): number {
   return sec * 1000;
 }
 
-/** What "Always allow" remembers: the exact command for Bash (allowing all of Bash is too broad), else the tool. */
-export function approvalKey(toolName: string, input: Record<string, unknown> | undefined): string {
-  if (toolName === "Bash" && typeof input?.command === "string") return `Bash\u0000${input.command}`;
-  return toolName;
+/**
+ * What "Always allow" remembers: for Bash the exact command (allowing all of Bash is too broad), else the tool.
+ * The command arrives trimmed for display, so Bash is keyed on the CLI's hash of the full command; without
+ * that hash the command cannot be identified exactly and null means "never remember, never match".
+ */
+export function approvalKey(
+  toolName: string,
+  input: Record<string, unknown> | undefined,
+  commandSha256?: string
+): string | null {
+  if (toolName !== "Bash") return toolName;
+  return typeof input?.command === "string" && commandSha256 ? `Bash\u0000sha256:${commandSha256}` : null;
 }
 
 interface PendingEntry {
@@ -95,15 +103,15 @@ export class ApprovalBroker {
     return true;
   }
 
-  isAlwaysAllowed(workspaceId: string, sessionId: string | undefined, key: string): boolean {
-    if (!sessionId) return false;
+  isAlwaysAllowed(workspaceId: string, sessionId: string | undefined, key: string | null): boolean {
+    if (!sessionId || key === null) return false;
     const entry = this.alwaysAllowed.get(workspaceId);
     return entry?.sessionId === sessionId && entry.keys.has(key);
   }
 
   /** Session-scoped: without a Claude session id there is nothing safe to scope to, so nothing is remembered. */
-  rememberAlwaysAllow(workspaceId: string, sessionId: string | undefined, key: string): void {
-    if (!sessionId) return;
+  rememberAlwaysAllow(workspaceId: string, sessionId: string | undefined, key: string | null): void {
+    if (!sessionId || key === null) return;
     let entry = this.alwaysAllowed.get(workspaceId);
     if (entry?.sessionId !== sessionId) {
       entry = { sessionId, keys: new Set() };

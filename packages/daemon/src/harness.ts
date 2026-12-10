@@ -269,9 +269,7 @@ export class JidokaHarness {
             touched.add(w);
           }
         } else if (w.status !== "idle") {
-          w.status = "idle";
-          w.activity = "Session ended";
-          this.agentStatus.recordRuntime(w, "tmux session not found");
+          this.agentStatus.runtimeTransition(w, { status: "idle", activity: "Session ended" }, "tmux session not found");
           touched.add(w);
         }
       }
@@ -390,9 +388,7 @@ export class JidokaHarness {
 
     if (ws.backend === "tmux" && ws.externalRef) {
       await this.tmux.sendText(ws.externalRef, formatted, true);
-      ws.status = "working";
-      ws.activity = "Sent to tmux";
-      this.agentStatus.recordRuntime(ws, "prompt sent to tmux");
+      this.agentStatus.runtimeTransition(ws, { status: "working", activity: "Sent to tmux" }, "prompt sent to tmux");
       this.emit({ type: "workspace_updated", workspace: ws });
       return { workspace: ws };
     }
@@ -433,8 +429,14 @@ export class JidokaHarness {
             this.store.scheduleSave();
           },
           onUpdateWorkspace: (patch) => {
-            Object.assign(ws, patch);
-            if (patch.status) this.agentStatus.recordRuntime(ws, `chat turn: ${patch.activity ?? patch.status}`);
+            const { status, activity, ...rest } = patch;
+            Object.assign(ws, rest);
+            if (status) {
+              const change = { status, activity: activity ?? ws.activity };
+              this.agentStatus.runtimeTransition(ws, change, `chat turn: ${activity ?? status}`);
+            } else if (activity !== undefined) {
+              ws.activity = activity;
+            }
             this.emit({ type: "workspace_updated", workspace: ws });
             this.store.scheduleSave();
           },
@@ -533,9 +535,7 @@ export class JidokaHarness {
     } else {
       this.chat.interrupt(ws.id);
     }
-    ws.status = "idle";
-    ws.activity = "Interrupted";
-    this.agentStatus.recordRuntime(ws, "interrupted by user");
+    this.agentStatus.runtimeTransition(ws, { status: "idle", activity: "Interrupted" }, "interrupted by user");
     ws.updatedAt = Date.now();
     this.emit({ type: "workspace_updated", workspace: ws });
     this.store.scheduleSave();

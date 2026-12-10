@@ -146,7 +146,9 @@ A workspace is `working`, `blocked` (needs you), `done`, `idle` or `error`. Wher
   control socket. The daemon validates it (256 KiB cap, event allowlist, field patterns, the workspace
   must exist) and maps it: prompt/tool events → `working`, `PermissionRequest` and permission/elicitation
   notifications → `blocked`, `Stop` → `done`, `SessionEnd` → `idle`. The hook always exits `0`, so a
-  stopped daemon never blocks Claude.
+  stopped daemon never blocks Claude. If a hook-driven pane sits in `working`/`blocked` with no hook
+  and no output for 5 minutes (a missed `Stop`, say) and no Web UI approval is pending, the screen
+  rules re-judge it once; hooks take over again with the next event.
   The hook command is `JIDOKA_HOOK_COMMAND` (absolute path to the `jidoka` CLI) if set, else the CLI
   built next to the daemon, else `jidoka` on `PATH`; with none of these, or with `JIDOKA_CLAUDE_HOOKS=0`,
   Claude falls back to screen rules.
@@ -175,7 +177,10 @@ shows **Allow / Always / Deny** with the tool name and an input summary on the w
   the request is cancelled. In all three cases the hook returns no decision and Claude shows its
   own terminal prompt.
 - **Always** is session-scoped and in-memory: it allows the same tool (for `Bash`, the exact same
-  command) until that Claude session ends or the daemon restarts. Deny returns a deny decision with a
+  command) until that Claude session ends or the daemon restarts. Hook input is trimmed for display
+  (4000 chars per field), so for `Bash` the CLI also sends a SHA-256 of the full command and Always
+  matches on that hash; a `Bash` request without the hash is never remembered. A `PermissionRequest`
+  whose hook input exceeds 1 MiB is not forwarded at all: Claude asks in the terminal. Deny returns a deny decision with a
   message, and Claude continues without running the tool.
 
 ### Security

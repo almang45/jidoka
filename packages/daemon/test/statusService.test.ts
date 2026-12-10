@@ -1,10 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "@jidoka/shared";
 import { ApprovalBroker, approvalKey, approvalTimeoutMs } from "../src/agentStatus/approvals.js";
-import { type AgentStatusDeps, AgentStatusService, SCREEN_QUIET_MS } from "../src/agentStatus/statusService.js";
+import crypto from "node:crypto";
+import {
+  type AgentStatusDeps,
+  AgentStatusService,
+  HOOK_STALE_MS,
+  SCREEN_QUIET_MS,
+} from "../src/agentStatus/statusService.js";
 import { ValidationError } from "../src/runtime/engines.js";
 
 const TIMEOUT_MS = 10_000;
+
+const sha256 = (text: string): string => crypto.createHash("sha256").update(text, "utf8").digest("hex");
+/** A Bash PermissionRequest payload as the CLI sends it: display command plus the hash of the full one. */
+const bash = (command: string, fullCommand = command) => ({
+  tool_name: "Bash",
+  tool_input: { command },
+  command_sha256: sha256(fullCommand),
+});
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -148,17 +162,17 @@ describe("AgentStatusService", () => {
     });
 
     it("remembers always-allow for the same command in the same session only", async () => {
-      const first = hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "pnpm test" } });
+      const first = hook("PermissionRequest", bash("pnpm test"));
       await vi.waitFor(() => expect(ws.pendingApprovals).toHaveLength(1));
       service.decide(ws.id, ws.pendingApprovals![0].id, "always");
       await first;
 
-      await expect(hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "pnpm test" } })).resolves.toEqual({
+      await expect(hook("PermissionRequest", bash("pnpm test"))).resolves.toEqual({
         decision: { behavior: "allow" },
       });
 
       // A different command still asks.
-      const other = hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "rm -rf /" } });
+      const other = hook("PermissionRequest", bash("rm -rf /"));
       await vi.waitFor(() => expect(ws.pendingApprovals).toHaveLength(1));
       service.decide(ws.id, ws.pendingApprovals![0].id, "deny");
       await other;
@@ -167,11 +181,56 @@ describe("AgentStatusService", () => {
       const nextSession = service.handleHook({
         workspace: ws.id,
         event: "PermissionRequest",
-        payload: { session_id: "s2", tool_name: "Bash", tool_input: { command: "pnpm test" } },
+        payload: { session_id: "s2", ...bash("pnpm test") },
       });
       await vi.waitFor(() => expect(ws.pendingApprovals).toHaveLength(1));
       service.decide(ws.id, ws.pendingApprovals![0].id, "allow");
       await nextSession;
+    });
+
+    it("keys always-allow on the full command, not its trimmed display prefix", async () => {
+      const prefix = "x".repeat(4000);
+      const first = hook("PermissionRequest", bash(`${prefix}…`, `${prefix} && echo safe`));
+      await vi.waitFor(() => expect(ws.pendingApprovals).toHaveLength(1));
+      service.decide(ws.id, ws.pendingApprovals![0].id, "always");
+      await first;
+
+      // Same display text, different full command: must ask again.
+      const other = hook("PermissionRequest", bash(`${prefix}…`, `${prefix} && rm -rf ~`));
+      await vi.waitFor(() => expect(ws.pendingApprovals).toHaveLength(1));
+      service.decide(ws.id, ws.pendingApprovals![0].id, "deny");
+      await expect(other).resolves.toMatchObject({ decision: { behavior: "deny" } });
+    });
+
+    it("never remembers always-allow for a Bash command without its hash", async () => {
+      const payload = { tool_name: "Bash", tool_input: { command: "pnpm test" } };
+      const first = hook("PermissionRequest", payload);
+      await vi.waitFor(() => expect(ws.pendingApprovals).toHaveLength(1));
+      service.decide(ws.id, ws.pendingApprovals![0].id, "always");
+      await expect(first).resolves.toEqual({ decision: { behavior: "allow" } });
+
+      const again = hook("PermissionRequest", payload);
+      await vi.waitFor(() => expect(ws.pendingApprovals).toHaveLength(1));
+      service.decide(ws.id, ws.pendingApprovals![0].id, "deny");
+      await again;
+    });
+
+    it("stays blocked on the next request while other approvals are pending", async () => {
+      const first = hook("PermissionRequest", bash("make"));
+      await vi.waitFor(() => expect(ws.pendingApprovals).toHaveLength(1));
+      const second = hook("PermissionRequest", { tool_name: "Write", tool_input: { file_path: "/tmp/x" } });
+      await vi.waitFor(() => expect(ws.pendingApprovals).toHaveLength(2));
+      const [a, b] = ws.pendingApprovals!;
+
+      service.decide(ws.id, a.id, "allow");
+      await first;
+      expect(ws).toMatchObject({ status: "blocked", activity: "Needs approval: Write", needsAttention: true });
+      expect(ws.pendingApprovals).toHaveLength(1);
+
+      service.decide(ws.id, b.id, "allow");
+      await second;
+      expect(ws).toMatchObject({ status: "working", needsAttention: false, pendingApprovals: undefined });
+      expect(notify).toHaveBeenCalledTimes(1);
     });
 
     it("skips the long-poll when no web UI is connected", async () => {
@@ -237,6 +296,71 @@ describe("AgentStatusService", () => {
       expect(notify).toHaveBeenCalledWith("agent finished", expect.any(String), "success", ws.id);
     });
 
+    it("replaces the blocked activity when the screen leaves blocked", async () => {
+      ws.engine = "shell";
+      ws.status = "blocked";
+      ws.activity = "Needs you: Confirmation prompt";
+      ws.needsAttention = true;
+      const now = Date.now();
+      capture.mockResolvedValue("~ $");
+      await service.pollScreens(
+        workspaces,
+        [{ name: "jd-00aaaa", windows: 1, attached: false, activity: now - 3000, cwd: "", currentCommand: "zsh" }],
+        capture,
+        now
+      );
+      expect(ws).toMatchObject({ status: "idle", activity: "Waiting for input", needsAttention: false });
+    });
+
+    it("re-judges a hook pane only after a long quiet spell while working", async () => {
+      await hook("PreToolUse", { tool_name: "Bash" });
+      const session = (activity: number) => [
+        { name: "jd-00aaaa", windows: 1, attached: false, activity, cwd: "", currentCommand: "claude" },
+      ];
+      capture.mockClear();
+      capture.mockResolvedValue("All done");
+
+      // Quiet, but not for long: hooks stay in charge.
+      const t0 = Date.now();
+      await service.pollScreens(workspaces, session(t0 - 3000), capture, t0);
+      expect(capture).not.toHaveBeenCalled();
+
+      // Pane output is old but the last hook is recent: still hooks.
+      await service.pollScreens(workspaces, session(t0 - HOOK_STALE_MS), capture, t0 + 1000);
+      expect(capture).not.toHaveBeenCalled();
+
+      // No hook and no output for HOOK_STALE_MS: the missed Stop is corrected from the screen.
+      const later = t0 + HOOK_STALE_MS;
+      await service.pollScreens(workspaces, session(t0), capture, later);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(ws).toMatchObject({ status: "done", statusSource: { kind: "screen" } });
+      expect(service.usesHooks(ws)).toBe(true);
+
+      // Hooks resume control as soon as one arrives.
+      await hook("UserPromptSubmit");
+      expect(ws).toMatchObject({ status: "working", statusSource: { kind: "hook" } });
+    });
+
+    it("keeps the hook source when a stale pane's screen agrees, and waits on web approvals", async () => {
+      await hook("PreToolUse", { tool_name: "Bash" });
+      const t0 = Date.now();
+      const sessions = [{ name: "jd-00aaaa", windows: 1, attached: false, activity: t0, cwd: "", currentCommand: "claude" }];
+      capture.mockClear();
+      capture.mockResolvedValue("✻ Thinking… (esc to interrupt)");
+      await service.pollScreens(workspaces, sessions, capture, t0 + HOOK_STALE_MS);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(ws.statusSource).toMatchObject({ kind: "hook", event: "PreToolUse" });
+
+      const reply = hook("PermissionRequest", bash("make"));
+      await vi.waitFor(() => expect(ws.pendingApprovals).toHaveLength(1));
+      capture.mockClear();
+      const late = Date.now() + 2 * HOOK_STALE_MS;
+      await service.pollScreens(workspaces, [{ ...sessions[0], activity: late - HOOK_STALE_MS }], capture, late);
+      expect(capture).not.toHaveBeenCalled();
+      service.decide(ws.id, ws.pendingApprovals![0].id, "deny");
+      await reply;
+    });
+
     it("skips Claude panes once hooks report, and survives capture failures", async () => {
       const now = Date.now();
       const sessions = [{ name: "jd-00aaaa", windows: 1, attached: false, activity: now - 3000, cwd: "", currentCommand: "claude" }];
@@ -251,6 +375,16 @@ describe("AgentStatusService", () => {
     });
   });
 
+  it("clears attention when the runtime moves a blocked workspace on", async () => {
+    await hook("Notification", { notification_type: "permission_prompt" });
+    expect(ws.needsAttention).toBe(true);
+    publish.mockClear();
+    service.runtimeTransition(ws, { status: "idle", activity: "Interrupted" }, "interrupted by user");
+    expect(ws).toMatchObject({ status: "idle", needsAttention: false, statusSource: { kind: "runtime" } });
+    // The runtime caller broadcasts itself.
+    expect(publish).not.toHaveBeenCalled();
+  });
+
   it("explains the current status", async () => {
     expect(service.explain(ws)).toMatchObject({ status: "idle", source: null, hooksEnabled: false, pendingApprovals: [] });
     await hook("PreToolUse", { tool_name: "Grep" });
@@ -263,9 +397,17 @@ describe("AgentStatusService", () => {
 });
 
 describe("approval helpers", () => {
-  it("scopes always-allow keys to the Bash command", () => {
-    expect(approvalKey("Bash", { command: "ls" })).not.toBe(approvalKey("Bash", { command: "rm" }));
+  it("scopes always-allow keys to the hash of the full Bash command", () => {
+    expect(approvalKey("Bash", { command: "ls" }, sha256("ls"))).not.toBe(approvalKey("Bash", { command: "ls" }, sha256("rm")));
+    expect(approvalKey("Bash", { command: "ls" })).toBeNull();
+    expect(approvalKey("Bash", undefined, sha256("ls"))).toBeNull();
     expect(approvalKey("Edit", { file_path: "/a" })).toBe(approvalKey("Edit", { file_path: "/b" }));
+  });
+
+  it("never matches or remembers a null key", () => {
+    const broker = new ApprovalBroker(1000);
+    broker.rememberAlwaysAllow("ws-1", "s1", null);
+    expect(broker.isAlwaysAllowed("ws-1", "s1", null)).toBe(false);
   });
 
   it("bounds the configured approval timeout", () => {

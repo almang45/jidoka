@@ -24,6 +24,7 @@ const SESSION_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 // Built-in tools are PascalCase; MCP tools are mcp__<server>__<tool>.
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
 const KEYWORD_PATTERN = /^[a-z_]{1,64}$/;
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_MESSAGE_CHARS = 2000;
 
 /** A hook call after validation: only the fields Jidoka acts on, all bounded and typed. */
@@ -33,6 +34,8 @@ export interface HookEvent {
   sessionId?: string;
   toolName?: string;
   toolInput?: Record<string, unknown>;
+  /** SHA-256 (hex) of the full, untrimmed tool_input.command, computed by the CLI before it trims. */
+  commandSha256?: string;
   /** Notification hook: permission_prompt, idle_prompt, auth_success, elicitation_dialog, ... */
   notificationType?: string;
   message?: string;
@@ -97,6 +100,7 @@ export function parseHookRequest(args: Record<string, unknown>): HookEvent {
     sessionId: optionalString(payload, "session_id", SESSION_ID_PATTERN),
     toolName: optionalString(payload, "tool_name", TOOL_NAME_PATTERN),
     toolInput,
+    commandSha256: optionalString(payload, "command_sha256", SHA256_HEX_PATTERN),
     notificationType: optionalString(payload, "notification_type", KEYWORD_PATTERN),
     message: typeof message === "string" ? sanitizeText(message, MAX_MESSAGE_CHARS) : undefined,
     trigger:

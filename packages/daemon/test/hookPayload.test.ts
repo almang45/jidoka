@@ -20,6 +20,7 @@ describe("parseHookRequest", () => {
         session_id: "abc-123",
         tool_name: "mcp__github__create_issue",
         tool_input: { title: "x" },
+        command_sha256: "a".repeat(64),
         transcript_path: "/ignored",
       },
     });
@@ -29,6 +30,7 @@ describe("parseHookRequest", () => {
       sessionId: "abc-123",
       toolName: "mcp__github__create_issue",
       toolInput: { title: "x" },
+      commandSha256: "a".repeat(64),
       notificationType: undefined,
       message: undefined,
       trigger: undefined,
@@ -44,6 +46,9 @@ describe("parseHookRequest", () => {
     ["bad session id", { workspace: WS, event: "Stop", payload: { session_id: "a b" } }],
     ["array tool_input", { workspace: WS, event: "PreToolUse", payload: { tool_input: [1] } }],
     ["non-string message", { workspace: WS, event: "Notification", payload: { message: 1 } }],
+    ["short command hash", { workspace: WS, event: "PermissionRequest", payload: { command_sha256: "abc" } }],
+    ["uppercase command hash", { workspace: WS, event: "PermissionRequest", payload: { command_sha256: "A".repeat(64) } }],
+    ["non-string command hash", { workspace: WS, event: "PermissionRequest", payload: { command_sha256: 1 } }],
     ["bad notification type", { workspace: WS, event: "Notification", payload: { notification_type: "X; rm" } }],
   ])("rejects %s", (_label, args) => {
     expect(() => parseHookRequest(args as Record<string, unknown>)).toThrow(ValidationError);
