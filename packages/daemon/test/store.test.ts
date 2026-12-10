@@ -141,6 +141,69 @@ describe("DataStore", () => {
     expect((await fs.readdir(dir)).filter((f) => f.includes(".tmp."))).toEqual([]);
   });
 
+  it("serializes overlapping flushes so the latest state wins", async () => {
+    const store = new DataStore(dir);
+    await store.init();
+    const flushes = [1, 2, 3, 4, 5].map((n) => {
+      store.getState().jobs = [{ id: `job-${n}` } as PersistedState["jobs"][number]];
+      return store.flush();
+    });
+    await expect(Promise.all(flushes)).resolves.toBeDefined();
+    expect((await readState()).jobs).toEqual([{ id: "job-5" }]);
+  });
+
+  it("lets an explicit (shutdown) flush supersede a pending debounced save", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const store = new DataStore(dir);
+    await store.init();
+    const writeSpy = vi.spyOn(fs, "writeFile");
+
+    store.getState().jobs = [{ id: "job-final" } as PersistedState["jobs"][number]];
+    store.scheduleSave();
+    await store.flush();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+    expect((await readState()).jobs).toEqual([{ id: "job-final" }]);
+    // The debounce slot is free again, so later changes still get saved.
+    store.scheduleSave();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(writeSpy).toHaveBeenCalledTimes(2);
+    await store.flush(); // drain the in-flight save before cleanup removes the dir
+  });
+
+  it("serializes a shutdown flush behind an in-flight debounced save", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const store = new DataStore(dir);
+    await store.init();
+    const order: string[] = [];
+    const rename = fs.rename.bind(fs);
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      order.push("rename-start");
+      await new Promise((r) => setImmediate(r));
+      await rename(from, to);
+      order.push("rename-end");
+    });
+
+    store.scheduleSave();
+    await vi.advanceTimersByTimeAsync(250); // debounced flush now in flight
+    store.getState().jobs = [{ id: "job-shutdown" } as PersistedState["jobs"][number]];
+    await store.flush();
+
+    expect(order).toEqual(["rename-start", "rename-end", "rename-start", "rename-end"]);
+    expect((await readState()).jobs).toEqual([{ id: "job-shutdown" }]);
+  });
+
+  it("keeps flushing after a failed write", async () => {
+    const store = new DataStore(dir);
+    await store.init();
+    vi.spyOn(fs, "writeFile").mockRejectedValueOnce(new Error("EIO"));
+    await expect(store.flush()).rejects.toThrow("EIO");
+    store.getState().jobs = [{ id: "job-after" } as PersistedState["jobs"][number]];
+    await store.flush();
+    expect((await readState()).jobs).toEqual([{ id: "job-after" }]);
+  });
+
   it("debounces scheduleSave into a single flush", async () => {
     vi.useFakeTimers();
     const store = new DataStore(dir);
