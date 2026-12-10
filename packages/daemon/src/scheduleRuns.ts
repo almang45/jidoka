@@ -10,6 +10,8 @@ export interface RunOutcome {
 }
 
 export interface ScheduleRunHandle {
+  /** Binds the run to the workspace it was sent to, once that is resolved. */
+  attach(workspaceId: string): void;
   /** Call once the prompt reached the agent; starts screen polling for tmux workspaces. */
   dispatched(): void;
   /** Idempotent: only the first outcome of a run counts. */
@@ -59,7 +61,7 @@ function lastLines(screen: string, n: number): string {
 
 interface ActiveRun {
   scheduleId: string;
-  workspaceId: string;
+  workspaceId: string | undefined;
   timeout: NodeJS.Timeout;
   poll: NodeJS.Timeout | null;
   polling: boolean;
@@ -89,7 +91,11 @@ export class ScheduleRunTracker {
     return this.active.has(scheduleId);
   }
 
-  begin(scheduleId: string, workspaceId: string): ScheduleRunHandle {
+  /**
+   * Claims the schedule's run slot synchronously, so callers can await target resolution afterwards
+   * without a second trigger slipping in; the workspace can be attached once known.
+   */
+  begin(scheduleId: string, workspaceId?: string): ScheduleRunHandle {
     if (this.active.has(scheduleId)) throw new Error(`Run already active for ${scheduleId}`);
     const run: ActiveRun = {
       scheduleId,
@@ -106,8 +112,11 @@ export class ScheduleRunTracker {
     };
     this.active.set(scheduleId, run);
     return {
+      attach: (id) => {
+        run.workspaceId = id;
+      },
       dispatched: () => {
-        const ws = this.deps.getWorkspace(workspaceId);
+        const ws = run.workspaceId ? this.deps.getWorkspace(run.workspaceId) : undefined;
         if (run.done || ws?.backend !== "tmux") return;
         run.poll = setInterval(() => this.pollTmux(run), this.pollMs);
       },
@@ -122,6 +131,16 @@ export class ScheduleRunTracker {
         this.complete(run, { status: "error", text: "Workspace was removed before the run finished" });
       }
     }
+  }
+
+  /** Drops a run without reporting an outcome (its schedule is gone); true when one was active. */
+  cancel(scheduleId: string): boolean {
+    const run = this.active.get(scheduleId);
+    if (!run) return false;
+    run.done = true;
+    this.clearTimers(run);
+    this.active.delete(scheduleId);
+    return true;
   }
 
   /** Drops timers without finishing runs: the daemon is going away and restart reconciles them. */
@@ -160,7 +179,7 @@ export class ScheduleRunTracker {
 
   private pollTmux(run: ActiveRun): void {
     if (run.polling || run.done) return;
-    const ws = this.deps.getWorkspace(run.workspaceId);
+    const ws = run.workspaceId ? this.deps.getWorkspace(run.workspaceId) : undefined;
     if (!ws) {
       this.complete(run, { status: "error", text: "Workspace was removed before the run finished" });
       return;
@@ -176,7 +195,7 @@ export class ScheduleRunTracker {
 
   private async onTimeout(run: ActiveRun): Promise<void> {
     if (run.done) return;
-    const ws = this.deps.getWorkspace(run.workspaceId);
+    const ws = run.workspaceId ? this.deps.getWorkspace(run.workspaceId) : undefined;
     const screen = ws?.backend === "tmux" ? await this.captureTail(ws) : "";
     const note = `No result after ${Math.round(this.timeoutMs / 1000)}s`;
     this.complete(run, { status: "timeout", text: screen ? `${note}\n${screen}` : note });

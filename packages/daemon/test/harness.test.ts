@@ -674,6 +674,41 @@ describe("JidokaHarness", () => {
       expect(sched.lastStatus).toBe("running");
     });
 
+    it("refuses the second of two concurrent triggers without touching the live run", async () => {
+      const sched = harness.addSchedule({ ...base, cron: "*/5 * * * *" });
+      // Untargeted, so the first trigger awaits workspace creation before sending.
+      const first = harness.triggerSchedule(sched.id);
+      const second = harness.triggerSchedule(sched.id);
+      await expect(second).rejects.toThrow(ScheduleBusyError);
+      await first;
+      expect(chat().runTurn).toHaveBeenCalledTimes(1);
+      expect(sched).toMatchObject({ lastStatus: "running", lastError: undefined });
+      lastTurn().cb.onComplete("done");
+      expect(sched).toMatchObject({ lastStatus: "ok", lastOutput: "done" });
+    });
+
+    it("advances nextRunAt when an overlapping fire is skipped", async () => {
+      const sched = harness.addSchedule({ ...base, cron: "*/5 * * * *" });
+      await harness.triggerSchedule(sched.id);
+      sched.nextRunAt = 1;
+      const emitted = eventsOf("schedules_updated").length;
+      await expect(harness.triggerSchedule(sched.id)).rejects.toThrow(ScheduleBusyError);
+      expect(sched.nextRunAt).toBeGreaterThan(Date.now());
+      expect(eventsOf("schedules_updated").length).toBe(emitted + 1);
+    });
+
+    it("deleting a schedule cancels its in-flight run without reporting it", async () => {
+      const sched = harness.addSchedule({ ...base, cron: "*/5 * * * *" });
+      await harness.triggerSchedule(sched.id);
+      const runs = (harness as unknown as { scheduleRuns: { isActive(id: string): boolean } }).scheduleRuns;
+      expect(runs.isActive(sched.id)).toBe(true);
+      harness.removeSchedule(sched.id);
+      expect(runs.isActive(sched.id)).toBe(false);
+      lastTurn().cb.onComplete("late");
+      expect(sched.lastStatus).toBe("running");
+      expect(sched).not.toHaveProperty("lastOutput");
+    });
+
     it("records a busy target workspace as a failed run", async () => {
       const ws = await harness.createWorkspace({ engine: "claude", name: "busy" });
       await harness.sendMessage(ws.id, "user turn");

@@ -103,6 +103,39 @@ describe("ScheduleRunTracker", () => {
     ]);
   });
 
+  it("claims the slot before the workspace is known and polls once one is attached", async () => {
+    const run = tracker.begin("s1");
+    expect(tracker.isActive("s1")).toBe(true);
+    expect(() => tracker.begin("s1")).toThrow(/already active/);
+    tracker.workspaceRemoved("ws-1");
+    expect(tracker.isActive("s1")).toBe(true);
+    workspaces.set("ws-1", ws({ status: "idle" }));
+    run.attach("ws-1");
+    run.dispatched();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(finished).toEqual([["s1", { status: "ok", text: "line2\nline3" }]]);
+  });
+
+  it("times out an unattached run without a screen", async () => {
+    tracker.begin("s1");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(finished).toEqual([["s1", { status: "timeout", text: "No result after 60s" }]]);
+  });
+
+  it("cancel drops a run without reporting and ignores its late outcome", async () => {
+    workspaces.set("ws-1", ws({}));
+    const run = tracker.begin("s1", "ws-1");
+    run.dispatched();
+    expect(tracker.cancel("s1")).toBe(true);
+    expect(tracker.cancel("s1")).toBe(false);
+    expect(tracker.isActive("s1")).toBe(false);
+    run.finish({ status: "ok", text: "late" });
+    run.dispatched();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(finished).toEqual([]);
+    expect(captureScreen).not.toHaveBeenCalled();
+  });
+
   it("stopAll drops timers without reporting", async () => {
     workspaces.set("ws-1", ws({}));
     tracker.begin("s1", "ws-1").dispatched();

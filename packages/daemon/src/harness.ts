@@ -58,7 +58,6 @@ import {
   ScheduleRunTracker,
   reconcileInterruptedRuns,
   type RunOutcome,
-  type ScheduleRunHandle,
 } from "./scheduleRuns.js";
 import { applySchedulePatch, type SchedulePatch } from "./scheduleEdit.js";
 
@@ -1156,6 +1155,8 @@ export class JidokaHarness {
   }
 
   removeSchedule(id: string): void {
+    // A deleted schedule has nothing to report to, so its in-flight run is dropped without delivery.
+    if (this.scheduleRuns.cancel(id)) logEvent("info", "schedule", "run_cancelled", { scheduleId: id, reason: "deleted" });
     const s = this.store.getState();
     s.schedules = s.schedules.filter((x) => x.id !== id);
     this.emitSchedules();
@@ -1169,9 +1170,14 @@ export class JidokaHarness {
     const sched = this.findSchedule(idOrName);
     if (!sched) throw new Error(`Schedule not found: ${idOrName}`);
     if (this.scheduleRuns.isActive(sched.id)) {
+      // A skipped cron fire still consumes its slot, so nextRunAt must not stay in the past.
+      sched.nextRunAt = sched.enabled ? nextCronRun(sched.cron) : undefined;
+      this.emitSchedules();
       logEvent("warn", "schedule", "overlap_skipped", { scheduleId: sched.id, scheduleName: sched.name });
       throw new ScheduleBusyError(sched.name);
     }
+    // Claimed before any await so a concurrent trigger sees the slot taken.
+    const run = this.scheduleRuns.begin(sched.id);
     sched.lastRunAt = Date.now();
     sched.nextRunAt = sched.enabled ? nextCronRun(sched.cron) : undefined;
     sched.lastStatus = "running";
@@ -1179,17 +1185,13 @@ export class JidokaHarness {
     sched.lastFinishedAt = undefined;
     this.emitSchedules();
 
-    let run: ScheduleRunHandle | undefined;
     try {
       const { workspace, text } = await this.resolveScheduleTarget(sched);
-      run = this.scheduleRuns.begin(sched.id, workspace.id);
-      const handle = run;
-      await this.sendMessage(workspace.id, text, { onTurnEnd: (outcome) => handle.finish(outcome) });
+      run.attach(workspace.id);
+      await this.sendMessage(workspace.id, text, { onTurnEnd: (outcome) => run.finish(outcome) });
       run.dispatched();
     } catch (err) {
-      const failure: RunOutcome = { status: "error", text: errorMessage(err) };
-      if (run) run.finish(failure);
-      else this.finishScheduleRun(sched.id, failure);
+      run.finish({ status: "error", text: errorMessage(err) });
     }
     return sched;
   }

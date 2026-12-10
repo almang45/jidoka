@@ -194,10 +194,12 @@ When a scheduled run finishes, Jidoka can send `<schedule name> — <status>` pl
 (chat: the final assistant reply; tmux: the last 40 screen lines once the pane goes quiet) to the
 channels listed in the schedule's `deliver` array, filtered by `notifyOn` (`success`, `failure` or
 `always`, the default). Runs still going after `JIDOKA_SCHEDULE_TIMEOUT_MS` (default 30 min) are
-reported as `timeout`. A run that is still in progress refuses a second fire (HTTP 409).
+reported as `timeout`. A run that is still in progress refuses a second fire (HTTP 409); a skipped
+cron fire still advances `nextRunAt`. Deleting a schedule cancels its in-flight run without delivery.
 
 Secrets come only from env vars or `<data dir>/channels.json`. They are never written to
-`state.json`, never logged, and the API only returns masked targets.
+`state.json`, never logged, and the API only returns masked targets. The channel env vars below are
+always stripped from agent processes (independent of `JIDOKA_USE_API_KEY`).
 
 | Channel id (env) | Variables |
 |---|---|
