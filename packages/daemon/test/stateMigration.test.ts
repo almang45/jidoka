@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import type { CrewMember, ScheduledPrompt, Workspace } from "@jidoka/shared";
+import type { CrewJob, CrewMember, ScheduledPrompt, Workspace } from "@jidoka/shared";
 import { migrateLegacyState, migrationChanged, type LegacyStateInput } from "../src/stateMigration.js";
 
 const usage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
@@ -31,10 +31,14 @@ function crew(id: string, engine: string): CrewMember {
     engine: engine as CrewMember["engine"],
     defaultCwd: "/tmp",
     personality: { verbosity: 3, formality: 3, warmth: 3, directness: 3, humor: 3 },
-    memoryPath: "/tmp/m.md",
+    memoryPath: `/tmp/${id}.md`,
     createdAt: 1,
     usage,
   };
+}
+
+function job(id: string, crewId: string): CrewJob {
+  return { id, title: `title-${id}`, instructions: "i", crewId, cwd: "/tmp", status: "todo", createdAt: 1, updatedAt: 1, usage };
 }
 
 function schedule(id: string, engine: string): ScheduledPrompt {
@@ -59,6 +63,7 @@ describe("migrateLegacyState", () => {
     const state: LegacyStateInput = {
       workspaces: [workspace("w1", "claude", "chat"), workspace("w2", "shell", "tmux")],
       crew: [crew("c1", "agy")],
+      jobs: [job("j1", "c1")],
       schedules: [schedule("s1", "claude:work")],
     };
     const before = structuredClone(state);
@@ -72,6 +77,7 @@ describe("migrateLegacyState", () => {
     const state: LegacyStateInput = {
       workspaces: [workspace("hc-a1", "claude", "herdr"), workspace("hc-a2", "hermes", "herdr"), workspace("w1", "shell", "tmux")],
       crew: [],
+      jobs: [],
       schedules: [],
     };
     const report = migrateLegacyState(state);
@@ -80,35 +86,44 @@ describe("migrateLegacyState", () => {
       { id: "hc-a1", name: "name-hc-a1" },
       { id: "hc-a2", name: "name-hc-a2" },
     ]);
-    // A dropped herdr workspace is not also reported as an engine conversion.
-    expect(report.convertedWorkspaces).toEqual([]);
+    // A herdr workspace running hermes is reported once, as herdr.
+    expect(report.removedHermesWorkspaces).toEqual([]);
     expect(logged()).toEqual([
       expect.objectContaining({ level: "warn", component: "store", event: "legacy_herdr_workspaces_removed", count: 2 }),
     ]);
   });
 
-  it("keeps hermes records, moving them to shell and disabling crew and schedules", () => {
+  it("drops hermes workspaces, crew with their jobs and schedules, keeping memory files", () => {
     const state: LegacyStateInput = {
-      workspaces: [workspace("w1", "hermes", "chat")],
+      workspaces: [workspace("w1", "hermes", "chat"), workspace("w2", "agy", "tmux")],
       crew: [crew("c1", "hermes"), crew("c2", "claude")],
+      jobs: [job("j1", "c1"), job("j2", "c2")],
       schedules: [schedule("s1", "hermes"), schedule("s2", "agy")],
     };
     const report = migrateLegacyState(state);
 
-    expect(state.workspaces[0]).toMatchObject({ engine: "shell", backend: "chat" });
-    expect(state.workspaces[0].messages).toHaveLength(1);
-    expect(state.crew[0]).toMatchObject({ engine: "shell", archived: true });
-    expect(state.crew[1]).not.toHaveProperty("archived");
-    expect(state.schedules[0]).toMatchObject({ engine: "shell", enabled: false });
-    expect(state.schedules[1]).toMatchObject({ engine: "agy", enabled: true });
+    expect(state.workspaces.map((w) => w.id)).toEqual(["w2"]);
+    expect(state.crew.map((c) => c.id)).toEqual(["c2"]);
+    expect(state.jobs.map((j) => j.id)).toEqual(["j2"]);
+    expect(state.schedules.map((s) => s.id)).toEqual(["s2"]);
+    expect(JSON.stringify(state)).not.toContain("hermes");
+    expect(migrationChanged(report)).toBe(true);
     expect(report).toEqual({
       removedHerdrWorkspaces: [],
-      convertedWorkspaces: ["w1"],
-      disabledCrew: ["c1"],
-      disabledSchedules: ["s1"],
+      removedHermesWorkspaces: [{ id: "w1", name: "name-w1" }],
+      removedHermesCrew: [{ id: "c1", name: "c1" }],
+      removedHermesJobs: [{ id: "j1", name: "title-j1" }],
+      removedHermesSchedules: [{ id: "s1", name: "s1" }],
+      keptMemoryFiles: ["/tmp/c1.md"],
     });
     expect(logged()).toEqual([
-      expect.objectContaining({ level: "warn", event: "legacy_hermes_engine_migrated", disabledSchedules: ["s1"] }),
+      expect.objectContaining({
+        level: "warn",
+        component: "store",
+        event: "legacy_hermes_records_removed",
+        count: 4,
+        memoryFilesLeftInPlace: ["/tmp/c1.md"],
+      }),
     ]);
   });
 });

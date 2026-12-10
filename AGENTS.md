@@ -15,7 +15,7 @@ This file documents the architecture, build commands, conventions, and inter-age
 
 Supported platforms: **macOS and Linux only** (Windows is permanently out of scope). Requires **tmux >= 3.2**.
 
-Jidoka is **tmux-only**. It never shells out to the Herdr (`hc`) or Hermes Agent binaries; features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces are dropped, `hermes` records move to `shell` (crew archived, schedules disabled), each logged once as a `warn` event.
+Jidoka is **tmux-only**. It never shells out to the Herdr (`hc`) or Hermes Agent binaries; features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces and every `hermes` workspace, crew member (with its jobs) and schedule are removed, each kind logged once as a `warn` event listing ids/names; crew memory files stay on disk and their paths are logged.
 
 ## Repository Structure
 

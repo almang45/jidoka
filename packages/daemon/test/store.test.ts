@@ -127,18 +127,33 @@ describe("DataStore", () => {
           { id: "hc-a1", name: "t", engine: "claude", backend: "herdr", messages: [] },
           { id: "w1", name: "h", engine: "hermes", backend: "chat", messages: [] },
         ],
-        crew: [{ id: "c1", engine: "hermes" }],
-        schedules: [{ id: "s1", engine: "hermes", enabled: true }],
+        crew: [
+          { id: "c1", name: "old", engine: "hermes", memoryPath: path.join(dir, "memory", "old.md") },
+          { id: "c2", name: "keep", engine: "claude", memoryPath: path.join(dir, "memory", "keep.md") },
+        ],
+        jobs: [
+          { id: "j1", title: "gone", crewId: "c1" },
+          { id: "j2", title: "kept", crewId: "c2" },
+        ],
+        schedules: [
+          { id: "s1", name: "gone", engine: "hermes", enabled: true },
+          { id: "s2", name: "kept", engine: "agy", enabled: true },
+        ],
       }),
       "utf8"
     );
+    await fs.mkdir(path.join(dir, "memory"), { recursive: true });
+    await fs.writeFile(path.join(dir, "memory", "old.md"), "notes", "utf8");
     const store = new DataStore(dir);
     await store.init();
 
+    await expect(fs.readFile(path.join(dir, "memory", "old.md"), "utf8")).resolves.toBe("notes");
     const persisted = await readState();
-    expect(persisted.workspaces).toEqual([expect.objectContaining({ id: "w1", engine: "shell" })]);
-    expect(persisted.crew).toEqual([expect.objectContaining({ id: "c1", engine: "shell", archived: true })]);
-    expect(persisted.schedules).toEqual([expect.objectContaining({ id: "s1", engine: "shell", enabled: false })]);
+    expect(persisted.workspaces).toEqual([]);
+    expect(persisted.crew.map((c) => c.id)).toEqual(["c2"]);
+    expect(persisted.jobs.map((j) => j.id)).toEqual(["j2"]);
+    expect(persisted.schedules.map((s) => s.id)).toEqual(["s2"]);
+    expect(JSON.stringify(persisted)).not.toContain("hermes");
     const warnings = stderr.mock.calls.length;
     expect(warnings).toBe(2);
 

@@ -488,14 +488,6 @@ describe("JidokaHarness", () => {
       await expect(harness.startJob(job.id)).rejects.toBeInstanceOf(ValidationError);
     });
 
-    it("refuses to start a job for disabled crew", async () => {
-      const member = await harness.hireCrew({ name: "Old", role: "ops", engine: "shell" });
-      const job = await harness.addJob({ title: "T", instructions: "I", crewId: member.id, autoStart: false });
-      member.archived = true;
-      await expect(harness.startJob(job.id)).rejects.toThrow(/disabled/);
-      expect(job.status).toBe("todo");
-    });
-
     it("marks the job failed when its workspace cannot be created", async () => {
       const member = await harness.hireCrew({ name: "Shell", role: "ops", engine: "shell" });
       const job = await harness.addJob({ title: "T", instructions: "I", crewId: member.id, autoStart: false });

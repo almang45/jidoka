@@ -642,7 +642,6 @@ export class JidokaHarness {
     if (!job) throw new Error(`Job not found: ${jobId}`);
     const member = this.store.getState().crew.find((c) => c.id === job.crewId);
     if (!member) throw new Error(`Crew not found: ${job.crewId}`);
-    if (member.archived) throw new ValidationError(`Crew ${member.name} is disabled; hire a replacement on a supported engine`);
     if (job.status === "in_progress") {
       throw new ValidationError(`Job ${job.id} is already in progress`);
     }
