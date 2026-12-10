@@ -1,4 +1,10 @@
-name: Release Multi-OS Desktop Apps (Tauri v2)
+name: Release macOS Desktop App (Tauri v2)
+
+# macOS only: the daemon's PTY bridge (packages/daemon/src/runtime/ptyBridge.ts) shells out to
+# python3 pty.fork/termios and the primary session backend is tmux, neither of which exists on
+# Windows. Windows is unblocked by a ConPTY-based PTY bridge that does not depend on python3/tmux
+# (and no node-pty native module, which bun --compile cannot embed); Linux is unblocked by
+# validating tmux + PTY sessions end to end on a Linux desktop and adding .deb/AppImage targets back.
 
 on:
   push:
@@ -6,53 +12,111 @@ on:
       - "v*"
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PNPM_VERSION: "10.34.9"
+  NODE_VERSION: "22"
+  BUN_VERSION: "1.4.5"
+  TAURI_CLI_VERSION: "2.13.0"
+  # One universal binary instead of a per-arch matrix: a single job owns the draft release and
+  # latest.json (no cross-job upload race), and users get one .dmg regardless of chip.
+  TAURI_TARGET: universal-apple-darwin
 
 jobs:
-  publish-tauri:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            target: aarch64-apple-darwin
-            ext: ""
-          - platform: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            ext: ""
-          - platform: windows-latest
-            target: x86_64-pc-windows-msvc
-            ext: ".exe"
-
-    runs-on: ${{ matrix.platform }}
+  preflight:
+    name: Validate release configuration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Linux Tauri dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+      - name: Require updater signing key pair
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          missing=0
+          if [ -z "${TAURI_UPDATER_PUBKEY}" ]; then
+            echo "::error title=Missing updater public key::Set repository variable TAURI_UPDATER_PUBKEY to the contents of the .pub file from 'tauri signer generate'."
+            missing=1
+          fi
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
+            echo "::error title=Missing updater private key::Set repository secret TAURI_SIGNING_PRIVATE_KEY to the private key from 'tauri signer generate'."
+            missing=1
+          fi
+          exit "${missing}"
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
+      - name: Check Apple signing/notarization secrets are complete
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "${APPLE_CERTIFICATE}" ] && [ -z "${APPLE_CERTIFICATE_PASSWORD}" ]; then
+            echo "::error title=Incomplete Apple signing config::APPLE_CERTIFICATE is set but APPLE_CERTIFICATE_PASSWORD is not."
+            exit 1
+          fi
+          notarize_count=0
+          for value in "${APPLE_ID}" "${APPLE_PASSWORD}" "${APPLE_TEAM_ID}"; do
+            [ -n "${value}" ] && notarize_count=$((notarize_count + 1))
+          done
+          if [ "${notarize_count}" -ne 0 ] && [ "${notarize_count}" -ne 3 ]; then
+            echo "::error title=Incomplete notarization config::APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID must be set together."
+            exit 1
+          fi
+          if [ -z "${APPLE_CERTIFICATE}" ]; then
+            echo "::warning title=Unsigned macOS build::No APPLE_CERTIFICATE secret; the app will be unsigned and Gatekeeper will block it on first launch."
+          elif [ "${notarize_count}" -eq 0 ]; then
+            echo "::warning title=Not notarized::Signed but not notarized; Gatekeeper will still warn users on first launch."
+          fi
 
-      - uses: actions/setup-node@v4
+  publish-macos:
+    name: Build & publish (${{ github.ref_name }})
+    needs: preflight
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      # Only this job creates the draft release and uploads assets.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          persist-credentials: false
+
+      - name: Verify tag matches app version
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          app_version="$(jq -r '.version' src-tauri/tauri.conf.json)"
+          if [ "${GITHUB_REF_NAME}" != "v${app_version}" ]; then
+            echo "::error title=Version mismatch::Tag ${GITHUB_REF_NAME} does not match src-tauri/tauri.conf.json version v${app_version}."
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch (no release tags upstream)
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
-      - uses: swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "./src-tauri -> target"
 
@@ -61,23 +125,68 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Compile standalone jidoka-daemon sidecar
-        shell: bash
+      - name: Compile universal jidoka-daemon sidecar
         run: |
-          mkdir -p src-tauri/binaries
-          bun build --compile packages/daemon/dist/index.js \
-            --outfile "src-tauri/binaries/jidoka-daemon-${{ matrix.target }}${{ matrix.ext }}"
+          set -euo pipefail
+          out_dir="src-tauri/binaries"
+          work_dir="${RUNNER_TEMP}/sidecar"
+          mkdir -p "${out_dir}" "${work_dir}"
+          bun build --compile --target=bun-darwin-arm64 packages/daemon/dist/index.js --outfile "${work_dir}/jidoka-daemon-arm64"
+          bun build --compile --target=bun-darwin-x64 packages/daemon/dist/index.js --outfile "${work_dir}/jidoka-daemon-x64"
+          # Tauri resolves externalBin by target triple, so a universal build needs a fat sidecar.
+          lipo -create "${work_dir}/jidoka-daemon-arm64" "${work_dir}/jidoka-daemon-x64" \
+            -output "${out_dir}/jidoka-daemon-${TAURI_TARGET}"
+          lipo "${out_dir}/jidoka-daemon-${TAURI_TARGET}" -verify_arch arm64 x86_64
 
-      - name: Build Tauri v2 installers & publish GitHub Release
-        uses: tauri-apps/tauri-action@v0
+      - name: Write release config override (updater pubkey)
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          set -euo pipefail
+          override="${RUNNER_TEMP}/tauri.release.conf.json"
+          jq -n --arg pubkey "${TAURI_UPDATER_PUBKEY}" '{plugins: {updater: {pubkey: $pubkey}}}' > "${override}"
+          echo "TAURI_RELEASE_OVERRIDE=${override}" >> "${GITHUB_ENV}"
+
+      # Unset secrets expand to empty strings, which the bundler can mistake for configured signing;
+      # export only the optional secrets that are actually set so unsigned builds stay unsigned.
+      - name: Export optional signing secrets
+        env:
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          for name in TAURI_SIGNING_PRIVATE_KEY_PASSWORD APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
+                      APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            value="${!name}"
+            if [ -n "${value}" ]; then
+              delimiter="EOF_$(openssl rand -hex 16)"
+              {
+                echo "${name}<<${delimiter}"
+                echo "${value}"
+                echo "${delimiter}"
+              } >> "${GITHUB_ENV}"
+            fi
+          done
+
+      - name: Build Tauri app & publish draft GitHub Release
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          tauriScript: pnpm dlx @tauri-apps/cli@${{ env.TAURI_CLI_VERSION }}
           tagName: v__VERSION__
           releaseName: "Jidoka v__VERSION__"
-          releaseBody: "Native desktop installers for macOS, Windows, and Linux. See Assets below."
+          releaseBody: |
+            Native macOS desktop app (universal: Apple Silicon + Intel). See Assets below.
+
+            If this build is not signed and notarized, macOS Gatekeeper will block the first launch:
+            right-click the app and choose Open, or run `xattr -dr com.apple.quarantine /Applications/Jidoka.app`.
           releaseDraft: true
           prerelease: false
-          args: --target ${{ matrix.target }}
+          args: --target ${{ env.TAURI_TARGET }} --config ${{ env.TAURI_RELEASE_OVERRIDE }}

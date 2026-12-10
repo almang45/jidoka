@@ -49,19 +49,55 @@ The daemon prints a one-time login URL (Jupyter-style). Open it to authenticate 
 Lost it? Run `node packages/cli/dist/index.js login-url` on the daemon host. You can also bind to a
 Tailscale address with `--bind 100.x.y.z:3210`; every API and terminal request still requires the token.
 
-## Native Desktop Apps (macOS, Linux — Tauri v2)
+## Native Desktop Apps (macOS — Tauri v2)
 
-Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the compiled daemon as a sidecar, adds a native system tray, OS notifications, and GitHub Releases auto-updating (`latest.json`):
+Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the compiled daemon as a sidecar, adds a native system tray, OS notifications, and signed auto-updates from GitHub Releases (`latest.json`).
 
-- **Automated Multi-OS Releases**: Push a version tag (`git tag v0.1.0 && git push origin v0.1.0`) or trigger **Actions → Release Multi-OS Desktop Apps (Tauri v2)** to build:
-  - **macOS**: `.dmg` & `.app` (Apple Silicon)
-  - **Linux**: `.AppImage` & `.deb`
-- **Local Desktop Dev** (requires Rust + Bun + Tauri CLI):
-  ```bash
-  pnpm build
-  bun build --compile packages/daemon/dist/index.js --outfile src-tauri/binaries/jidoka-daemon-$(rustc -vV | awk '/host:/{print $2}')
-  pnpm tauri:dev
-  ```
+Desktop releases are **macOS only** (universal `.dmg` / `.app` for Apple Silicon and Intel, macOS 12+). The daemon's PTY bridge relies on `python3` `pty`/`termios` and the main session backend is tmux, so Windows is blocked until there is a ConPTY-based PTY bridge, and Linux until tmux/PTY sessions are validated there. Linux users can still run the daemon + web UI directly (`pnpm build && pnpm start`).
+
+### Release configuration
+
+| Name | Kind | Required | Purpose |
+| --- | --- | --- | --- |
+| `TAURI_UPDATER_PUBKEY` | Actions **variable** | Yes | Updater public key (contents of the `.pub` file), injected into `plugins.updater.pubkey` at build time |
+| `TAURI_SIGNING_PRIVATE_KEY` | Actions **secret** | Yes | Updater private key used to sign the update bundle |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Actions secret | If the key has a password | Password for the private key |
+| `APPLE_CERTIFICATE` | Actions secret | No | Base64 of the Developer ID Application `.p12` |
+| `APPLE_CERTIFICATE_PASSWORD` | Actions secret | With `APPLE_CERTIFICATE` | `.p12` export password |
+| `APPLE_SIGNING_IDENTITY` | Actions secret | No | e.g. `Developer ID Application: <Name> (<TEAMID>)` |
+| `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` | Actions secrets | No (all three together) | Notarization (Apple ID, app-specific password, team ID) |
+
+The release workflow fails fast if the updater variable or secret is missing. Apple signing is optional: **unsigned or un-notarized builds are blocked by Gatekeeper** on first launch (right-click → Open, or `xattr -dr com.apple.quarantine /Applications/Jidoka.app`).
+
+Generate the updater key pair once and keep the private key out of the repo:
+
+```bash
+pnpm dlx @tauri-apps/cli@2.13.0 signer generate -w ~/.tauri/jidoka.key
+# (equivalent to `pnpm tauri signer generate -w ~/.tauri/jidoka.key` once @tauri-apps/cli is a devDependency)
+gh variable set TAURI_UPDATER_PUBKEY < ~/.tauri/jidoka.key.pub
+gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/jidoka.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # only if you set a password
+```
+
+Losing the private key means existing installs can no longer auto-update; back it up in your password manager.
+
+### Cutting a release
+
+1. Bump `version` in `src-tauri/tauri.conf.json` (and `src-tauri/Cargo.toml`) and merge to `main`.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0` (the tag must equal `v` + the app version), or run **Actions → Release macOS Desktop App (Tauri v2)** manually.
+3. The workflow creates a **draft** release with the `.dmg`, the signed updater bundle (`.app.tar.gz` + `.sig`) and `latest.json`. Review it and publish; installed apps only see the update once the release is published.
+
+### Local desktop dev
+
+Requires Rust, Bun and the Tauri CLI. The committed config has an empty updater `pubkey`, so local builds start fine but update checks fail verification by design.
+
+```bash
+pnpm build
+bun build --compile packages/daemon/dist/index.js --outfile src-tauri/binaries/jidoka-daemon-$(rustc -vV | awk '/host:/{print $2}')
+pnpm tauri:dev
+# Local `tauri build` without the updater private key: skip updater artifacts
+pnpm tauri:build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
 
 ## Inter-Agent CLI
 
