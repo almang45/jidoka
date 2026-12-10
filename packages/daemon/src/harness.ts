@@ -28,7 +28,7 @@ import {
 } from "./runtime/engines.js";
 import { OpsManager } from "./ops/index.js";
 import { errorMessage, logEvent } from "./log.js";
-import { nextCronRun, PromptScheduler } from "./scheduler.js";
+import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
 
 export type EventListener = (event: ServerEvent) => void;
 
@@ -833,6 +833,8 @@ export class JidokaHarness {
     targetWorkspaceId?: string;
     targetCrewId?: string;
   }): ScheduledPrompt {
+    // Throws CronValidationError so a schedule that could never fire is not persisted.
+    const parsed = validateCron(opts.cron);
     const sched: ScheduledPrompt = {
       id: `sched-${crypto.randomBytes(4).toString("hex")}`,
       name: opts.name,
@@ -843,7 +845,7 @@ export class JidokaHarness {
       targetWorkspaceId: opts.targetWorkspaceId,
       targetCrewId: opts.targetCrewId,
       enabled: true,
-      nextRunAt: nextCronRun(opts.cron),
+      nextRunAt: nextCronRun(parsed),
     };
     this.store.getState().schedules.push(sched);
     this.store.scheduleSave();

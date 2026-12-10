@@ -1,0 +1,30 @@
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitest/config";
+
+// Cron math is local-time based; pin the zone so results don't depend on the runner's locale.
+process.env.TZ = "UTC";
+
+const sharedSrc = (file: string): string =>
+  fileURLToPath(new URL(`../shared/src/${file}`, import.meta.url));
+
+export default defineConfig({
+  resolve: {
+    // Resolve the workspace package from source so tests don't depend on a prior `pnpm build`.
+    alias: [
+      { find: /^@jidoka\/shared\/paths$/, replacement: sharedSrc("paths.ts") },
+      { find: /^@jidoka\/shared$/, replacement: sharedSrc("index.ts") },
+    ],
+  },
+  test: {
+    include: ["test/**/*.test.ts"],
+    environment: "node",
+    restoreMocks: true,
+    unstubEnvs: true,
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.ts"],
+      reporter: ["text", "text-summary", "lcov", "json-summary"],
+      reportsDirectory: "coverage",
+    },
+  },
+});

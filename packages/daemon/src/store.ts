@@ -4,6 +4,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { resolveJidokaPaths } from "@jidoka/shared/paths";
 import { assertValidToken } from "./auth.js";
+import { logEvent } from "./log.js";
 import type {
   CrewJob,
   CrewMember,
@@ -31,6 +32,7 @@ export class DataStore {
   };
   private token = "";
   private saveTimer: NodeJS.Timeout | null = null;
+  private flushChain: Promise<void> = Promise.resolve();
 
   constructor(dataDir?: string) {
     const paths = resolveJidokaPaths(dataDir);
@@ -47,16 +49,10 @@ export class DataStore {
     this.token = await this.loadToken();
 
     const stateFile = path.join(this.dataDir, "state.json");
-    try {
-      const raw = await fs.readFile(stateFile, "utf8");
-      const parsed = JSON.parse(raw) as Partial<PersistedState>;
-      this.state = {
-        workspaces: parsed.workspaces ?? [],
-        crew: parsed.crew ?? [],
-        jobs: parsed.jobs ?? [],
-        schedules: parsed.schedules ?? [],
-      };
-    } catch {
+    const loaded = await this.loadState(stateFile);
+    if (loaded) {
+      this.state = loaded;
+    } else {
       // Seed default crew member if brand new
       const defaultCrewId = "crew-concierge";
       const memPath = path.join(this.memoryDir, "jidoka-lead.md");
@@ -113,6 +109,46 @@ export class DataStore {
     return generated;
   }
 
+  /**
+   * Returns the persisted state, or null when there is none to load (first run, or a corrupt
+   * file that has been moved aside). Other read errors propagate so state is never overwritten.
+   */
+  private async loadState(stateFile: string): Promise<PersistedState | null> {
+    let raw: string;
+    try {
+      raw = await fs.readFile(stateFile, "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+
+    let parsed: unknown;
+    let parseError: string | null = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      parseError = err instanceof Error ? err.message : String(err);
+    }
+    if (parseError === null && (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))) {
+      parseError = "top-level value is not an object";
+    }
+    if (parseError !== null) {
+      // Keep the unreadable file for manual recovery; reseeding over it would be silent data loss.
+      const backupPath = `${stateFile}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      await fs.rename(stateFile, backupPath);
+      logEvent("error", "store", "state_corrupt_backed_up", { error: parseError, backupPath });
+      return null;
+    }
+
+    const state = parsed as Partial<PersistedState>;
+    return {
+      workspaces: state.workspaces ?? [],
+      crew: state.crew ?? [],
+      jobs: state.jobs ?? [],
+      schedules: state.schedules ?? [],
+    };
+  }
+
   getToken(): string {
     return this.token;
   }
@@ -131,7 +167,23 @@ export class DataStore {
     }, 250);
   }
 
-  async flush(): Promise<void> {
+  /**
+   * Writes are serialized: overlapping flushes (debounced save, shutdown) share one temp path,
+   * so running them concurrently lets one rename the other's file away and fail with ENOENT.
+   * Each write serializes the state current at its turn, so a pending debounced save is redundant.
+   */
+  flush(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    const run = this.flushChain.then(() => this.writeState());
+    // A failed write rejects its own caller's promise; the chain only waits for it to settle.
+    this.flushChain = Promise.allSettled([run]).then(() => undefined);
+    return run;
+  }
+
+  private async writeState(): Promise<void> {
     const stateFile = path.join(this.dataDir, "state.json");
     const tmpFile = `${stateFile}.tmp.${process.pid}`;
     await fs.writeFile(tmpFile, JSON.stringify(this.state, null, 2), "utf8");
