@@ -9,6 +9,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { NotificationToast } from "@jidoka/shared";
 import { JidokaHarness } from "./harness.js";
 import { attachPtyWebSocket, type PtyBridgeHandle } from "./runtime/ptyBridge.js";
+import { ChatBusyError } from "./runtime/chatRunner.js";
 import { errorCode, errorMessage, logEvent } from "./log.js";
 import {
   ValidationError,
@@ -539,6 +540,10 @@ export async function startServer(options: {
     } catch (err) {
       if (err instanceof HttpError || err instanceof ValidationError) {
         sendJson(res, err instanceof HttpError ? err.status : 400, { error: err.message });
+        return;
+      }
+      if (err instanceof ChatBusyError) {
+        sendJson(res, 409, { error: err.message, code: "workspace_busy" });
         return;
       }
       const message = err instanceof Error ? err.message : String(err);

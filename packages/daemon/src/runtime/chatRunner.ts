@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import type { ChatMessage, Workspace } from "@jidoka/shared";
 import { buildAgentEnv, isClaudeEngine } from "./engines.js";
 
@@ -7,27 +8,48 @@ export interface ChatTurnCallbacks {
   onMessage: (msg: ChatMessage) => void;
   onUpdateWorkspace: (patch: Partial<Workspace>) => void;
   onComplete: (finalText: string) => void;
+  /** The turn was stopped by a signal (user interrupt, shutdown); partialText may be empty. */
+  onInterrupted: (partialText: string) => void;
   onError: (err: string) => void;
 }
 
+/** A second turn on a workspace would race the first for sessionId, messages and status. */
+export class ChatBusyError extends Error {
+  constructor(readonly workspaceId: string) {
+    super(`Workspace ${workspaceId} is already running a turn; wait for it to finish or interrupt it`);
+    this.name = "ChatBusyError";
+  }
+}
+
+const MAX_STDERR_CHARS = 64 * 1024;
+
+interface ActiveTurn {
+  child: ChildProcess;
+  interrupted: boolean;
+}
+
 export class ChatRunner {
-  private active = new Map<string, ChildProcess>();
+  private active = new Map<string, ActiveTurn>();
 
   isRunning(workspaceId: string): boolean {
     return this.active.has(workspaceId);
   }
 
   interrupt(workspaceId: string): boolean {
-    const proc = this.active.get(workspaceId);
-    if (!proc) return false;
-    proc.kill("SIGINT");
+    const turn = this.active.get(workspaceId);
+    if (!turn) return false;
+    turn.interrupted = true;
+    turn.child.kill("SIGINT");
     return true;
   }
 
   /** Terminate every running turn; used on daemon shutdown so agents are not orphaned. */
   killAll(): void {
-    for (const proc of this.active.values()) {
-      if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGTERM");
+    for (const turn of this.active.values()) {
+      if (turn.child.exitCode === null && turn.child.signalCode === null) {
+        turn.interrupted = true;
+        turn.child.kill("SIGTERM");
+      }
     }
   }
 
@@ -41,6 +63,8 @@ export class ChatRunner {
     },
     cb: ChatTurnCallbacks
   ): void {
+    if (this.active.has(workspace.id)) throw new ChatBusyError(workspace.id);
+
     const env = buildAgentEnv({
       engine: workspace.engine,
       workspaceId: workspace.id,
@@ -83,7 +107,14 @@ export class ChatRunner {
       env,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    this.active.set(workspace.id, child);
+    const turn: ActiveTurn = { child, interrupted: false };
+    this.active.set(workspace.id, turn);
+    // Only clear our own entry: a late event must never evict a newer turn.
+    const release = (): void => {
+      if (this.active.get(workspace.id) === turn) this.active.delete(workspace.id);
+    };
+    let settled = false;
+    const parseStreamJson = isClaudeEngine(workspace.engine);
 
     let buffer = "";
     let fullReply = "";
@@ -92,96 +123,110 @@ export class ChatRunner {
     const assistantMsgId = crypto.randomUUID();
     let emittedAssistant = false;
 
-    const handleStreamJson = (line: string) => {
-      try {
-        const evt = JSON.parse(line) as Record<string, unknown>;
-        if (evt.session_id && typeof evt.session_id === "string") {
-          cb.onUpdateWorkspace({ sessionId: evt.session_id });
-        }
+    const appendPlainLine = (line: string): void => {
+      fullReply += (fullReply ? "\n" : "") + line;
+      emittedAssistant = true;
+      cb.onMessage({
+        id: assistantMsgId,
+        role: "assistant",
+        content: fullReply,
+        timestamp: Date.now(),
+      });
+    };
 
-        if (evt.type === "assistant" && evt.message && typeof evt.message === "object") {
-          const message = evt.message as { content?: Array<Record<string, unknown>> };
-          for (const block of message.content ?? []) {
-            if (block.type === "text" && typeof block.text === "string") {
-              fullReply = block.text;
-              emittedAssistant = true;
-              cb.onMessage({
-                id: assistantMsgId,
-                role: "assistant",
-                content: fullReply,
-                timestamp: Date.now(),
-              });
-            } else if (block.type === "tool_use") {
-              const toolName = String(block.name ?? "tool");
-              cb.onUpdateWorkspace({ activity: `Using ${toolName}…` });
-              cb.onMessage({
-                id: crypto.randomUUID(),
-                role: "tool",
-                toolName,
-                toolInput: JSON.stringify(block.input ?? {}, null, 2),
-                content: `Tool call: ${toolName}`,
-                timestamp: Date.now(),
-              });
-            }
-          }
-        } else if (evt.type === "result") {
-          const cost = Number(evt.total_cost_usd ?? 0);
-          const usage = (evt.usage ?? {}) as Record<string, number>;
-          if (typeof evt.result === "string" && evt.result && !emittedAssistant) {
-            fullReply = evt.result;
+    const handleLine = (line: string): void => {
+      // Only Claude speaks stream-json; other engines may print JSON that is real output.
+      if (!parseStreamJson) {
+        appendPlainLine(line);
+        return;
+      }
+      let evt: Record<string, unknown>;
+      try {
+        evt = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        appendPlainLine(line);
+        return;
+      }
+      if (evt.session_id && typeof evt.session_id === "string") {
+        cb.onUpdateWorkspace({ sessionId: evt.session_id });
+      }
+
+      if (evt.type === "assistant" && evt.message && typeof evt.message === "object") {
+        const message = evt.message as { content?: Array<Record<string, unknown>> };
+        for (const block of message.content ?? []) {
+          if (block.type === "text" && typeof block.text === "string") {
+            fullReply = block.text;
             emittedAssistant = true;
             cb.onMessage({
               id: assistantMsgId,
               role: "assistant",
               content: fullReply,
               timestamp: Date.now(),
-              usage: {
-                inputTokens: Number(usage.input_tokens ?? 0),
-                outputTokens: Number(usage.output_tokens ?? 0),
-                cacheReadTokens: Number(usage.cache_read_input_tokens ?? 0),
-                costUsd: cost,
-              },
+            });
+          } else if (block.type === "tool_use") {
+            const toolName = String(block.name ?? "tool");
+            cb.onUpdateWorkspace({ activity: `Using ${toolName}…` });
+            cb.onMessage({
+              id: crypto.randomUUID(),
+              role: "tool",
+              toolName,
+              toolInput: JSON.stringify(block.input ?? {}, null, 2),
+              content: `Tool call: ${toolName}`,
+              timestamp: Date.now(),
             });
           }
-          cb.onUpdateWorkspace({
+        }
+      } else if (evt.type === "result") {
+        const cost = Number(evt.total_cost_usd ?? 0);
+        const usage = (evt.usage ?? {}) as Record<string, number>;
+        if (typeof evt.result === "string" && evt.result && !emittedAssistant) {
+          fullReply = evt.result;
+          emittedAssistant = true;
+          cb.onMessage({
+            id: assistantMsgId,
+            role: "assistant",
+            content: fullReply,
+            timestamp: Date.now(),
             usage: {
-              inputTokens: workspace.usage.inputTokens + Number(usage.input_tokens ?? 0),
-              outputTokens: workspace.usage.outputTokens + Number(usage.output_tokens ?? 0),
-              cacheReadTokens:
-                (workspace.usage.cacheReadTokens ?? 0) +
-                Number(usage.cache_read_input_tokens ?? 0),
-              costUsd: workspace.usage.costUsd + cost,
+              inputTokens: Number(usage.input_tokens ?? 0),
+              outputTokens: Number(usage.output_tokens ?? 0),
+              cacheReadTokens: Number(usage.cache_read_input_tokens ?? 0),
+              costUsd: cost,
             },
           });
         }
-      } catch {
-        // Non-JSON stdout (e.g. agy / hermes / shell)
-        fullReply += (fullReply ? "\n" : "") + line;
-        emittedAssistant = true;
-        cb.onMessage({
-          id: assistantMsgId,
-          role: "assistant",
-          content: fullReply,
-          timestamp: Date.now(),
+        cb.onUpdateWorkspace({
+          usage: {
+            inputTokens: workspace.usage.inputTokens + Number(usage.input_tokens ?? 0),
+            outputTokens: workspace.usage.outputTokens + Number(usage.output_tokens ?? 0),
+            cacheReadTokens:
+              (workspace.usage.cacheReadTokens ?? 0) +
+              Number(usage.cache_read_input_tokens ?? 0),
+            costUsd: workspace.usage.costUsd + cost,
+          },
         });
       }
     };
 
+    const stdoutDecoder = new StringDecoder("utf8");
     child.stdout?.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
+      buffer += stdoutDecoder.write(chunk);
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
       for (const line of lines) {
-        if (line.trim()) handleStreamJson(line);
+        if (line.trim()) handleLine(line);
       }
     });
 
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderrText += chunk.toString("utf8");
+      // Only the tail is ever reported; keep memory bounded for chatty agents.
+      stderrText = (stderrText + chunk.toString("utf8")).slice(-MAX_STDERR_CHARS);
     });
 
     child.on("error", (err) => {
-      this.active.delete(workspace.id);
+      release();
+      if (settled) return;
+      settled = true;
       cb.onUpdateWorkspace({
         status: "error",
         activity: `Failed to start ${bin}`,
@@ -191,12 +236,25 @@ export class ChatRunner {
       cb.onError(`Could not spawn ${bin}: ${err.message}`);
     });
 
-    child.on("close", (code) => {
-      this.active.delete(workspace.id);
-      if (buffer.trim()) handleStreamJson(buffer.trim());
+    child.on("close", (code, signal) => {
+      release();
+      if (settled) return;
+      settled = true;
+      buffer += stdoutDecoder.end();
+      if (buffer.trim()) handleLine(buffer.trim());
 
-      if (code !== 0 && !emittedAssistant) {
-        const msg = stderrText.trim() || `${bin} exited with code ${code}`;
+      if (turn.interrupted || signal !== null) {
+        cb.onUpdateWorkspace({
+          status: "idle",
+          activity: "Interrupted",
+          needsAttention: false,
+          updatedAt: Date.now(),
+        });
+        cb.onInterrupted(fullReply);
+      } else if (code !== 0) {
+        // Partial output does not make a failed run a success.
+        const detail = stderrText.trim().slice(-2000);
+        const msg = detail ? `${bin} exited with code ${code}: ${detail}` : `${bin} exited with code ${code}`;
         cb.onUpdateWorkspace({
           status: "error",
           activity: `Exited (${code})`,

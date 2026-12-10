@@ -18,7 +18,7 @@ import type {
 import { DataStore } from "./store.js";
 import { TmuxBackend } from "./runtime/tmux.js";
 import { HerdrBackend } from "./runtime/herdr.js";
-import { ChatRunner } from "./runtime/chatRunner.js";
+import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
 import {
   buildAgentEnv,
   engineCommand,
@@ -313,6 +313,8 @@ export class JidokaHarness {
   ): Promise<{ workspace: Workspace; reply?: string }> {
     const ws = this.findWorkspace(idOrName);
     if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
+    // Reject before recording the message so a refused send leaves no trace in the transcript.
+    if (ws.backend === "chat" && this.chat.isRunning(ws.id)) throw new ChatBusyError(ws.id);
 
     const formatted = opts?.fromWorkspace
       ? `[from ${opts.fromWorkspace}] ${text}`
@@ -394,6 +396,12 @@ export class JidokaHarness {
             );
             this.checkJobCompletion(ws, finalText);
             resolve(finalText);
+          },
+          onInterrupted: (partialText) => {
+            this.notify(`${ws.name} interrupted`, "Turn stopped before completion", "warning", ws.id);
+            this.emit({ type: "workspace_updated", workspace: ws });
+            this.store.scheduleSave();
+            resolve(partialText ? `${partialText}\n[interrupted]` : "[interrupted]");
           },
           onError: (err) => {
             ws.messages.push({
