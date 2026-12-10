@@ -7,6 +7,26 @@ const execFileAsync = promisify(execFile);
 const TMUX_SOCKET = process.env.JIDOKA_TMUX_SOCKET || "jidoka";
 // A wedged tmux server must not hang the ops poll or an API request indefinitely.
 const TMUX_TIMEOUT_MS = 10_000;
+// Control-mode features we depend on: refresh-client -C WxH, -f pause-after and -A (all tmux 3.2).
+const MIN_TMUX_VERSION: readonly [number, number] = [3, 2];
+
+/** tmux is missing or too old; the message is safe to show the user as-is. */
+export class TmuxUnsupportedError extends Error {}
+
+/** Parses `tmux -V` ("tmux 3.7b", "tmux next-3.6", "tmux 3.2a"); null when it carries no version number. */
+export function parseTmuxVersion(output: string): [number, number] | null {
+  const match = output.match(/(\d+)\.(\d+)/);
+  return match ? [Number(match[1]), Number(match[2])] : null;
+}
+
+function versionAtLeast(actual: readonly [number, number], min: readonly [number, number]): boolean {
+  return actual[0] > min[0] || (actual[0] === min[0] && actual[1] >= min[1]);
+}
+
+/** tmux session names cannot contain ':' or '.', and jidoka keeps them shell- and log-friendly. */
+export function sanitizeSessionName(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+}
 
 export interface TmuxSessionInfo {
   name: string;
@@ -17,27 +37,21 @@ export interface TmuxSessionInfo {
   currentCommand: string;
 }
 
-function clientEnv(): NodeJS.ProcessEnv {
+/** Env for every tmux client we spawn, control-mode attaches included. */
+export function tmuxClientEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const key of strippedEnvVars()) delete env[key];
   return env;
 }
 
 export class TmuxBackend {
-  private binPath: string | null = null;
-
-  async bin(): Promise<string> {
-    if (!this.binPath) {
-      this.binPath = (await whichBin("tmux")) || "tmux";
-    }
-    return this.binPath;
-  }
+  private supportedBin: string | null = null;
 
   private async run(args: string[]): Promise<string> {
-    const tmux = await this.bin();
+    const tmux = await this.ensureSupported();
     const { stdout } = await execFileAsync(tmux, ["-L", TMUX_SOCKET, ...args], {
       // The first command starts the jidoka tmux server, whose global env every pane inherits.
-      env: clientEnv(),
+      env: tmuxClientEnv(),
       timeout: TMUX_TIMEOUT_MS,
       maxBuffer: 4 * 1024 * 1024,
     });
@@ -54,6 +68,50 @@ export class TmuxBackend {
 
   async isAvailable(): Promise<boolean> {
     return Boolean(await whichBin("tmux"));
+  }
+
+  /** Resolves the tmux binary and fails with a user-facing reason if it is missing or older than 3.2. */
+  async ensureSupported(): Promise<string> {
+    if (this.supportedBin) return this.supportedBin;
+    const resolved = await whichBin("tmux");
+    const minText = MIN_TMUX_VERSION.join(".");
+    if (!resolved) {
+      throw new TmuxUnsupportedError(`tmux is not installed or not on PATH; jidoka terminals need tmux >= ${minText}`);
+    }
+    let output: string;
+    try {
+      ({ stdout: output } = await execFileAsync(resolved, ["-V"], { timeout: TMUX_TIMEOUT_MS }));
+    } catch (err) {
+      throw new TmuxUnsupportedError(`Cannot run ${resolved} -V: ${errorMessage(err)}`);
+    }
+    const version = parseTmuxVersion(output);
+    // Builds from git ("tmux master") report no number; they are newer than any release we gate on.
+    if (version && !versionAtLeast(version, MIN_TMUX_VERSION)) {
+      throw new TmuxUnsupportedError(
+        `${output.trim()} at ${resolved} is too old; jidoka terminals need tmux >= ${minText} (control-mode flow control)`
+      );
+    }
+    logEvent("info", "tmux", "version_ok", { bin: resolved, version: output.trim() });
+    this.supportedBin = resolved;
+    return resolved;
+  }
+
+  async hasSession(sessionName: string): Promise<boolean> {
+    try {
+      // "=" forces an exact match; a bare name would also match any session it is a prefix of.
+      await this.run(["has-session", "-t", `=${sessionName}`]);
+      return true;
+    } catch (err) {
+      logEvent("debug", "tmux", "has_session_false", { session: sessionName, error: errorMessage(err) });
+      return false;
+    }
+  }
+
+  /** Creates the session unless it already exists; returns true when it was created. */
+  async ensureSession(options: Parameters<TmuxBackend["createSession"]>[0]): Promise<boolean> {
+    if (await this.hasSession(options.sessionName)) return false;
+    await this.createSession(options);
+    return true;
   }
 
   async createSession(options: {
@@ -75,7 +133,7 @@ export class TmuxBackend {
     for (const key of unset) {
       await this.runBestEffort(["set-environment", "-t", options.sessionName, "-r", key]);
     }
-    // Keep scrollback generous and mouse enabled for xterm.js
+    // Generous scrollback for capture-pane snapshots; mouse helps when a user attaches with a real tmux client.
     await this.runBestEffort(["set-option", "-t", options.sessionName, "history-limit", "20000"]);
     await this.runBestEffort(["set-option", "-t", options.sessionName, "mouse", "on"]);
     await this.runBestEffort(["set-option", "-t", options.sessionName, "status", "off"]);
@@ -114,7 +172,7 @@ export class TmuxBackend {
   }
 
   async killSession(sessionName: string): Promise<void> {
-    await this.run(["kill-session", "-t", sessionName]).catch(() => {});
+    await this.runBestEffort(["kill-session", "-t", `=${sessionName}`]);
   }
 
   async listSessions(): Promise<TmuxSessionInfo[]> {

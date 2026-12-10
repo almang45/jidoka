@@ -5,19 +5,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import { WebSocketServer, type WebSocket } from "ws";
+import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import type { NotificationToast } from "@jidoka/shared";
 import { JidokaHarness } from "./harness.js";
-import { attachPtyWebSocket, type PtyBridgeHandle } from "./runtime/ptyBridge.js";
+import { attachTmuxControl, type TerminalBridgeHandle } from "./runtime/tmuxControl.js";
+import { TmuxUnsupportedError, tmuxClientEnv } from "./runtime/tmux.js";
 import { ChatBusyError } from "./runtime/chatRunner.js";
 import { errorCode, errorMessage, logEvent } from "./log.js";
-import {
-  ValidationError,
-  buildAgentEnv,
-  engineCommand,
-  parseBackend,
-  parseEngine,
-} from "./runtime/engines.js";
+import { ValidationError, parseBackend, parseEngine } from "./runtime/engines.js";
 import { discoverSkills } from "./ops/skills.js";
 import {
   Authenticator,
@@ -48,6 +43,8 @@ const MAX_BODY_BYTES = 1024 * 1024;
 // A control-socket request is one JSON line; anything larger is a misbehaving or hostile client.
 const MAX_CONTROL_LINE_CHARS = 1024 * 1024;
 const SOCKET_PROBE_TIMEOUT_MS = 1000;
+// Resize plus a few keystrokes typed while the tmux session is being prepared.
+const MAX_EARLY_TERMINAL_FRAMES = 64;
 const NOTIFY_LEVELS: ReadonlySet<string> = new Set(["info", "success", "warning", "error"]);
 
 class HttpError extends Error {
@@ -580,35 +577,37 @@ export async function startServer(options: {
     }
   });
 
-  const ptyBridges = new Set<PtyBridgeHandle>();
+  const terminals = new Set<TerminalBridgeHandle>();
 
   const attachTerminal = async (
     ws: WebSocket,
     wsModel: NonNullable<ReturnType<JidokaHarness["findWorkspace"]>>
   ): Promise<void> => {
-    const env = buildAgentEnv({
-      engine: wsModel.engine,
-      workspaceId: wsModel.id,
-      socketPath,
-      serverUrl,
-    });
+    // The browser sends its size the moment the socket opens; hold frames until the bridge listens.
+    const early: RawData[] = [];
+    const hold = (data: RawData): void => {
+      if (early.length < MAX_EARLY_TERMINAL_FRAMES) early.push(data);
+    };
+    ws.on("message", hold);
+    try {
+      const tmuxBin = await harness.tmux.ensureSupported();
+      const { sessionName } = await harness.ensureTerminalSession(wsModel);
 
-    let attachCmd: string[];
-    if (wsModel.backend === "tmux" && wsModel.externalRef) {
-      const tmuxBin = await harness.tmux.bin();
-      attachCmd = [tmuxBin, "-L", harness.tmux.getSocketName(), "attach-session", "-t", wsModel.externalRef];
-    } else if (wsModel.backend === "herdr" && wsModel.externalRef) {
-      const hcBin = (await harness.herdr.bin()) || "hc";
-      attachCmd = [hcBin, "attach", wsModel.externalRef];
-    } else {
-      attachCmd = engineCommand(wsModel.engine);
+      // The client may have gone away while the session was being prepared.
+      if (ws.readyState !== ws.OPEN) return;
+      const bridge = attachTmuxControl(ws, {
+        tmuxBin,
+        socketName: harness.tmux.getSocketName(),
+        sessionName,
+        env: tmuxClientEnv(),
+      });
+      terminals.add(bridge);
+      ws.once("close", () => terminals.delete(bridge));
+      ws.off("message", hold);
+      for (const data of early) ws.emit("message", data, false);
+    } finally {
+      ws.off("message", hold);
     }
-
-    // The client may have gone away while the binaries were resolved.
-    if (ws.readyState !== ws.OPEN) return;
-    const bridge = attachPtyWebSocket(ws, attachCmd, wsModel.cwd, env);
-    ptyBridges.add(bridge);
-    ws.once("close", () => ptyBridges.delete(bridge));
   };
 
   httpServer.on("upgrade", (req, socket, head) => {
@@ -658,8 +657,15 @@ export async function startServer(options: {
 
       wss.handleUpgrade(req, socket, head, (ws) => {
         attachTerminal(ws, wsModel).catch((err: unknown) => {
-          logEvent("error", "ws", "terminal_attach_failed", {
+          const reason =
+            err instanceof TmuxUnsupportedError
+              ? "tmux_unsupported"
+              : err instanceof ValidationError
+                ? "invalid_request"
+                : "attach_error";
+          logEvent(reason === "attach_error" ? "error" : "warn", "ws", "terminal_attach_failed", {
             workspaceId: wsModel.id,
+            reason,
             error: errorMessage(err),
           });
           if (ws.readyState === ws.OPEN) {
@@ -774,7 +780,8 @@ export async function startServer(options: {
 
   const close = async (): Promise<void> => {
     harness.stop();
-    for (const bridge of ptyBridges) bridge.dispose();
+    // Detach only: tmux sessions outlive the daemon and are re-attached after a restart.
+    for (const bridge of terminals) bridge.dispose();
     for (const client of wss.clients) client.terminate();
     unixServer.close();
     httpServer.close();

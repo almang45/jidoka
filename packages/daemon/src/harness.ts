@@ -16,7 +16,7 @@ import type {
   Workspace,
 } from "@jidoka/shared";
 import { DataStore } from "./store.js";
-import { TmuxBackend } from "./runtime/tmux.js";
+import { TmuxBackend, sanitizeSessionName } from "./runtime/tmux.js";
 import { HerdrBackend } from "./runtime/herdr.js";
 import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
 import {
@@ -37,6 +37,24 @@ const OPS_POLL_MS = 15_000;
 const DEFAULT_MAX_MESSAGES = 500;
 // tmux gives no "agent busy" signal; quiet output for this long means the sent turn is done.
 const TMUX_IDLE_AFTER_MS = 30_000;
+
+/** tmux session that hosts `hc attach` for a herdr terminal, since hc needs a real TTY to attach. */
+export function herdrViewerSessionName(address: string): string {
+  return sanitizeSessionName(`jdh-${address}`);
+}
+
+function tmuxSessionNameFor(workspaceId: string): string {
+  return `jd-${workspaceId.slice(-6)}`;
+}
+
+async function existingDirOrHome(dir: string): Promise<string> {
+  try {
+    if ((await fs.stat(dir)).isDirectory()) return dir;
+  } catch (err) {
+    logEvent("warn", "harness", "cwd_unavailable", { cwd: dir, error: errorMessage(err) });
+  }
+  return os.homedir();
+}
 
 function maxMessagesPerWorkspace(): number {
   const configured = Number(process.env.JIDOKA_MAX_MESSAGES);
@@ -357,7 +375,7 @@ export class JidokaHarness {
           });
 
     if (backend === "tmux" && agentEnv) {
-      const sessionName = `jd-${id.slice(-6)}`;
+      const sessionName = tmuxSessionNameFor(id);
       await this.tmux.createSession({
         sessionName,
         cwd,
@@ -578,6 +596,55 @@ export class JidokaHarness {
     this.store.scheduleSave();
   }
 
+  /**
+   * Every terminal is a tmux session streamed over control mode: make sure it exists before attaching.
+   * A tmux workspace whose session died (or never got one) is given a fresh one under its stable name;
+   * a herdr terminal is wrapped in a viewer session running `hc attach`.
+   */
+  async ensureTerminalSession(ws: Workspace): Promise<{ sessionName: string; created: boolean }> {
+    if (ws.backend === "chat") {
+      throw new ValidationError("Chat workspaces have no terminal; open them in the chat view");
+    }
+    const agentEnv = buildAgentEnv({
+      engine: ws.engine,
+      workspaceId: ws.id,
+      socketPath: this.store.socketPath,
+      serverUrl: this.serverUrl,
+    });
+    const cwd = await existingDirOrHome(ws.cwd);
+
+    if (ws.backend === "herdr") {
+      if (!ws.externalRef) throw new ValidationError("herdr workspace has no terminal address");
+      const hc = await this.herdr.bin();
+      if (!hc) throw new Error("herdr-core (hc) is not installed");
+      const sessionName = herdrViewerSessionName(ws.externalRef);
+      const created = await this.tmux.ensureSession({
+        sessionName,
+        cwd,
+        command: [hc, "attach", ws.externalRef],
+        sessionEnv: sessionEnv(agentEnv),
+      });
+      return { sessionName, created };
+    }
+
+    const sessionName = ws.externalRef || tmuxSessionNameFor(ws.id);
+    const created = await this.tmux.ensureSession({
+      sessionName,
+      cwd,
+      command: engineCommand(ws.engine),
+      sessionEnv: sessionEnv(agentEnv),
+    });
+    if (created || ws.externalRef !== sessionName) {
+      logEvent("info", "harness", "terminal_session_created", { workspaceId: ws.id, session: sessionName });
+      ws.externalRef = sessionName;
+      ws.activity = `tmux · ${ws.engine}`;
+      ws.updatedAt = Date.now();
+      this.store.scheduleSave();
+      this.emit({ type: "workspace_updated", workspace: ws });
+    }
+    return { sessionName, created };
+  }
+
   async removeWorkspace(idOrName: string): Promise<void> {
     const ws = this.findWorkspace(idOrName);
     if (!ws) return;
@@ -585,6 +652,9 @@ export class JidokaHarness {
       await this.tmux.killSession(ws.externalRef);
     } else if (ws.backend === "herdr" && ws.externalRef) {
       await this.herdr.kill(ws.externalRef);
+      if (await this.tmux.hasSession(herdrViewerSessionName(ws.externalRef))) {
+        await this.tmux.killSession(herdrViewerSessionName(ws.externalRef));
+      }
     } else {
       this.chat.interrupt(ws.id);
     }
