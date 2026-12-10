@@ -62,15 +62,25 @@ async function memoryCommand(argv: string[], call: CallSocket): Promise<void> {
   throw new Error("Usage: jidoka memory show [MEMORY|USER] | edit-path [MEMORY|USER] | append <MEMORY|USER> <text>");
 }
 
+const SEARCH_USAGE = "Usage: jidoka search <query> [-n N]";
+
+/** NaN would serialize as null and silently become the daemon's default, so bad input fails here. */
+export function parseLimitArg(value: string | undefined): number {
+  if (value === undefined || !/^\d{1,6}$/.test(value) || Number(value) < 1) {
+    throw new Error(`-n must be a positive integer. ${SEARCH_USAGE}`);
+  }
+  return Number(value);
+}
+
 async function searchCommand(argv: string[], call: CallSocket): Promise<void> {
   let n: number | undefined;
   const words: string[] = [];
   for (let i = 1; i < argv.length; i++) {
-    if (argv[i] === "-n" && argv[i + 1]) n = Number(argv[++i]);
+    if (argv[i] === "-n") n = parseLimitArg(argv[++i]);
     else words.push(argv[i]);
   }
   const query = words.join(" ").trim();
-  if (!query) throw new Error("Usage: jidoka search <query> [-n N]");
+  if (!query) throw new Error(SEARCH_USAGE);
   const hits = (await call("search", { query, n })) as TranscriptSearchHit[];
   if (hits.length === 0) {
     console.log("No matches.");
