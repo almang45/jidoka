@@ -4,6 +4,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { resolveJidokaPaths } from "@jidoka/shared/paths";
 import { assertValidToken } from "./auth.js";
+import { logEvent } from "./log.js";
 import type {
   CrewJob,
   CrewMember,
@@ -47,16 +48,10 @@ export class DataStore {
     this.token = await this.loadToken();
 
     const stateFile = path.join(this.dataDir, "state.json");
-    try {
-      const raw = await fs.readFile(stateFile, "utf8");
-      const parsed = JSON.parse(raw) as Partial<PersistedState>;
-      this.state = {
-        workspaces: parsed.workspaces ?? [],
-        crew: parsed.crew ?? [],
-        jobs: parsed.jobs ?? [],
-        schedules: parsed.schedules ?? [],
-      };
-    } catch {
+    const loaded = await this.loadState(stateFile);
+    if (loaded) {
+      this.state = loaded;
+    } else {
       // Seed default crew member if brand new
       const defaultCrewId = "crew-concierge";
       const memPath = path.join(this.memoryDir, "jidoka-lead.md");
@@ -111,6 +106,46 @@ export class DataStore {
     // "wx" fails instead of clobbering a token another daemon instance just wrote.
     await fs.writeFile(tokenFile, `${generated}\n`, { mode: 0o600, flag: "wx" });
     return generated;
+  }
+
+  /**
+   * Returns the persisted state, or null when there is none to load (first run, or a corrupt
+   * file that has been moved aside). Other read errors propagate so state is never overwritten.
+   */
+  private async loadState(stateFile: string): Promise<PersistedState | null> {
+    let raw: string;
+    try {
+      raw = await fs.readFile(stateFile, "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+
+    let parsed: unknown;
+    let parseError: string | null = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      parseError = err instanceof Error ? err.message : String(err);
+    }
+    if (parseError === null && (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))) {
+      parseError = "top-level value is not an object";
+    }
+    if (parseError !== null) {
+      // Keep the unreadable file for manual recovery; reseeding over it would be silent data loss.
+      const backupPath = `${stateFile}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      await fs.rename(stateFile, backupPath);
+      logEvent("error", "store", "state_corrupt_backed_up", { error: parseError, backupPath });
+      return null;
+    }
+
+    const state = parsed as Partial<PersistedState>;
+    return {
+      workspaces: state.workspaces ?? [],
+      crew: state.crew ?? [],
+      jobs: state.jobs ?? [],
+      schedules: state.schedules ?? [],
+    };
   }
 
   getToken(): string {
