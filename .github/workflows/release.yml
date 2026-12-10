@@ -1,9 +1,9 @@
 name: Release Desktop Apps (macOS + Linux, Tauri v2)
 
-# Windows is intentionally unsupported: the daemon's PTY bridge (packages/daemon/src/runtime/ptyBridge.ts)
-# shells out to python3 pty.fork/termios and the primary session backend is tmux; neither exists on
-# Windows and there is no ConPTY path. Linux bundles are built in CI but remain unvalidated on real
-# hardware until a manual smoke test (launch, tmux session, PTY terminal, update) has passed.
+# Windows is intentionally unsupported: terminals and agent sessions run on tmux (>= 3.2, control
+# mode), which does not exist on Windows, and there is no ConPTY path. Linux bundles are built in CI
+# but remain unvalidated on real hardware until a manual smoke test (launch, tmux session, terminal,
+# update) has passed.
 
 on:
   push:
@@ -83,6 +83,8 @@ jobs:
     outputs:
       release-id: ${{ steps.release.outputs.id }}
       tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      product-name: ${{ steps.version.outputs.product-name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,7 +102,12 @@ jobs:
             echo "::error title=Version mismatch::Tag ${GITHUB_REF_NAME} does not match src-tauri/tauri.conf.json version ${tag}."
             exit 1
           fi
-          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          product_name="$(jq -er '.productName' src-tauri/tauri.conf.json)"
+          {
+            echo "tag=${tag}"
+            echo "version=${app_version}"
+            echo "product-name=${product_name}"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Create or reuse draft release
         id: release
@@ -272,40 +279,117 @@ jobs:
         with:
           tauriScript: pnpm dlx @tauri-apps/cli@${{ env.TAURI_CLI_VERSION }}
           releaseId: ${{ needs.create-release.outputs.release-id }}
+          # latest.json is assembled once after all builds; per-job read-modify-write merges race.
+          uploadUpdaterJson: false
           args: --target ${{ matrix.target }} --config ${{ env.TAURI_RELEASE_OVERRIDE }}
 
-  # tauri-action merges latest.json by read-modify-write, so two jobs finishing within seconds of
-  # each other can drop a platform; fail loudly instead of shipping an incomplete updater manifest.
-  verify-updater-manifest:
-    name: Verify latest.json platforms
+  # Built in one place from the uploaded .sig assets so concurrent build jobs cannot clobber each
+  # other's platforms (tauri-action's own latest.json merge is read-modify-write).
+  assemble-updater-manifest:
+    name: Assemble latest.json
     needs: [create-release, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
-      # Draft releases and their assets are only visible to tokens with push access.
+      # Draft releases are only visible to, and writable by, tokens with push access.
       contents: write
     steps:
-      - name: Check every platform is present
+      - name: Build, validate and upload latest.json
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.create-release.outputs.release-id }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+          PRODUCT_NAME: ${{ needs.create-release.outputs.product-name }}
         run: |
           set -euo pipefail
-          asset_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
-            --jq '.[] | select(.name == "latest.json") | .id')"
-          if [ -z "${asset_id}" ]; then
-            echo "::error title=Missing latest.json::Draft release ${RELEASE_ID} has no latest.json asset."
-            exit 1
-          fi
-          manifest="${RUNNER_TEMP}/latest.json"
-          gh api -H "Accept: application/octet-stream" \
-            "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" > "${manifest}"
+          work_dir="${RUNNER_TEMP}/updater"
+          mkdir -p "${work_dir}"
+          assets="${work_dir}/assets.json"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" > "${assets}"
+
+          # Asset names as produced by tauri-action at the pinned SHA (default releaseAssetNamePattern):
+          # macOS .app.tar.gz is renamed to <product>_<version>_<arch>, Linux keeps the CLI file name.
+          base="${PRODUCT_NAME}_${VERSION}"
+          mac_bundle="${base}_universal.app.tar.gz"
+
+          # Prints "<asset id>" for an exact asset name (tauri-action also sets label = original name).
+          asset_id() {
+            jq -er --arg n "$1" 'map(select(.name == $n or .label == $n)) | first | .id' "${assets}"
+          }
+
+          # Prints a platform entry: {signature, url} from the bundle's uploaded .sig asset.
+          platform_entry() {
+            local bundle="$1" sig_id signature
+            asset_id "${bundle}" > /dev/null || { echo "::error::Missing release asset ${bundle}" >&2; return 1; }
+            sig_id="$(asset_id "${bundle}.sig")" || { echo "::error::Missing release asset ${bundle}.sig" >&2; return 1; }
+            signature="$(gh api -H "Accept: application/octet-stream" "repos/${GITHUB_REPOSITORY}/releases/assets/${sig_id}")"
+            if [ -z "${signature}" ]; then
+              echo "::error::Empty signature in ${bundle}.sig" >&2
+              return 1
+            fi
+            # Public download URL; it resolves once the draft is published under its tag.
+            jq -n --arg signature "${signature}" \
+              --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${bundle}" \
+              '{signature: $signature, url: $url}'
+          }
+
+          platforms='{}'
+          add_platform() {
+            local key="$1" entry="$2"
+            platforms="$(jq --arg k "${key}" --argjson e "${entry}" '. + {($k): $e}' <<< "${platforms}")"
+          }
+
           missing=0
-          for platform in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64; do
-            if ! jq -e --arg p "${platform}" '.platforms[$p].signature and .platforms[$p].url' "${manifest}" > /dev/null; then
-              echo "::error title=Incomplete latest.json::Platform ${platform} missing; re-run the matching build job (it re-merges latest.json), then re-run this job."
+          if mac="$(platform_entry "${mac_bundle}")"; then
+            for key in darwin-aarch64 darwin-x86_64 darwin-aarch64-app darwin-x86_64-app; do
+              add_platform "${key}" "${mac}"
+            done
+          else
+            missing=1
+          fi
+          for pair in "x86_64:amd64" "aarch64:aarch64"; do
+            arch="${pair%%:*}"
+            file_arch="${pair##*:}"
+            if appimage="$(platform_entry "${base}_${file_arch}.AppImage")"; then
+              add_platform "linux-${arch}" "${appimage}"
+              add_platform "linux-${arch}-appimage" "${appimage}"
+            else
               missing=1
             fi
           done
-          jq '.platforms | keys' "${manifest}"
-          exit "${missing}"
+          if [ "${missing}" -ne 0 ]; then
+            echo "::error title=Incomplete updater manifest::Required updater bundles are missing; re-run the failed build job, then this job."
+            exit 1
+          fi
+
+          # .deb installs look up linux-<arch>-deb first; without it they would be offered the AppImage.
+          for pair in "x86_64:amd64" "aarch64:arm64"; do
+            arch="${pair%%:*}"
+            deb_arch="${pair##*:}"
+            if deb="$(platform_entry "${base}_${deb_arch}.deb" 2> /dev/null)"; then
+              add_platform "linux-${arch}-deb" "${deb}"
+            else
+              echo "::warning title=No deb updater entry::${base}_${deb_arch}.deb or its .sig is missing; .deb installs will not auto-update."
+            fi
+          done
+
+          notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.body // ""')"
+          manifest="${work_dir}/latest.json"
+          jq -n --arg version "${VERSION}" --arg notes "${notes}" \
+            --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson platforms "${platforms}" \
+            '{version: $version, notes: $notes, pub_date: $pub_date, platforms: $platforms}' > "${manifest}"
+
+          for key in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64; do
+            jq -e --arg k "${key}" '.platforms[$k] | (.signature | length > 0) and (.url | length > 0)' "${manifest}" > /dev/null \
+              || { echo "::error title=Invalid latest.json::platform ${key} is missing or incomplete"; exit 1; }
+          done
+
+          existing_id="$(jq -r 'map(select(.name == "latest.json")) | first | .id // empty' "${assets}")"
+          if [ -n "${existing_id}" ]; then
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${existing_id}"
+          fi
+          gh api -X POST -H "Content-Type: application/json" --input "${manifest}" \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=latest.json" \
+            --jq '"Uploaded \(.name) (\(.size) bytes)"'
+          jq '{version, pub_date, platforms: (.platforms | keys)}' "${manifest}"
