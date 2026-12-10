@@ -26,6 +26,7 @@ import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
 import {
   buildAgentEnv,
   ValidationError,
+  assertCrewEngine,
   claudeProfileFromEngine,
   engineCommand,
   sessionEnv,
@@ -918,7 +919,7 @@ export class JidokaHarness {
   }): Promise<CrewMember> {
     const template = opts.templateSlug ? await this.templates.require(opts.templateSlug) : null;
     const role = opts.role?.trim() || template?.description || template?.name || "Generalist engineer";
-    const engine: AgentEngine = opts.engine ?? template?.engine ?? "claude";
+    const engine = assertCrewEngine(opts.engine ?? template?.engine ?? "claude");
     const personality = { ...template?.personality, ...opts.personality };
     const id = `crew-${crypto.randomBytes(4).toString("hex")}`;
     const slug = opts.name
@@ -962,18 +963,6 @@ export class JidokaHarness {
     return member;
   }
 
-  /** Re-enables crew archived by the legacy-engine migration, optionally moving it to another engine. */
-  unarchiveCrew(crewId: string, engine?: AgentEngine): CrewMember | undefined {
-    const member = this.store.getState().crew.find((c) => c.id === crewId);
-    if (!member) return undefined;
-    member.archived = false;
-    if (engine) member.engine = engine;
-    logEvent("info", "harness", "crew_unarchived", { crewId, engine: member.engine });
-    this.store.scheduleSave();
-    this.emit({ type: "crew_updated", crew: this.store.getState().crew });
-    return member;
-  }
-
   async addJob(opts: {
     title: string;
     instructions: string;
@@ -1012,6 +1001,8 @@ export class JidokaHarness {
     if (!job) throw new Error(`Job not found: ${jobId}`);
     const member = this.store.getState().crew.find((c) => c.id === job.crewId);
     if (!member) throw new Error(`Crew not found: ${job.crewId}`);
+    // Crew persisted before shell was refused at hire time must not run job text as a script.
+    assertCrewEngine(member.engine);
     if (job.status === "in_progress") {
       throw new ValidationError(`Job ${job.id} is already in progress`);
     }

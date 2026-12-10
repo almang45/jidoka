@@ -140,12 +140,6 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  unarchiveCrew: (id: string, engine?: AgentEngine) =>
-    req<CrewMember>(`/api/crew/${encodeURIComponent(id)}/unarchive`, {
-      method: "POST",
-      body: JSON.stringify({ engine }),
-    }),
-
   listTemplates: () => req<RoleTemplate[]>("/api/templates"),
 
   getMemory: () => req<{ memory: MemoryFile; user: MemoryFile }>("/api/memory"),

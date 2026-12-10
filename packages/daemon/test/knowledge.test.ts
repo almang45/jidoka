@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockChatRunner, MockTmuxBackend } from "./runtimeMocks.js";
 
-// Templates, memory injection, transcripts and un-archiving, wired through the harness and the server.
+// Templates, memory injection, transcripts and crew engine rules, wired through the harness and the server.
 vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/runtime/tmux.js")>()),
   TmuxBackend: (await import("./runtimeMocks.js")).MockTmuxBackend,
@@ -180,18 +180,32 @@ describe("role templates, memory and transcripts", () => {
     });
   });
 
-  describe("crew un-archive", () => {
-    it("re-enables archived crew and optionally switches its engine", async () => {
-      const member = await harness().hireCrew({ name: "Old", role: "legacy", engine: "shell" });
-      member.archived = true;
-      const res = await api(`/api/crew/${member.id}/unarchive`, { method: "POST", body: JSON.stringify({ engine: "agy" }) });
-      expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ id: member.id, engine: "agy" });
-      expect(member.archived).toBe(false);
+  describe("crew engines", () => {
+    it("refuses to hire crew on the shell engine, directly or through a template", async () => {
+      const res = await api("/api/crew", { method: "POST", body: JSON.stringify({ name: "Ops", engine: "shell" }) });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toMatch(/crew engine must be one of claude/);
 
-      expect((await api("/api/crew/crew-nope/unarchive", { method: "POST" })).status).toBe(404);
-      const bad = await api(`/api/crew/${member.id}/unarchive`, { method: "POST", body: JSON.stringify({ engine: "hermes" }) });
-      expect(bad.status).toBe(400);
+      await harness().templates.save(
+        "ops",
+        { name: "Ops", description: "ops", engine: "shell", body: "Run it" },
+        { create: true }
+      );
+      await expect(harness().hireCrew({ name: "Ops", templateSlug: "ops" })).rejects.toThrow(/shell is for workspaces only/);
+      expect(harness().store.getState().crew.some((c) => c.name === "Ops")).toBe(false);
+    });
+
+    it("will not start a job for shell crew persisted before the check", async () => {
+      const member = await harness().hireCrew({ name: "Legacy", role: "ops", engine: "agy" });
+      member.engine = "shell";
+      const job = await harness().addJob({ title: "T", instructions: "rm -rf /", crewId: member.id, autoStart: false });
+      await expect(harness().startJob(job.id)).rejects.toThrow(/crew engine must be one of/);
+      expect(job.status).toBe("todo");
+    });
+
+    it("no longer exposes an un-archive endpoint", async () => {
+      const member = await harness().hireCrew({ name: "Any", role: "x", engine: "agy" });
+      expect((await api(`/api/crew/${member.id}/unarchive`, { method: "POST" })).status).toBe(404);
     });
   });
 

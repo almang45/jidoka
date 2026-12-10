@@ -127,15 +127,6 @@ async function routeKnowledge(
     return { status: 200, data: await harness.searchTranscripts(query, limit) };
   }
 
-  const unarchiveMatch = /^\/api\/crew\/([^/]+)\/unarchive$/.exec(pathname);
-  if (unarchiveMatch && method === "POST") {
-    const crewId = decodeURIComponent(unarchiveMatch[1]);
-    const body = await readBody();
-    const member = harness.unarchiveCrew(crewId, optionalEngine(body.engine));
-    if (!member) throw new NotFoundError("Crew member not found");
-    return { status: 200, data: member };
-  }
-
   return null;
 }
 

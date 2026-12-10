@@ -40,7 +40,7 @@ jidoka/
 │   │       ├── memory.ts        # MEMORY.md / USER.md with byte caps and serialized appends
 │   │       ├── agentContext.ts  # Context assembly + tmux context files
 │   │       ├── transcripts.ts   # Transcript snapshots (ANSI strip, caps) and ranked search
-│   │       ├── knowledgeRoutes.ts # REST + socket handlers for templates, memory, search, un-archive
+│   │       ├── knowledgeRoutes.ts # REST + socket handlers for templates, memory, search
 │   │       └── store.ts         # Persistent JSON state & memory files (data dir, see README)
 │   ├── cli/                     # @jidoka/cli — `jidoka` CLI client talking over the Unix control socket
 │   └── web/                     # @jidoka/web — React 19 + Vite + Tailwind v4 + xterm.js PWA

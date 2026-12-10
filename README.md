@@ -155,7 +155,7 @@ personality: { verbosity: 2, directness: 5 }
 Role instructions…
 ```
 
-The frontmatter is a strict YAML subset (scalars, quoted strings, `[flow, lists]`, `- block` lists, `{flow: maps}`); unknown keys are rejected. CRUD: `GET/POST /api/templates`, `GET/PUT/DELETE /api/templates/<slug>`. Launch with `jidoka new --template <slug>` (or the template picker in the UI) or hire crew from a template; crew cards show the role's skills, which are named in the agent's context (Claude discovers the skills itself).
+The frontmatter is a strict YAML subset (scalars, quoted strings, `[flow, lists]`, `- block` lists, `{flow: maps}`); unknown keys are rejected. CRUD: `GET/POST /api/templates`, `GET/PUT/DELETE /api/templates/<slug>`. Launch with `jidoka new --template <slug>` (or the template picker in the UI) or hire crew from a template (crew accept `claude`, `claude:<profile>` and `agy`; a `shell` template is for workspaces only); crew cards show the role's skills, which are named in the agent's context (Claude discovers the skills itself).
 
 **Memory**: `<data dir>/memory/MEMORY.md` and `USER.md`, 8 KB each (enforced on write and on injection). Agents add entries with `jidoka memory append <MEMORY|USER> <text>` (one bullet, ≤ 1 KiB, refused when the file is full). REST: `GET /api/memory`, `GET/PUT /api/memory/<MEMORY|USER>`, `POST /api/memory/<kind>/append`.
 

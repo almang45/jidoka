@@ -540,7 +540,7 @@ describe("JidokaHarness", () => {
     });
 
     it("marks the job failed when its workspace cannot be created", async () => {
-      const member = await harness.hireCrew({ name: "Shell", role: "ops", engine: "shell" });
+      const member = await harness.hireCrew({ name: "Ops", role: "ops", engine: "agy" });
       const job = await harness.addJob({ title: "T", instructions: "I", crewId: member.id, autoStart: false });
       vi.spyOn(harness, "createWorkspace").mockRejectedValue(new Error("spawn EACCES"));
       await expect(harness.startJob(job.id)).rejects.toThrow("spawn EACCES");

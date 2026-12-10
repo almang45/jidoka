@@ -82,7 +82,6 @@ export interface CrewMember {
   defaultCwd: string;
   personality: CrewPersonality;
   memoryPath: string;
-  archived?: boolean;
   /** Role template the member was hired from; its body is injected into every turn. */
   templateSlug?: string;
   /** Skill names surfaced to the agent (names only; the engine discovers them itself). */

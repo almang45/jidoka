@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentEngine, CrewJob, CrewMember, RoleTemplate } from "@jidoka/shared";
 import {
-  ArchiveRestore,
   CheckCircle2,
   FileText,
   Plus,
@@ -126,15 +125,6 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
     setShowHire(false);
   };
 
-  const handleUnarchive = async (m: CrewMember) => {
-    setCrewError(null);
-    try {
-      await api.unarchiveCrew(m.id);
-    } catch (err) {
-      setCrewError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const handleAddJob = async () => {
     if (!jobTitle.trim() || !(jobCrewId || crew[0]?.id)) return;
     setJobFormError(null);
@@ -212,11 +202,6 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
                 <div>
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
                     {m.name}
-                    {m.archived && (
-                      <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1 text-[9px] font-medium uppercase text-amber-300">
-                        archived
-                      </span>
-                    )}
                   </div>
                   <div className="text-[10px] font-mono text-indigo-300">
                     {m.engine}
@@ -224,15 +209,6 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
                   </div>
                 </div>
               </div>
-              {m.archived && (
-                <button
-                  onClick={() => void handleUnarchive(m)}
-                  title="Re-enable this crew member on its current engine"
-                  className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200 hover:bg-amber-500/20 flex items-center gap-1"
-                >
-                  <ArchiveRestore className="h-3 w-3" /> Un-archive
-                </button>
-              )}
               <button
                 onClick={() => openMemory(m)}
                 title="Edit Crew Memory"
@@ -397,7 +373,8 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
               onChange={(e) => {
                 setHireTemplate(e.target.value);
                 const t = templates.find((x) => x.slug === e.target.value);
-                if (t) setHireEngine(t.engine);
+                // Shell templates are for workspaces; crew job text must never run as a script.
+                if (t && t.engine !== "shell") setHireEngine(t.engine);
               }}
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             >
@@ -426,7 +403,6 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
             >
               <option value="claude">Claude CLI</option>
               <option value="agy">Antigravity CLI (agy)</option>
-              <option value="shell">Shell command</option>
             </select>
             <input
               value={hireCwd}
