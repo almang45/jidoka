@@ -1,4 +1,8 @@
 import { startServer } from "./server.js";
+import { errorMessage, logEvent } from "./log.js";
+
+// Backstop for a child or socket that ignores close: a supervisor must see the process exit.
+const SHUTDOWN_TIMEOUT_MS = 5000;
 
 function parseArgs(argv: string[]): { host: string; port: number; dataDir?: string } {
   let host = process.env.JIDOKA_HOST || "127.0.0.1";
@@ -22,7 +26,7 @@ function parseArgs(argv: string[]): { host: string; port: number; dataDir?: stri
 
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
-  const { harness, httpServer, unixServer, loginUrl } = await startServer(opts);
+  const { harness, loginUrl, close } = await startServer(opts);
 
   console.log(`⚓ Jidoka Harness daemon listening on http://${opts.host}:${opts.port}`);
   console.log(`   Control socket: ${harness.store.socketPath}`);
@@ -30,10 +34,25 @@ async function main(): Promise<void> {
   console.log(`   Open the Web UI (contains your access token — keep it private):`);
   console.log(`   JIDOKA_LOGIN_URL=${loginUrl}`);
 
-  const shutdown = () => {
-    harness.stop();
-    unixServer.close();
-    httpServer.close(() => process.exit(0));
+  let shuttingDown = false;
+  const shutdown = (signal: NodeJS.Signals): void => {
+    if (shuttingDown) {
+      // Second Ctrl-C: the operator wants out now.
+      process.exit(130);
+    }
+    shuttingDown = true;
+    logEvent("info", "daemon", "shutdown_started", { signal });
+    setTimeout(() => {
+      logEvent("error", "daemon", "shutdown_timeout", { timeoutMs: SHUTDOWN_TIMEOUT_MS });
+      process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS).unref();
+    close().then(
+      () => process.exit(0),
+      (err: unknown) => {
+        logEvent("error", "daemon", "shutdown_failed", { error: errorMessage(err) });
+        process.exit(1);
+      }
+    );
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);

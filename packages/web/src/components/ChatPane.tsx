@@ -21,6 +21,9 @@ interface Props {
 export function ChatPane({ workspace, onDelete }: Props) {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  // The daemon runs one turn per workspace and answers 409 to a second send.
+  const running = workspace.backend === "chat" && workspace.status === "working";
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -29,11 +32,16 @@ export function ChatPane({ workspace, onDelete }: Props) {
 
   const handleSend = async () => {
     const text = input.trim();
-    if (!text || sending) return;
+    if (!text || sending || running) return;
     setSending(true);
+    setSendError(null);
     setInput("");
     try {
       await api.sendMessage(workspace.id, text);
+    } catch (err) {
+      // Give the text back so a refused send (e.g. turn still running) is not lost.
+      setInput(text);
+      setSendError(err instanceof Error ? err.message : String(err));
     } finally {
       setSending(false);
     }
@@ -44,7 +52,7 @@ export function ChatPane({ workspace, onDelete }: Props) {
       {/* Header */}
       <div className="flex items-center justify-between border-b border-slate-800/80 bg-[#0e121a] px-4 py-2.5 text-xs">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Bot className="h-4 w-4 text-indigo-400 shrijd-0" />
+          <Bot className="h-4 w-4 text-indigo-400 shrink-0" />
           <span className="font-semibold text-slate-100 truncate">{workspace.name}</span>
           <span className="rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[10px] font-medium text-indigo-300">
             {workspace.engine}
@@ -54,7 +62,7 @@ export function ChatPane({ workspace, onDelete }: Props) {
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrijd-0">
+        <div className="flex items-center gap-2 shrink-0">
           <span className="flex items-center gap-1 rounded bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-300 font-mono">
             <Coins className="h-3 w-3 text-emerald-400" />
             {(workspace.usage.inputTokens + workspace.usage.outputTokens).toLocaleString()} tok
@@ -154,6 +162,11 @@ export function ChatPane({ workspace, onDelete }: Props) {
 
       {/* Composer */}
       <div className="border-t border-slate-800/80 bg-[#0e121a] p-3">
+        {sendError && (
+          <div role="alert" className="mb-2 rounded border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+            {sendError}
+          </div>
+        )}
         <div className="flex items-end gap-2">
           <textarea
             value={input}
@@ -165,12 +178,17 @@ export function ChatPane({ workspace, onDelete }: Props) {
               }
             }}
             rows={2}
-            placeholder={`Message ${workspace.name}… (Enter to send, Shift+Enter newline)`}
+            placeholder={
+              running
+                ? `${workspace.name} is working… (Stop it or wait to send)`
+                : `Message ${workspace.name}… (Enter to send, Shift+Enter newline)`
+            }
             className="flex-1 resize-none rounded-lg border border-slate-700/80 bg-[#090b10] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
           />
           <button
             onClick={handleSend}
-            disabled={sending || !input.trim()}
+            disabled={sending || running || !input.trim()}
+            title={running ? "Wait for the current turn to finish or press Stop" : undefined}
             className="flex h-10 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
           >
             <Send className="h-3.5 w-3.5" />

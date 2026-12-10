@@ -70,9 +70,9 @@ export function TopOpsBar({
   };
 
   return (
-    <header className="relative flex h-11 shrijd-0 items-center justify-between border-b border-slate-800/90 bg-[#0c1018] px-3 text-xs">
+    <header className="relative flex h-11 shrink-0 items-center justify-between border-b border-slate-800/90 bg-[#0c1018] px-3 text-xs">
       {/* Left: Andon Lamp + Tool badges */}
-      <div className="flex items-center gap-2.5 shrijd-0">
+      <div className="flex items-center gap-2.5 shrink-0">
         <div
           title={`Andon Bridge (${ops?.andon.workingCount ?? 0} working, ${ops?.andon.blockedCount ?? 0} blocked)`}
           className="flex items-center gap-2 whitespace-nowrap rounded-full border border-slate-800 bg-slate-900/90 px-2.5 py-1"
@@ -121,7 +121,7 @@ export function TopOpsBar({
             setAcctOpen((v) => !v);
             setInfraOpen(false);
           }}
-          className="flex items-center gap-2 whitespace-nowrap shrijd-0 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 hover:bg-slate-800"
+          className="flex items-center gap-2 whitespace-nowrap shrink-0 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 hover:bg-slate-800"
         >
           <UserCheck className="h-3.5 w-3.5 text-indigo-400" />
           <span className="font-mono text-[11px]">

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { AgentEngine, CrewJob, CrewMember } from "@jidoka/shared";
 import {
   CheckCircle2,
@@ -21,6 +21,13 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
   const [showNewJob, setShowNewJob] = useState(false);
   const [memoryCrew, setMemoryCrew] = useState<CrewMember | null>(null);
   const [memoryText, setMemoryText] = useState("");
+  const [memoryLoading, setMemoryLoading] = useState(false);
+  // Load failures block Save (we would overwrite unseen content); save failures allow a retry.
+  const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [memorySaveError, setMemorySaveError] = useState<string | null>(null);
+  // Guards against a slow response for a previously opened member overwriting the current one.
+  const memoryRequest = useRef(0);
+  const [jobError, setJobError] = useState<string | null>(null);
 
   // Hire form
   const [hireName, setHireName] = useState("");
@@ -38,15 +45,50 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
   const [feedbackText, setFeedbackText] = useState("");
 
   const openMemory = async (m: CrewMember) => {
+    const requestId = ++memoryRequest.current;
     setMemoryCrew(m);
-    const res = await api.getCrewMemory(m.id);
-    setMemoryText(res.content);
+    setMemoryText("");
+    setMemoryError(null);
+    setMemorySaveError(null);
+    setMemoryLoading(true);
+    try {
+      const res = await api.getCrewMemory(m.id);
+      if (memoryRequest.current === requestId) setMemoryText(res.content);
+    } catch (err) {
+      if (memoryRequest.current === requestId) {
+        setMemoryError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (memoryRequest.current === requestId) setMemoryLoading(false);
+    }
+  };
+
+  const closeMemory = () => {
+    memoryRequest.current++;
+    setMemoryCrew(null);
+    setMemoryLoading(false);
   };
 
   const saveMemory = async () => {
-    if (!memoryCrew) return;
-    await api.saveCrewMemory(memoryCrew.id, memoryText);
-    setMemoryCrew(null);
+    if (!memoryCrew || memoryLoading || memoryError) return;
+    setMemorySaveError(null);
+    try {
+      await api.saveCrewMemory(memoryCrew.id, memoryText);
+      closeMemory();
+    } catch (err) {
+      setMemorySaveError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const runJobAction = async (action: () => Promise<unknown>) => {
+    setJobError(null);
+    try {
+      await action();
+      return true;
+    } catch (err) {
+      setJobError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
   };
 
   const handleHire = async () => {
@@ -79,6 +121,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
     { key: "in_progress", label: "In Progress", accent: "border-amber-500/50" },
     { key: "review", label: "Waiting Review", accent: "border-orange-500/70" },
     { key: "done", label: "Approved", accent: "border-emerald-500/50" },
+    { key: "failed", label: "Failed", accent: "border-rose-500/60" },
   ];
 
   return (
@@ -112,11 +155,11 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
       </div>
 
       {/* Crew Roster Strip */}
-      <div className="flex gap-3 overflow-x-auto pb-3 mb-4 shrijd-0">
+      <div className="flex gap-3 overflow-x-auto pb-3 mb-4 shrink-0">
         {crew.map((m) => (
           <div
             key={m.id}
-            className="w-64 shrijd-0 rounded-xl border border-slate-800 bg-[#101521] p-3"
+            className="w-64 shrink-0 rounded-xl border border-slate-800 bg-[#101521] p-3"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -144,8 +187,17 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
         ))}
       </div>
 
+      {jobError && (
+        <div role="alert" className="mb-3 flex items-center justify-between rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <span>{jobError}</span>
+          <button onClick={() => setJobError(null)} className="text-rose-300" title="Dismiss">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Kanban Columns */}
-      <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-4 min-h-0">
+      <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-5 min-h-0">
         {columns.map((col) => {
           const items = jobs.filter((j) => j.status === col.key);
           return (
@@ -187,7 +239,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
                         <div className="pt-1.5 border-t border-slate-800 space-y-2">
                           <div className="flex gap-1.5">
                             <button
-                              onClick={() => api.reviewJob(job.id, "approve")}
+                              onClick={() => runJobAction(() => api.reviewJob(job.id, "approve"))}
                               className="flex-1 flex items-center justify-center gap-1 rounded bg-emerald-600/90 py-1 text-[11px] font-medium text-white hover:bg-emerald-500"
                             >
                               <CheckCircle2 className="h-3 w-3" /> Approve
@@ -209,17 +261,33 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
                                 className="w-full rounded border border-slate-700 bg-black/50 p-1.5 text-[11px] text-slate-100"
                               />
                               <button
+                                disabled={!feedbackText.trim()}
                                 onClick={async () => {
-                                  await api.reviewJob(job.id, "send_back", feedbackText);
-                                  setFeedbackFor(null);
-                                  setFeedbackText("");
+                                  const ok = await runJobAction(() =>
+                                    api.reviewJob(job.id, "send_back", feedbackText.trim())
+                                  );
+                                  if (ok) {
+                                    setFeedbackFor(null);
+                                    setFeedbackText("");
+                                  }
                                 }}
-                                className="w-full rounded bg-amber-600 py-1 text-[11px] font-semibold text-white"
+                                className="w-full rounded bg-amber-600 py-1 text-[11px] font-semibold text-white disabled:opacity-40"
                               >
                                 Send Feedback
                               </button>
                             </div>
                           )}
+                        </div>
+                      )}
+
+                      {job.status === "failed" && (
+                        <div className="pt-1.5 border-t border-slate-800">
+                          <button
+                            onClick={() => runJobAction(() => api.startJob(job.id))}
+                            className="w-full flex items-center justify-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/20"
+                          >
+                            <RotateCcw className="h-3 w-3" /> Retry
+                          </button>
                         </div>
                       )}
                     </div>
@@ -331,26 +399,34 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
               <h2 className="text-sm font-semibold text-slate-100">
                 {memoryCrew.name} — Persistent Memory
               </h2>
-              <button onClick={() => setMemoryCrew(null)} className="text-slate-400">
+              <button onClick={closeMemory} className="text-slate-400">
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {(memoryError || memorySaveError) && (
+              <div role="alert" className="rounded border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-rose-200">
+                {memoryError ? `Could not load memory: ${memoryError}` : `Could not save: ${memorySaveError}`}
+              </div>
+            )}
             <textarea
               value={memoryText}
               onChange={(e) => setMemoryText(e.target.value)}
+              disabled={memoryLoading}
+              placeholder={memoryLoading ? "Loading memory…" : undefined}
               rows={14}
-              className="w-full rounded-lg border border-slate-700 bg-black/50 p-3 font-mono text-xs text-slate-200"
+              className="w-full rounded-lg border border-slate-700 bg-black/50 p-3 font-mono text-xs text-slate-200 disabled:opacity-60"
             />
             <div className="flex justify-end gap-2">
               <button
-                onClick={() => setMemoryCrew(null)}
+                onClick={closeMemory}
                 className="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300"
               >
                 Cancel
               </button>
               <button
                 onClick={saveMemory}
-                className="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-500"
+                disabled={memoryLoading || memoryError !== null}
+                className="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
               >
                 Save Memory
               </button>

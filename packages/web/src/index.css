@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
 @import "@xterm/xterm/css/xterm.css";
 
 @layer base {

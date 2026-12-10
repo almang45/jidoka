@@ -18,12 +18,30 @@ import type {
 import { DataStore } from "./store.js";
 import { TmuxBackend } from "./runtime/tmux.js";
 import { HerdrBackend } from "./runtime/herdr.js";
-import { ChatRunner } from "./runtime/chatRunner.js";
-import { engineCommand } from "./runtime/engines.js";
+import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
+import {
+  buildAgentEnv,
+  ValidationError,
+  claudeProfileFromEngine,
+  engineCommand,
+  sessionEnv,
+} from "./runtime/engines.js";
 import { OpsManager } from "./ops/index.js";
+import { errorMessage, logEvent } from "./log.js";
 import { nextCronRun, PromptScheduler } from "./scheduler.js";
 
 export type EventListener = (event: ServerEvent) => void;
+
+const OPS_POLL_MS = 15_000;
+
+const DEFAULT_MAX_MESSAGES = 500;
+// tmux gives no "agent busy" signal; quiet output for this long means the sent turn is done.
+const TMUX_IDLE_AFTER_MS = 30_000;
+
+function maxMessagesPerWorkspace(): number {
+  const configured = Number(process.env.JIDOKA_MAX_MESSAGES);
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_MESSAGES;
+}
 
 export class JidokaHarness {
   readonly store: DataStore;
@@ -35,6 +53,7 @@ export class JidokaHarness {
   private listeners = new Set<EventListener>();
   private opsCache: OpsSnapshot | null = null;
   private opsTimer: NodeJS.Timeout | null = null;
+  private stopped = false;
   private serverUrl: string;
 
   constructor(options: { dataDir?: string; serverUrl: string }) {
@@ -50,24 +69,61 @@ export class JidokaHarness {
 
   async init(): Promise<void> {
     await this.store.init();
+    this.reconcileAfterRestart();
     await this.syncExternalTerminals();
     this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
     this.scheduler.start();
+    this.scheduleOpsPoll();
+  }
 
-    this.opsTimer = setInterval(async () => {
-      try {
-        await this.syncExternalTerminals();
-        this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
-        this.emit({ type: "ops_updated", ops: this.opsCache });
-      } catch (err) {
-        console.error("[harness] ops poll error:", err);
+  // Self-rescheduling so a slow poll (kubectl, gcloud, find, gh) never overlaps the next one.
+  private scheduleOpsPoll(): void {
+    if (this.stopped) return;
+    this.opsTimer = setTimeout(() => {
+      this.pollOps().finally(() => this.scheduleOpsPoll());
+    }, OPS_POLL_MS);
+  }
+
+  private async pollOps(): Promise<void> {
+    try {
+      await this.syncExternalTerminals();
+      this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
+      this.emit({ type: "ops_updated", ops: this.opsCache });
+    } catch (err) {
+      logEvent("error", "harness", "ops_poll_failed", { error: errorMessage(err) });
+    }
+  }
+
+  /** Turns die with the daemon, so nothing persisted as running can still be running. */
+  private reconcileAfterRestart(): void {
+    const state = this.store.getState();
+    let changed = false;
+    for (const ws of state.workspaces) {
+      if (this.trimMessages(ws)) changed = true;
+      if (ws.backend === "chat" && ws.status === "working") {
+        ws.status = "idle";
+        ws.activity = "Interrupted (daemon restarted)";
+        changed = true;
       }
-    }, 15_000);
+    }
+    for (const job of state.jobs) {
+      if (job.status !== "in_progress") continue;
+      const ws = job.workspaceId ? state.workspaces.find((w) => w.id === job.workspaceId) : undefined;
+      if (!ws || ws.backend === "chat") {
+        job.status = "failed";
+        job.resultSummary = "Interrupted: the daemon restarted while this job was running.";
+        job.updatedAt = Date.now();
+        changed = true;
+      }
+    }
+    if (changed) this.store.scheduleSave();
   }
 
   stop(): void {
+    this.stopped = true;
     this.scheduler.stop();
-    if (this.opsTimer) clearInterval(this.opsTimer);
+    if (this.opsTimer) clearTimeout(this.opsTimer);
+    this.chat.killAll();
   }
 
   subscribe(fn: EventListener): () => void {
@@ -128,12 +184,27 @@ export class JidokaHarness {
     return this.opsCache;
   }
 
+  /** Drop the oldest messages beyond the cap; true when anything was removed. */
+  private trimMessages(ws: Workspace): boolean {
+    const excess = ws.messages.length - maxMessagesPerWorkspace();
+    if (excess <= 0) return false;
+    ws.messages.splice(0, excess);
+    return true;
+  }
+
+  private appendMessage(ws: Workspace, msg: ChatMessage): void {
+    ws.messages.push(msg);
+    this.trimMessages(ws);
+  }
+
   private async syncExternalTerminals(): Promise<void> {
     const state = this.store.getState();
     const tmuxSessions = await this.tmux.listSessions();
     const tmuxByName = new Map(tmuxSessions.map((s) => [s.name, s]));
+    const now = Date.now();
 
     let changed = false;
+    const touched = new Set<Workspace>();
     for (const w of state.workspaces) {
       if (w.backend === "tmux" && w.externalRef) {
         const live = tmuxByName.get(w.externalRef);
@@ -143,19 +214,35 @@ export class JidokaHarness {
             : "tmux session";
           if (w.activity !== nextActivity) {
             w.activity = nextActivity;
-            changed = true;
+            touched.add(w);
+          }
+          if (w.status === "working" && live.activity > 0 && now - live.activity >= TMUX_IDLE_AFTER_MS) {
+            w.status = "idle";
+            touched.add(w);
           }
         } else if (w.status !== "idle") {
           w.status = "idle";
           w.activity = "Session ended";
-          changed = true;
+          touched.add(w);
         }
       }
     }
 
     // Discover live Herdr Core (hc) terminals so they appear seamlessly in the sidebar!
-    if (await this.herdr.isAvailable()) {
-      const hcTerms = await this.herdr.listTerminals();
+    const hcTerms = (await this.herdr.isAvailable()) ? await this.herdr.listTerminals() : null;
+    if (hcTerms) {
+      const liveAddresses = new Set(hcTerms.map((t) => t.address).filter(Boolean));
+      for (const w of state.workspaces) {
+        // Keep vanished terminals visible (the user may have created them) but stop showing them as live.
+        if (w.backend !== "herdr" || !w.externalRef || liveAddresses.has(w.externalRef)) continue;
+        if (w.status !== "idle" || w.activity !== "Terminal ended" || w.needsAttention) {
+          w.status = "idle";
+          w.activity = "Terminal ended";
+          w.needsAttention = false;
+          w.updatedAt = now;
+          touched.add(w);
+        }
+      }
       for (const t of hcTerms) {
         if (!t.address) continue;
         const existing = state.workspaces.find(
@@ -208,7 +295,10 @@ export class JidokaHarness {
       }
     }
 
-    if (changed) {
+    for (const w of touched) {
+      this.emit({ type: "workspace_updated", workspace: w });
+    }
+    if (changed || touched.size > 0) {
       this.store.scheduleSave();
     }
   }
@@ -249,29 +339,40 @@ export class JidokaHarness {
       needsAttention: false,
       crewId: opts.crewId,
       jobId: opts.jobId,
-      account: opts.engine.startsWith("claude:")
-        ? opts.engine.slice("claude:".length)
-        : "default",
+      account: claudeProfileFromEngine(opts.engine) ?? "default",
       createdAt: Date.now(),
       updatedAt: Date.now(),
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
       messages: [],
     };
 
-    if (backend === "tmux") {
+    const agentEnv =
+      backend === "chat"
+        ? null
+        : buildAgentEnv({
+            engine: opts.engine,
+            workspaceId: id,
+            socketPath: this.store.socketPath,
+            serverUrl: this.serverUrl,
+          });
+
+    if (backend === "tmux" && agentEnv) {
       const sessionName = `jd-${id.slice(-6)}`;
       await this.tmux.createSession({
         sessionName,
         cwd,
         command: engineCommand(opts.engine),
+        sessionEnv: sessionEnv(agentEnv),
       });
       ws.externalRef = sessionName;
       ws.activity = `tmux · ${opts.engine}`;
-    } else if (backend === "herdr") {
+    } else if (backend === "herdr" && agentEnv) {
       const addr = await this.herdr.spawn({
         command: engineCommand(opts.engine),
         cwd,
         name,
+        env: agentEnv,
+        sessionEnv: sessionEnv(agentEnv),
       });
       ws.externalRef = addr;
       ws.activity = `herdr · ${addr}`;
@@ -295,6 +396,8 @@ export class JidokaHarness {
   ): Promise<{ workspace: Workspace; reply?: string }> {
     const ws = this.findWorkspace(idOrName);
     if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
+    // Reject before recording the message so a refused send leaves no trace in the transcript.
+    if (ws.backend === "chat" && this.chat.isRunning(ws.id)) throw new ChatBusyError(ws.id);
 
     const formatted = opts?.fromWorkspace
       ? `[from ${opts.fromWorkspace}] ${text}`
@@ -307,7 +410,7 @@ export class JidokaHarness {
       fromWorkspace: opts?.fromWorkspace,
       timestamp: Date.now(),
     };
-    ws.messages.push(userMsg);
+    this.appendMessage(ws, userMsg);
     ws.unread = 0;
     ws.updatedAt = Date.now();
     this.emit({ type: "workspace_updated", workspace: ws });
@@ -332,7 +435,8 @@ export class JidokaHarness {
     // Build crew + inter-agent system prompt
     let systemPrompt =
       `You are running inside Jidoka Harness (workspace "${ws.name}", id "${ws.id}"). ` +
-      `You can orchestrate other agents with the \`jidoka\` CLI (list, new, send, read, wait, notify, job add).`;
+      `You can orchestrate other agents with the \`jidoka\` CLI: list, new, send (add --wait to block for the reply), ` +
+      `read, interrupt, kill, notify, crew, job add, ops.`;
 
     if (ws.crewId) {
       const member = this.store.getState().crew.find((c) => c.id === ws.crewId);
@@ -358,7 +462,7 @@ export class JidokaHarness {
           onMessage: (msg) => {
             const idx = ws.messages.findIndex((m) => m.id === msg.id);
             if (idx >= 0) ws.messages[idx] = msg;
-            else ws.messages.push(msg);
+            else this.appendMessage(ws, msg);
             this.emit({ type: "workspace_updated", workspace: ws });
             this.store.scheduleSave();
           },
@@ -377,8 +481,15 @@ export class JidokaHarness {
             this.checkJobCompletion(ws, finalText);
             resolve(finalText);
           },
+          onInterrupted: (partialText) => {
+            this.notify(`${ws.name} interrupted`, "Turn stopped before completion", "warning", ws.id);
+            this.emit({ type: "workspace_updated", workspace: ws });
+            this.store.scheduleSave();
+            this.failJob(ws, "Interrupted before completion.");
+            resolve(partialText ? `${partialText}\n[interrupted]` : "[interrupted]");
+          },
           onError: (err) => {
-            ws.messages.push({
+            this.appendMessage(ws, {
               id: crypto.randomUUID(),
               role: "system",
               content: `Error: ${err}`,
@@ -387,6 +498,7 @@ export class JidokaHarness {
             this.notify(`${ws.name} error`, err.slice(0, 140), "error", ws.id);
             this.emit({ type: "workspace_updated", workspace: ws });
             this.store.scheduleSave();
+            this.failJob(ws, `Error: ${err}`);
             resolve(`Error: ${err}`);
           },
         }
@@ -416,6 +528,19 @@ export class JidokaHarness {
       "warning",
       ws.id
     );
+  }
+
+  private failJob(ws: Workspace, reason: string): void {
+    if (!ws.jobId) return;
+    const job = this.store.getState().jobs.find((j) => j.id === ws.jobId);
+    if (!job || job.status !== "in_progress") return;
+    job.status = "failed";
+    job.resultSummary = reason.slice(0, 800);
+    job.usage = { ...ws.usage };
+    job.updatedAt = Date.now();
+    this.store.scheduleSave();
+    this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
+    this.notify(`Job failed: ${job.title}`, "Open Crew Board to retry it.", "error", ws.id);
   }
 
   async readWorkspace(
@@ -489,12 +614,21 @@ export class JidokaHarness {
     personality?: Partial<CrewPersonality>;
   }): Promise<CrewMember> {
     const id = `crew-${crypto.randomBytes(4).toString("hex")}`;
-    const safeSlug = opts.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || id;
-    const memoryPath = path.join(this.store.memoryDir, `${safeSlug}.md`);
+    const slug = opts.name
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48)
+      .replace(/-+$/, "");
+    // The id suffix keeps same-named hires apart; non-Latin names fall back to the id alone.
+    const memoryPath = path.join(this.store.memoryDir, slug ? `${slug}-${id}.md` : `${id}.md`);
     await fs.writeFile(
       memoryPath,
       `# ${opts.name} — Memory\n\nRole: ${opts.role}\n\n## Notes & Lessons\n`,
-      "utf8"
+      // "wx" refuses to truncate an existing memory file.
+      { encoding: "utf8", flag: "wx" }
     );
     const member: CrewMember = {
       id,
@@ -556,18 +690,32 @@ export class JidokaHarness {
     if (!job) throw new Error(`Job not found: ${jobId}`);
     const member = this.store.getState().crew.find((c) => c.id === job.crewId);
     if (!member) throw new Error(`Crew not found: ${job.crewId}`);
+    if (job.status === "in_progress") {
+      throw new ValidationError(`Job ${job.id} is already in progress`);
+    }
 
     job.status = "in_progress";
+    job.resultSummary = undefined;
     job.updatedAt = Date.now();
-    const ws = await this.createWorkspace({
-      name: `${member.name}: ${job.title.slice(0, 24)}`,
-      engine: member.engine,
-      backend: "chat",
-      cwd: job.cwd,
-      crewId: member.id,
-      jobId: job.id,
-      prompt: `Job: ${job.title}\n\nInstructions:\n${job.instructions}`,
-    });
+    let ws: Workspace;
+    try {
+      ws = await this.createWorkspace({
+        name: `${member.name}: ${job.title.slice(0, 24)}`,
+        engine: member.engine,
+        backend: "chat",
+        cwd: job.cwd,
+        crewId: member.id,
+        jobId: job.id,
+        prompt: `Job: ${job.title}\n\nInstructions:\n${job.instructions}`,
+      });
+    } catch (err) {
+      job.status = "failed";
+      job.resultSummary = `Could not start: ${err instanceof Error ? err.message : String(err)}`.slice(0, 800);
+      job.updatedAt = Date.now();
+      this.store.scheduleSave();
+      this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
+      throw err;
+    }
     job.workspaceId = ws.id;
     this.store.scheduleSave();
     this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
@@ -585,15 +733,19 @@ export class JidokaHarness {
       job.status = "done";
       job.updatedAt = Date.now();
     } else {
-      job.status = "in_progress";
-      job.feedback = feedback;
-      job.updatedAt = Date.now();
-      if (job.workspaceId && feedback) {
-        await this.sendMessage(
-          job.workspaceId,
-          `Review feedback — please address and re-verify:\n${feedback}`
-        );
+      const text = feedback?.trim();
+      if (!text) throw new ValidationError("feedback is required to send a job back");
+      if (!job.workspaceId || !this.findWorkspace(job.workspaceId)) {
+        throw new ValidationError("Job has no workspace to send feedback to; start it again instead");
       }
+      // Status moves only once the turn is actually running, so a failed send leaves it in review.
+      await this.sendMessage(
+        job.workspaceId,
+        `Review feedback — please address and re-verify:\n${text}`
+      );
+      job.status = "in_progress";
+      job.feedback = text;
+      job.updatedAt = Date.now();
     }
     this.store.scheduleSave();
     this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
@@ -656,14 +808,23 @@ export class JidokaHarness {
       if (sched.targetWorkspaceId && this.findWorkspace(sched.targetWorkspaceId)) {
         await this.sendMessage(sched.targetWorkspaceId, `[scheduled: ${sched.name}] ${sched.prompt}`);
       } else {
-        await this.createWorkspace({
-          name: `cron:${sched.name}`,
-          engine: sched.engine,
-          backend: "chat",
-          cwd: sched.cwd,
-          crewId: sched.targetCrewId,
-          prompt: sched.prompt,
-        });
+        const reused = sched.runWorkspaceId
+          ? this.store.getState().workspaces.find((w) => w.id === sched.runWorkspaceId)
+          : undefined;
+        if (reused) {
+          // A still-running previous fire makes this throw busy, which skips the overlap.
+          await this.sendMessage(reused.id, sched.prompt);
+        } else {
+          const ws = await this.createWorkspace({
+            name: `cron:${sched.name}`,
+            engine: sched.engine,
+            backend: "chat",
+            cwd: sched.cwd,
+            crewId: sched.targetCrewId,
+          });
+          sched.runWorkspaceId = ws.id;
+          await this.sendMessage(ws.id, sched.prompt);
+        }
       }
       sched.lastStatus = "ok";
     } catch (err) {

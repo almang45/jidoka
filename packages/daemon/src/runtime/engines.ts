@@ -99,6 +99,34 @@ export function isClaudeEngine(engine: AgentEngine): boolean {
   return engine === "claude" || engine.startsWith("claude:");
 }
 
+const API_KEY_ENV_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
+// Only what an agent needs to reach the daemon; never the API token or the full parent env.
+const SESSION_ENV_KEYS = ["PATH", "JIDOKA_WORKSPACE", "JIDOKA_SOCKET", "JIDOKA_URL", "CLAUDE_CONFIG_DIR"] as const;
+
+/** Env vars agents must not inherit, so subscription CLIs never silently bill the API key. */
+export function strippedEnvVars(): string[] {
+  return process.env.JIDOKA_USE_API_KEY ? [] : [...API_KEY_ENV_VARS];
+}
+
+/** The subset of an agent env that tmux/herdr sessions need explicitly set. */
+export function sessionEnv(env: Record<string, string>): Record<string, string> {
+  const picked: Record<string, string> = {};
+  for (const key of SESSION_ENV_KEYS) {
+    if (env[key] !== undefined) picked[key] = env[key];
+  }
+  return picked;
+}
+
+/** Prefix a command with `env -u … KEY=VAL …` so it holds even when a long-lived server spawns it. */
+export function wrapCommandEnv(
+  command: string[],
+  options: { unset: string[]; set?: Record<string, string> }
+): string[] {
+  const set = Object.entries(options.set ?? {}).map(([k, v]) => `${k}=${v}`);
+  if (options.unset.length === 0 && set.length === 0) return command;
+  return ["env", ...options.unset.flatMap((key) => ["-u", key]), ...set, ...command];
+}
+
 export function buildAgentEnv(options: {
   engine: AgentEngine;
   workspaceId: string;
@@ -123,10 +151,7 @@ export function buildAgentEnv(options: {
   }
 
   // Prevent accidental API billing unless explicitly opted in
-  if (!process.env.JIDOKA_USE_API_KEY) {
-    delete env.ANTHROPIC_API_KEY;
-    delete env.ANTHROPIC_AUTH_TOKEN;
-  }
+  for (const key of strippedEnvVars()) delete env[key];
 
   env.PATH = basePath;
   env.TERM = env.TERM || "xterm-256color";

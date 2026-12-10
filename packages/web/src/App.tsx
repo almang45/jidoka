@@ -268,7 +268,7 @@ export function App() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#090b10] text-slate-100">
       {/* Left cmux-style Vertical Sidebar */}
-      <aside className="flex w-64 shrijd-0 flex-col border-r border-slate-800/90 bg-[#0c1018]">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-800/90 bg-[#0c1018]">
         {/* Brand */}
         <div className="flex h-11 items-center justify-between border-b border-slate-800/90 px-3.5">
           <div className="flex items-center gap-2">
@@ -364,7 +364,7 @@ export function App() {
                   }`}
                 >
                   <span
-                    className={`mt-1.5 h-2 w-2 shrijd-0 rounded-full ${statusDotClass(w)}`}
+                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${statusDotClass(w)}`}
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
@@ -379,9 +379,9 @@ export function App() {
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-400">
                       {w.backend === "chat" ? (
-                        <Bot className="h-2.5 w-2.5 shrijd-0 text-indigo-400" />
+                        <Bot className="h-2.5 w-2.5 shrink-0 text-indigo-400" />
                       ) : (
-                        <Terminal className="h-2.5 w-2.5 shrijd-0 text-emerald-400" />
+                        <Terminal className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
                       )}
                       <span className="truncate">{w.activity}</span>
                     </div>

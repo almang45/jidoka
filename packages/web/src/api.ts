@@ -126,6 +126,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  startJob: (id: string) =>
+    req<CrewJob>(`/api/jobs/${encodeURIComponent(id)}/start`, {
+      method: "POST",
+    }),
+
   reviewJob: (id: string, decision: "approve" | "send_back", feedback?: string) =>
     req<CrewJob>(`/api/jobs/${encodeURIComponent(id)}/review`, {
       method: "POST",
