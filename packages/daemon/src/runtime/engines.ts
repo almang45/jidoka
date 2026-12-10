@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AgentEngine, RuntimeBackend } from "@jidoka/shared";
+import { CHANNEL_ENV_VARS } from "../delivery/channels.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 
 export interface ToolAvailability {
@@ -119,9 +120,13 @@ const SESSION_ENV_KEYS = [
   "CLAUDE_CONFIG_DIR",
 ] as const;
 
-/** Env vars agents must not inherit, so subscription CLIs never silently bill the API key. */
+/**
+ * Env vars agents must not inherit: API keys (so subscription CLIs never silently bill them, unless
+ * opted in) and delivery channel secrets (always, since an agent could exfiltrate them).
+ */
 export function strippedEnvVars(): string[] {
   const stripped: string[] = process.env.JIDOKA_USE_API_KEY ? [] : [...API_KEY_ENV_VARS];
+  stripped.push(...CHANNEL_ENV_VARS);
   // The daemon's git signing socket is its own; agents keep their inherited SSH_AUTH_SOCK.
   if (process.env.JIDOKA_SSH_AUTH_SOCK !== undefined) stripped.push("JIDOKA_SSH_AUTH_SOCK");
   return stripped;
@@ -171,7 +176,6 @@ export function buildAgentEnv(options: {
     if (v !== undefined) env[k] = v;
   }
 
-  // Prevent accidental API billing unless explicitly opted in
   for (const key of strippedEnvVars()) delete env[key];
 
   env.PATH = basePath;

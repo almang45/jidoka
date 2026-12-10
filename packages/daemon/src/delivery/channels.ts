@@ -13,6 +13,17 @@ const TELEGRAM_TOKEN_PATTERN = /^\d{3,20}:[A-Za-z0-9_-]{30,100}$/;
 const TELEGRAM_CHAT_PATTERN = /^(-?\d{1,20}|@[A-Za-z]\w{4,31})$/;
 const MASK = "••••";
 
+/** Every env var that can carry a channel secret; agents must never inherit these. */
+export const CHANNEL_ENV_VARS = [
+  "JIDOKA_TELEGRAM_BOT_TOKEN",
+  "JIDOKA_TELEGRAM_CHAT_ID",
+  "JIDOKA_SLACK_WEBHOOK_URL",
+  "JIDOKA_NTFY_URL",
+  "JIDOKA_NTFY_TOKEN",
+  "JIDOKA_WEBHOOK_URL",
+  "JIDOKA_WEBHOOK_SECRET",
+] as const;
+
 interface ChannelBase {
   id: string;
   source: "env" | "file";
@@ -227,17 +238,23 @@ export function maskChannel(ch: ChannelConfig): DeliveryChannelInfo {
   return { id: ch.id, type: ch.type, source: ch.source, target };
 }
 
+// Receivers may carry the credential in the path or the query; a bare "/" or "?" is not secret.
+function urlParts(raw: string): string[] {
+  const url = new URL(raw);
+  return [url.pathname, url.search].filter((part) => part.length > 1);
+}
+
 /** Values that must never appear in logs or API errors for this channel. */
 export function channelSecrets(ch: ChannelConfig): string[] {
   switch (ch.type) {
     case "telegram":
       return [ch.botToken];
     case "slack":
-      return [ch.webhookUrl, new URL(ch.webhookUrl).pathname];
+      return [ch.webhookUrl, ...urlParts(ch.webhookUrl)];
     case "ntfy":
-      return [ch.topicUrl, new URL(ch.topicUrl).pathname, ...(ch.token ? [ch.token] : [])];
+      return [ch.topicUrl, ...urlParts(ch.topicUrl), ...(ch.token ? [ch.token] : [])];
     case "webhook":
-      return [ch.url, ...(ch.secret ? [ch.secret] : [])];
+      return [ch.url, ...urlParts(ch.url), ...(ch.secret ? [ch.secret] : [])];
   }
 }
 

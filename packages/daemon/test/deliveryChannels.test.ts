@@ -3,7 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  CHANNEL_ENV_VARS,
   ChannelRegistry,
+  channelSecrets,
   channelsFromEnv,
   maskChannel,
   parseChannel,
@@ -95,6 +97,40 @@ describe("channelsFromEnv", () => {
     expect(channels).toEqual([]);
     expect(errors).toEqual([expect.stringMatching(/^JIDOKA_TELEGRAM_BOT_TOKEN\/JIDOKA_TELEGRAM_CHAT_ID: chatId/)]);
     expect(errors.join()).not.toContain(BOT_TOKEN);
+  });
+});
+
+describe("channelSecrets", () => {
+  it("covers the webhook URL, its path and a credential-bearing query", () => {
+    const ch = parseChannel({ id: "wh", type: "webhook", url: "https://hooks.example.com/in/abc?key=k3y", secret: "s3cret" }, "file");
+    expect(channelSecrets(ch)).toEqual(["https://hooks.example.com/in/abc?key=k3y", "/in/abc", "?key=k3y", "s3cret"]);
+  });
+
+  it("skips trivial path and query parts that would redact unrelated text", () => {
+    const ch = parseChannel({ id: "wh", type: "webhook", url: "https://hooks.example.com/" }, "file");
+    expect(channelSecrets(ch)).toEqual(["https://hooks.example.com/"]);
+  });
+
+  it("covers slack and ntfy paths plus the ntfy token", () => {
+    const slack = parseChannel({ id: "sl", type: "slack", webhookUrl: SLACK_URL }, "file");
+    const ntfy = parseChannel({ id: "nt", type: "ntfy", topicUrl: NTFY_URL, token: "tk_secret" }, "file");
+    expect(channelSecrets(slack)).toEqual([SLACK_URL, "/services/T000/B000/secretpath"]);
+    expect(channelSecrets(ntfy)).toEqual([NTFY_URL, "/private-topic-abc", "tk_secret"]);
+  });
+});
+
+describe("CHANNEL_ENV_VARS", () => {
+  it("lists every env var channelsFromEnv reads", () => {
+    const env = Object.fromEntries(CHANNEL_ENV_VARS.map((name) => [name, "x"]));
+    const read = new Set<string>();
+    const tracked = new Proxy(env, {
+      get(target, key) {
+        if (typeof key === "string") read.add(key);
+        return Reflect.get(target, key) as unknown;
+      },
+    });
+    channelsFromEnv(tracked);
+    expect([...read].filter((k) => k.startsWith("JIDOKA_")).sort()).toEqual([...CHANNEL_ENV_VARS].sort());
   });
 });
 
