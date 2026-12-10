@@ -21,6 +21,7 @@ import { HerdrBackend } from "./runtime/herdr.js";
 import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
 import {
   buildAgentEnv,
+  ValidationError,
   engineCommand,
   sessionEnv,
 } from "./runtime/engines.js";
@@ -54,6 +55,7 @@ export class JidokaHarness {
 
   async init(): Promise<void> {
     await this.store.init();
+    this.reconcileAfterRestart();
     await this.syncExternalTerminals();
     this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
     this.scheduler.start();
@@ -67,6 +69,30 @@ export class JidokaHarness {
         console.error("[harness] ops poll error:", err);
       }
     }, 15_000);
+  }
+
+  /** Turns die with the daemon, so nothing persisted as running can still be running. */
+  private reconcileAfterRestart(): void {
+    const state = this.store.getState();
+    let changed = false;
+    for (const ws of state.workspaces) {
+      if (ws.backend === "chat" && ws.status === "working") {
+        ws.status = "idle";
+        ws.activity = "Interrupted (daemon restarted)";
+        changed = true;
+      }
+    }
+    for (const job of state.jobs) {
+      if (job.status !== "in_progress") continue;
+      const ws = job.workspaceId ? state.workspaces.find((w) => w.id === job.workspaceId) : undefined;
+      if (!ws || ws.backend === "chat") {
+        job.status = "failed";
+        job.resultSummary = "Interrupted: the daemon restarted while this job was running.";
+        job.updatedAt = Date.now();
+        changed = true;
+      }
+    }
+    if (changed) this.store.scheduleSave();
   }
 
   stop(): void {
@@ -401,6 +427,7 @@ export class JidokaHarness {
             this.notify(`${ws.name} interrupted`, "Turn stopped before completion", "warning", ws.id);
             this.emit({ type: "workspace_updated", workspace: ws });
             this.store.scheduleSave();
+            this.failJob(ws, "Interrupted before completion.");
             resolve(partialText ? `${partialText}\n[interrupted]` : "[interrupted]");
           },
           onError: (err) => {
@@ -413,6 +440,7 @@ export class JidokaHarness {
             this.notify(`${ws.name} error`, err.slice(0, 140), "error", ws.id);
             this.emit({ type: "workspace_updated", workspace: ws });
             this.store.scheduleSave();
+            this.failJob(ws, `Error: ${err}`);
             resolve(`Error: ${err}`);
           },
         }
@@ -442,6 +470,19 @@ export class JidokaHarness {
       "warning",
       ws.id
     );
+  }
+
+  private failJob(ws: Workspace, reason: string): void {
+    if (!ws.jobId) return;
+    const job = this.store.getState().jobs.find((j) => j.id === ws.jobId);
+    if (!job || job.status !== "in_progress") return;
+    job.status = "failed";
+    job.resultSummary = reason.slice(0, 800);
+    job.usage = { ...ws.usage };
+    job.updatedAt = Date.now();
+    this.store.scheduleSave();
+    this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
+    this.notify(`Job failed: ${job.title}`, "Open Crew Board to retry it.", "error", ws.id);
   }
 
   async readWorkspace(
@@ -515,12 +556,21 @@ export class JidokaHarness {
     personality?: Partial<CrewPersonality>;
   }): Promise<CrewMember> {
     const id = `crew-${crypto.randomBytes(4).toString("hex")}`;
-    const safeSlug = opts.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || id;
-    const memoryPath = path.join(this.store.memoryDir, `${safeSlug}.md`);
+    const slug = opts.name
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48)
+      .replace(/-+$/, "");
+    // The id suffix keeps same-named hires apart; non-Latin names fall back to the id alone.
+    const memoryPath = path.join(this.store.memoryDir, slug ? `${slug}-${id}.md` : `${id}.md`);
     await fs.writeFile(
       memoryPath,
       `# ${opts.name} — Memory\n\nRole: ${opts.role}\n\n## Notes & Lessons\n`,
-      "utf8"
+      // "wx" refuses to truncate an existing memory file.
+      { encoding: "utf8", flag: "wx" }
     );
     const member: CrewMember = {
       id,
@@ -582,18 +632,32 @@ export class JidokaHarness {
     if (!job) throw new Error(`Job not found: ${jobId}`);
     const member = this.store.getState().crew.find((c) => c.id === job.crewId);
     if (!member) throw new Error(`Crew not found: ${job.crewId}`);
+    if (job.status === "in_progress") {
+      throw new ValidationError(`Job ${job.id} is already in progress`);
+    }
 
     job.status = "in_progress";
+    job.resultSummary = undefined;
     job.updatedAt = Date.now();
-    const ws = await this.createWorkspace({
-      name: `${member.name}: ${job.title.slice(0, 24)}`,
-      engine: member.engine,
-      backend: "chat",
-      cwd: job.cwd,
-      crewId: member.id,
-      jobId: job.id,
-      prompt: `Job: ${job.title}\n\nInstructions:\n${job.instructions}`,
-    });
+    let ws: Workspace;
+    try {
+      ws = await this.createWorkspace({
+        name: `${member.name}: ${job.title.slice(0, 24)}`,
+        engine: member.engine,
+        backend: "chat",
+        cwd: job.cwd,
+        crewId: member.id,
+        jobId: job.id,
+        prompt: `Job: ${job.title}\n\nInstructions:\n${job.instructions}`,
+      });
+    } catch (err) {
+      job.status = "failed";
+      job.resultSummary = `Could not start: ${err instanceof Error ? err.message : String(err)}`.slice(0, 800);
+      job.updatedAt = Date.now();
+      this.store.scheduleSave();
+      this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
+      throw err;
+    }
     job.workspaceId = ws.id;
     this.store.scheduleSave();
     this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
@@ -611,15 +675,19 @@ export class JidokaHarness {
       job.status = "done";
       job.updatedAt = Date.now();
     } else {
-      job.status = "in_progress";
-      job.feedback = feedback;
-      job.updatedAt = Date.now();
-      if (job.workspaceId && feedback) {
-        await this.sendMessage(
-          job.workspaceId,
-          `Review feedback — please address and re-verify:\n${feedback}`
-        );
+      const text = feedback?.trim();
+      if (!text) throw new ValidationError("feedback is required to send a job back");
+      if (!job.workspaceId || !this.findWorkspace(job.workspaceId)) {
+        throw new ValidationError("Job has no workspace to send feedback to; start it again instead");
       }
+      // Status moves only once the turn is actually running, so a failed send leaves it in review.
+      await this.sendMessage(
+        job.workspaceId,
+        `Review feedback — please address and re-verify:\n${text}`
+      );
+      job.status = "in_progress";
+      job.feedback = text;
+      job.updatedAt = Date.now();
     }
     this.store.scheduleSave();
     this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
