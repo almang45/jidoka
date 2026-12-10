@@ -680,7 +680,7 @@ export async function startServer(options: {
     rejectUpgrade(socket, 404);
   });
 
-  // ---- Control Socket (Unix socket on macOS/Linux, Named Pipe on Windows) ----
+  // ---- Control Socket (Unix domain socket) ----
   const unixServer = net.createServer((conn) => {
     const decoder = new StringDecoder("utf8");
     let buf = "";
@@ -740,15 +740,19 @@ export async function startServer(options: {
     // HTTP first: if the port is taken we fail before disturbing any socket file.
     await listenOn(httpServer, options.port, options.host);
 
-    if (process.platform !== "win32") {
-      // The probe above proved nobody is listening, so any file left here is stale.
-      await fs.unlink(socketPath).catch((err: unknown) => {
-        if (errorCode(err) !== "ENOENT") throw err;
-      });
+    const privateDir = harness.store.privateSocketDir;
+    if (privateDir) {
+      // $XDG_RUNTIME_DIR/jidoka holds nothing but the socket; keep it owner-only even if it pre-existed.
+      await fs.mkdir(privateDir, { recursive: true, mode: 0o700 });
+      await fs.chmod(privateDir, 0o700);
     }
+    // The probe above proved nobody is listening, so any file left here is stale.
+    await fs.unlink(socketPath).catch((err: unknown) => {
+      if (errorCode(err) !== "ENOENT") throw err;
+    });
     await listenOn(unixServer, socketPath);
     // The socket is the CLI's trust boundary, so a failed chmod must abort startup.
-    if (process.platform !== "win32") await fs.chmod(socketPath, 0o600);
+    await fs.chmod(socketPath, 0o600);
   } catch (err) {
     harness.stop();
     unixServer.close();

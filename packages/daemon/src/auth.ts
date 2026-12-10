@@ -13,10 +13,8 @@ const STATIC_ALLOWED_ORIGINS = [
   // Vite dev server (pnpm dev / tauri dev)
   "http://127.0.0.1:5173",
   "http://localhost:5173",
-  // Tauri v2 webview origins (macOS/Linux, Windows http, Windows https)
+  // Tauri v2 webview origin on macOS (WKWebView) and Linux (WebKitGTK)
   "tauri://localhost",
-  "http://tauri.localhost",
-  "https://tauri.localhost",
 ];
 
 export function assertValidToken(token: string, source: string): void {

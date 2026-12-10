@@ -1,18 +1,11 @@
 #!/usr/bin/env node
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import type { Workspace } from "@jidoka/shared";
+import { resolveCliSocketPath } from "@jidoka/shared/paths";
 
-// Must mirror the daemon's DataStore: data dir from JIDOKA_DATA, socket inside it (named pipe on Windows).
-function resolveSocketPath(): string {
-  if (process.env.JIDOKA_SOCKET) return process.env.JIDOKA_SOCKET;
-  if (process.platform === "win32") return "\\\\.\\pipe\\jidoka";
-  const dataDir = process.env.JIDOKA_DATA || path.join(os.homedir(), ".local", "share", "jidoka");
-  return path.join(dataDir, "jidoka.sock");
-}
-
-const SOCKET_PATH = resolveSocketPath();
+// Same resolver as the daemon's DataStore, so both agree on JIDOKA_DATA and the XDG rules.
+const SOCKET_PATH = resolveCliSocketPath();
 // Non-waiting commands answer quickly; `ops` refreshes kubectl/gcloud/gh and is the slowest.
 const REQUEST_TIMEOUT_MS = 60_000;
 

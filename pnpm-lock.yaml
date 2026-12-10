@@ -45,6 +45,9 @@ importers:
 
   packages/shared:
     devDependencies:
+      '@types/node':
+        specifier: ^22.13.10
+        version: 22.20.7
       typescript:
         specifier: ^5.8.2
         version: 5.9.3
