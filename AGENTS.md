@@ -80,7 +80,7 @@ jidoka ops
 jidoka login-url   # Web UI login URL (contains the API token)
 ```
 
-Child agents additionally get `JIDOKA_PARENT`. The parent/child tree lives in `packages/daemon/src/hierarchy.ts` (`AgentHierarchy`): it validates parents (exists, no cycles, `JIDOKA_MAX_TREE_DEPTH` default 4 levels, `JIDOKA_MAX_CHILDREN` default 10), turns `workspace_updated`/`workspace_removed` events into debounced `[from <child>] status: …` notes (opt-out `--no-notify`), owns `wait --children` waiters (aborted on socket disconnect) and the cascade kill (`--outlive-parent` children re-parent to null). It never detects status itself. Persisted `parentId` is normalized on load (absent/dangling/cyclic → `null`).
+Child agents additionally get `JIDOKA_PARENT`. The parent/child tree lives in `packages/daemon/src/hierarchy.ts` (`AgentHierarchy`): it validates parents (exists, no cycles, `JIDOKA_MAX_TREE_DEPTH` default 4 levels, `JIDOKA_MAX_CHILDREN` default 10), turns `workspace_updated`/`workspace_removed` events into debounced `[from <child>] status: …` notes (opt-out `--no-notify`; never to `shell` parents; held after the parent is interrupted until its next turn ends), owns `wait --children` waiters (aborted on socket disconnect) and the cascade kill (`--outlive-parent` children re-parent to null). It never detects status itself. Persisted `parentId` is normalized on load (absent/dangling/cyclic → `null`).
 
 `JIDOKA_URL` is the HTTP API; it requires `Authorization: Bearer <token>` (token in `$JIDOKA_DATA/token`). Prefer the CLI/socket for agent coordination.
 

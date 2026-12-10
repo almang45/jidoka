@@ -116,7 +116,7 @@ describe("server error mapping", () => {
 
   it("control socket creates children, reports, and cleans up a wait when the client disconnects", async () => {
     const sock = server.harness.store.socketPath;
-    const parent = await socketCommand(sock, { cmd: "new", args: { engine: "shell", name: "boss" } });
+    const parent = await socketCommand(sock, { cmd: "new", args: { engine: "claude", backend: "tmux", name: "boss" } });
     const parentId = (parent.data as { id: string }).id;
     const child = await socketCommand(sock, {
       cmd: "new",

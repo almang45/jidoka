@@ -398,6 +398,7 @@ export class JidokaHarness {
     }
 
     this.store.getState().workspaces.unshift(ws);
+    if (ws.externalRef) this.hierarchy.markSessionStarted(ws.id);
     this.store.scheduleSave();
     this.emit({ type: "workspace_updated", workspace: ws });
 
@@ -580,6 +581,8 @@ export class JidokaHarness {
   async interruptWorkspace(idOrName: string): Promise<void> {
     const ws = this.findWorkspace(idOrName);
     if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
+    // Before interrupting: the interrupt's own status events must not flush queued child notes.
+    this.hierarchy.holdNotesAfterInterrupt(ws.id);
     if (ws.backend === "tmux" && ws.externalRef) {
       await this.tmux.interrupt(ws.externalRef);
     } else {
@@ -621,6 +624,7 @@ export class JidokaHarness {
       ws.externalRef = sessionName;
       ws.activity = `tmux · ${ws.engine}`;
       ws.updatedAt = Date.now();
+      this.hierarchy.markSessionStarted(ws.id);
       this.store.scheduleSave();
       this.emit({ type: "workspace_updated", workspace: ws });
     }

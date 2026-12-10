@@ -208,7 +208,8 @@ describe("agent hierarchy", () => {
     let child: Workspace;
 
     beforeEach(async () => {
-      parent = await harness.createWorkspace({ engine: "shell", name: "boss" });
+      // Notes are typed into the parent's terminal, so the parent must be an agent, not a shell.
+      parent = await harness.createWorkspace({ engine: "claude", backend: "tmux", name: "boss" });
       child = await harness.createWorkspace({ engine: "shell", name: "kid", parent: parent.id });
     });
 
@@ -284,6 +285,37 @@ describe("agent hierarchy", () => {
       expect(sentTo(boss)).toEqual(["[from kid] status: exited · session ended"]);
       await expect(wait).resolves.toMatchObject({ children: [expect.objectContaining({ outcome: "exited" })] });
     });
+
+    it("notes a child whose session is already gone at the first poll after it started", async () => {
+      const live = [session(parent.externalRef!), session(child.externalRef!)];
+      vi.mocked(harness.tmux.listSessions).mockResolvedValue(live);
+      await harness.store.flush();
+      await harness.init();
+      const boss = harness.findWorkspace(parent.id)!;
+      const late = await harness.createWorkspace({ engine: "shell", name: "late", parent: boss.id });
+      const wait = harness.hierarchy.waitChildren(boss.id, "any");
+      // The daemon has never seen "late" in a poll; its session dies before the first one.
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(sentTo(boss)).toEqual(["[from late] status: exited · session ended"]);
+      await expect(wait).resolves.toMatchObject({
+        children: expect.arrayContaining([expect.objectContaining({ id: late.id, outcome: "exited" })]),
+      });
+    });
+
+    it("never types notes or reports into a shell parent", async () => {
+      const sh = await harness.createWorkspace({ engine: "shell", name: "sh" });
+      const kid = await harness.createWorkspace({ engine: "shell", name: "shkid", parent: sh.id });
+      setStatus(kid, "done");
+      await settle();
+      await harness.removeWorkspace(kid.id);
+      expect(sentTo(sh)).toEqual([]);
+      const kid2 = await harness.createWorkspace({ engine: "shell", name: "shkid2", parent: sh.id });
+      await expect(harness.hierarchy.report(kid2.id, "hi")).rejects.toThrow(/plain shell/);
+      expect(sentTo(sh)).toEqual([]);
+      // wait --children still works for a shell parent; it needs no delivery.
+      setStatus(kid2, "done");
+      await expect(harness.hierarchy.waitChildren(sh.id, "all")).resolves.toMatchObject({ timedOut: false });
+    });
   });
 
   describe("busy chat parent", () => {
@@ -307,6 +339,29 @@ describe("agent hierarchy", () => {
 
       expect(chat().turns).toHaveLength(turns + 1);
       expect(chat().turns.at(-1)?.prompt).toBe("[from a] half way\n[from b] status: done · Ready");
+    });
+
+    it("holds queued notes after an interrupt until the next turn the user starts has ended", async () => {
+      const parent = await harness.createWorkspace({ engine: "claude", name: "boss" });
+      const a = await harness.createWorkspace({ engine: "shell", name: "a", parent: parent.id });
+      await harness.sendMessage(parent.id, "plan");
+      await expect(harness.hierarchy.report(a.id, "half way")).resolves.toMatchObject({ queued: true });
+
+      await harness.interruptWorkspace(parent.id);
+      chat().turns.at(-1)!.cb.onInterrupted("");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(chat().turns.map((t) => t.prompt)).toEqual(["plan"]);
+      // Still held: a new report while idle must not start a turn either.
+      await expect(harness.hierarchy.report(a.id, "more")).resolves.toMatchObject({ queued: true });
+      expect(chat().turns).toHaveLength(1);
+
+      await harness.sendMessage(parent.id, "resume");
+      const turn = chat().turns.at(-1)!;
+      expect(turn.prompt).toBe("resume");
+      turn.cb.onComplete("ok");
+      turn.cb.onUpdateWorkspace({ status: "done", activity: "Ready" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(chat().turns.at(-1)?.prompt).toBe("[from a] half way\n[from a] more");
     });
   });
 
@@ -397,6 +452,12 @@ describe("agent hierarchy", () => {
       await expect(pending).rejects.toThrow(/stopping/);
     });
 
+    it("fails the parent's wait when it is killed, even though its children go first", async () => {
+      const wait = harness.hierarchy.waitChildren(parent.id, "all");
+      await harness.removeWorkspace(parent.id);
+      await expect(wait).rejects.toThrow(/was removed while waiting/);
+    });
+
     it("rejects an unknown target", async () => {
       await expect(harness.hierarchy.waitChildren("ghost", "any")).rejects.toThrow(/not found/);
     });
@@ -404,7 +465,7 @@ describe("agent hierarchy", () => {
 
   describe("cascade lifecycle", () => {
     it("kills descendants depth-first, re-parents --outlive-parent children and notes only surviving parents", async () => {
-      const top = await harness.createWorkspace({ engine: "shell", name: "top" });
+      const top = await harness.createWorkspace({ engine: "claude", backend: "tmux", name: "top" });
       const mid = await harness.createWorkspace({ engine: "shell", name: "mid", parent: top.id });
       const leaf = await harness.createWorkspace({ engine: "shell", name: "leaf", parent: mid.id });
       const keeper = await harness.createWorkspace({ engine: "shell", name: "keeper", parent: mid.id, outliveParent: true });

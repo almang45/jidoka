@@ -115,11 +115,15 @@ jidoka wait --children all --timeout 600                        # exit 124 on ti
   included) and `JIDOKA_MAX_CHILDREN` children per parent (default 10).
 - When a child settles in `blocked`, `done` or `error` (debounced 1.5 s, once per transition) or exits (killed or
   tmux session ended), its parent receives one `[from <child>] status: …` note through the normal send path. Notes
-  to a chat parent that is mid-turn are queued and delivered together when its turn ends. `--no-notify` silences
-  these automatic notes; `jidoka report` is always delivered.
+  to a chat parent that is mid-turn are queued and delivered together when its turn ends. After a parent is
+  interrupted, its notes are held until a new turn is started by other means (e.g. you send it a message) and go
+  out when that turn ends, so a note never restarts what you just stopped. `--no-notify` silences these automatic
+  notes; `jidoka report` is always delivered. A `shell` parent never receives notes (they would run as commands):
+  automatic notes are skipped and `jidoka report` to it fails; `wait --children` still works.
 - `jidoka wait --children any|all [--timeout SEC] [target]` waits on the children that exist when it starts
   (default target: the calling workspace) until any/all are `done`, `error` or exited. It is a daemon-side waiter
-  woken by status events, removed when the CLI disconnects.
+  woken by status events, removed when the CLI disconnects. It fails if the parent is killed while waiting.
+  `--timeout` must be a finite positive number of seconds.
 - Killing a workspace kills its descendants depth-first; children started with `--outlive-parent` are re-parented
   to the root (`parentId: null`) and logged as `orphan_reparented`.
 - Child agents get `JIDOKA_PARENT`; Claude agents get a one-paragraph system-prompt note about `report`/`wait`.
