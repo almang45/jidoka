@@ -55,11 +55,20 @@ export function TerminalPane({ workspace, onDelete }: Props) {
 
     ws.onmessage = (evt) => {
       try {
-        const msg = JSON.parse(evt.data as string) as { type: string; data?: string; code?: number };
+        const msg = JSON.parse(evt.data as string) as {
+          type: string;
+          data?: string;
+          code?: number;
+          signal?: string;
+          message?: string;
+        };
         if (msg.type === "output" && msg.data) {
           term.write(msg.data);
         } else if (msg.type === "exit") {
-          term.writeln(`\r\n\x1b[90m[process exited with code ${msg.code ?? 0}]\x1b[0m`);
+          const how = msg.signal ? `signal ${msg.signal}` : `code ${msg.code ?? 0}`;
+          term.writeln(`\r\n\x1b[90m[process exited with ${how}]\x1b[0m`);
+        } else if (msg.type === "error") {
+          term.writeln(`\r\n\x1b[31m[terminal error: ${msg.message ?? "unknown"}]\x1b[0m`);
         }
       } catch {
         // ignore
@@ -92,14 +101,14 @@ export function TerminalPane({ workspace, onDelete }: Props) {
     <div className="flex h-full flex-col bg-[#0b0e14]">
       <div className="flex items-center justify-between border-b border-slate-800/80 bg-[#0e121a] px-3 py-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
-          <TerminalIcon className="h-3.5 w-3.5 text-indigo-400 shrijd-0" />
+          <TerminalIcon className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
           <span className="font-medium text-slate-100 truncate">{workspace.name}</span>
           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-slate-300">
             {workspace.backend}
           </span>
           <span className="text-slate-500 truncate font-mono text-[11px]">{workspace.cwd}</span>
         </div>
-        <div className="flex items-center gap-1.5 shrijd-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {workspace.backend === "tmux" && (
             <>
               <button

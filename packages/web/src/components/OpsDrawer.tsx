@@ -27,7 +27,7 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
   const [tab, setTab] = useState<"worktrees" | "jobs" | "bots">("worktrees");
 
   return (
-    <aside className="flex h-full w-96 shrijd-0 flex-col border-l border-slate-800 bg-[#0d111a] text-xs">
+    <aside className="flex h-full w-96 shrink-0 flex-col border-l border-slate-800 bg-[#0d111a] text-xs">
       <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2.5">
         <div className="flex items-center gap-1">
           {(
@@ -103,7 +103,7 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
                             {w.behind > 0 ? ` · ↓${w.behind}` : ""}
                           </div>
                         </div>
-                        <div className="flex items-center gap-1 shrijd-0">
+                        <div className="flex items-center gap-1 shrink-0">
                           <button
                             onClick={() =>
                               onSpawnWorkspace({
@@ -191,7 +191,7 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
                     </div>
                   </div>
                   <span
-                    className={`shrijd-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                    className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium ${
                       b.okToday
                         ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
                         : "bg-slate-800 text-slate-400"
