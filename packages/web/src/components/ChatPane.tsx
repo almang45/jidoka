@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { marked } from "marked";
+import DOMPurify from "dompurify";
 import type { Workspace } from "@jidoka/shared";
 import {
   Bot,
@@ -115,7 +116,12 @@ export function ChatPane({ workspace, onDelete }: Props) {
 
           const isUser = m.role === "user";
           const isSystem = m.role === "system";
-          const html = isUser ? null : (marked.parse(m.content) as string);
+          // Agent output is untrusted (it echoes repo files, web pages, tool results): sanitize before injecting.
+          const html = isUser
+            ? null
+            : DOMPurify.sanitize(marked.parse(m.content, { async: false }), {
+                USE_PROFILES: { html: true },
+              });
 
           return (
             <div

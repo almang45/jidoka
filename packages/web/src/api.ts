@@ -8,6 +8,7 @@ import type {
   SkillEntry,
   Workspace,
 } from "@jidoka/shared";
+import { UnauthorizedError, authHeaders, markAuthorized, markUnauthorized } from "./auth";
 
 export function getApiBase(): string {
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
@@ -26,9 +27,16 @@ export function getWsBase(): string {
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${getApiBase()}${url}`, {
-    headers: { "Content-Type": "application/json" },
     ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(),
+    },
   });
+  if (res.status === 401) {
+    markUnauthorized();
+    throw new UnauthorizedError();
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error((body as { error?: string }).error || res.statusText);
@@ -37,6 +45,12 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  /** Resolves when the stored token is accepted; flips the global auth state otherwise. */
+  checkAuth: async () => {
+    await req<{ ok: boolean }>("/api/auth/check");
+    markAuthorized();
+  },
+
   createWorkspace: (payload: {
     name?: string;
     engine: AgentEngine;

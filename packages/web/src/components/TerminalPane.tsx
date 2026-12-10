@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import type { Workspace } from "@jidoka/shared";
 import { Columns2, Rows2, Square, Terminal as TerminalIcon, Trash2 } from "lucide-react";
 import { api, getWsBase } from "../api";
+import { wsProtocols } from "../auth";
 
 interface Props {
   workspace: Workspace;
@@ -43,7 +44,8 @@ export function TerminalPane({ workspace, onDelete }: Props) {
     fit.fit();
 
     const ws = new WebSocket(
-      `${getWsBase()}/ws/terminal/${encodeURIComponent(workspace.id)}`
+      `${getWsBase()}/ws/terminal/${encodeURIComponent(workspace.id)}`,
+      wsProtocols()
     );
 
     ws.onopen = () => {

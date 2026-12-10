@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { api, getWsBase } from "./api";
+import { UnauthorizedError, getToken, markUnauthorized, useAuthState, wsProtocols } from "./auth";
 import { TopOpsBar } from "./components/TopOpsBar";
 import { TerminalPane } from "./components/TerminalPane";
 import { ChatPane } from "./components/ChatPane";
@@ -39,7 +40,24 @@ function statusDotClass(w: Workspace): string {
   return "bg-slate-500";
 }
 
+function UnauthorizedScreen() {
+  return (
+    <div className="flex h-screen flex-col items-center justify-center bg-[#090b10] p-6 text-center">
+      <div className="mb-4 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-700/80 shadow-lg">
+        <img src="/icon-192.png" alt="Jidoka" className="h-full w-full object-cover" />
+      </div>
+      <h2 className="text-base font-semibold text-slate-100">Unauthorized</h2>
+      <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-400">
+        This page needs the access token of your Jidoka daemon. Open the login URL the daemon
+        printed on start (<code className="text-indigo-300">JIDOKA_LOGIN_URL=…</code>), or run{" "}
+        <code className="text-indigo-300">jidoka login-url</code> on the daemon host.
+      </p>
+    </div>
+  );
+}
+
 export function App() {
+  const unauthorized = useAuthState() === "unauthorized";
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [crew, setCrew] = useState<CrewMember[]>([]);
   const [jobs, setJobs] = useState<CrewJob[]>([]);
@@ -62,11 +80,32 @@ export function App() {
   const [newPrompt, setNewPrompt] = useState("");
 
   useEffect(() => {
+    if (unauthorized) return;
+    if (!getToken()) {
+      markUnauthorized();
+      return;
+    }
+
     let ws: WebSocket | null = null;
     let retryTimer: number | null = null;
+    let disposed = false;
+
+    const scheduleReconnect = () => {
+      // A WS handshake rejection is indistinguishable from a network drop, so ask the REST API why.
+      api
+        .checkAuth()
+        .then(() => {
+          if (!disposed) retryTimer = window.setTimeout(connect, 2000);
+        })
+        .catch((err: unknown) => {
+          if (disposed || err instanceof UnauthorizedError) return;
+          console.warn("[jidoka] daemon unreachable, retrying", err);
+          retryTimer = window.setTimeout(connect, 2000);
+        });
+    };
 
     const connect = () => {
-      ws = new WebSocket(`${getWsBase()}/ws/events`);
+      ws = new WebSocket(`${getWsBase()}/ws/events`, wsProtocols());
       ws.onmessage = (evt) => {
         const msg = JSON.parse(evt.data as string) as ServerEvent;
         if (msg.type === "snapshot") {
@@ -103,16 +142,17 @@ export function App() {
         }
       };
       ws.onclose = () => {
-        retryTimer = window.setTimeout(connect, 2000);
+        if (!disposed) scheduleReconnect();
       };
     };
 
     connect();
     return () => {
+      disposed = true;
       if (retryTimer) window.clearTimeout(retryTimer);
       ws?.close();
     };
-  }, []);
+  }, [unauthorized]);
 
   // Keyboard shortcuts (cmux / awak style)
   useEffect(() => {
@@ -222,6 +262,8 @@ export function App() {
       <TerminalPane key={ws.id} workspace={ws} onDelete={onDelete} />
     );
   };
+
+  if (unauthorized) return <UnauthorizedScreen />;
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#090b10] text-slate-100">
