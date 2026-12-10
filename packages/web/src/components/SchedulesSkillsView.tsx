@@ -6,9 +6,10 @@ import type {
   ScheduledPrompt,
   SkillEntry,
 } from "@jidoka/shared";
-import { BookOpen, Clock, Play, Plus, Trash2 } from "lucide-react";
+import { BookOpen, Clock, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { ChannelsPanel } from "./ChannelsPanel";
+import { ScheduleEditor, useScheduleEdits } from "./ScheduleEditor";
 
 interface Props {
   schedules: ScheduledPrompt[];
@@ -62,6 +63,8 @@ export function SchedulesSkillsView({ schedules }: Props) {
   const [channels, setChannels] = useState<DeliveryChannelsState | null>(null);
   const [channelsError, setChannelsError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const { view: shownSchedules, submit: submitEdit } = useScheduleEdits(schedules);
 
   useEffect(() => {
     api
@@ -187,12 +190,12 @@ export function SchedulesSkillsView({ schedules }: Props) {
         )}
 
         <div className="space-y-2 overflow-y-auto">
-          {schedules.length === 0 ? (
+          {shownSchedules.length === 0 ? (
             <div className="text-center text-xs text-slate-500 py-8">
               No scheduled prompts yet.
             </div>
           ) : (
-            schedules.map((s) => (
+            shownSchedules.map((s) => (
               <div
                 key={s.id}
                 className="rounded-lg border border-slate-800 bg-[#121826] p-3 text-xs space-y-1.5"
@@ -226,6 +229,13 @@ export function SchedulesSkillsView({ schedules }: Props) {
                       {s.enabled ? "On" : "Paused"}
                     </button>
                     <button
+                      onClick={() => setEditingId(editingId === s.id ? null : s.id)}
+                      title="Edit"
+                      className="text-slate-500 hover:text-indigo-300"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
                       onClick={() => void run(() => api.deleteSchedule(s.id))}
                       className="text-slate-500 hover:text-rose-400"
                     >
@@ -235,6 +245,14 @@ export function SchedulesSkillsView({ schedules }: Props) {
                 </div>
                 <p className="text-[11px] text-slate-400 line-clamp-2">{s.prompt}</p>
                 <ScheduleRunInfo s={s} />
+                {editingId === s.id && (
+                  <ScheduleEditor
+                    schedule={s}
+                    channels={channels?.channels ?? []}
+                    onSubmit={(patch) => submitEdit(s.id, patch)}
+                    onClose={() => setEditingId(null)}
+                  />
+                )}
               </div>
             ))
           )}

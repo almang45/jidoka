@@ -29,6 +29,7 @@ import {
 import { parseDeliverList, parseNotifyOn } from "./delivery/index.js";
 import { DeliveryError } from "./delivery/transport.js";
 import { ScheduleBusyError } from "./scheduleRuns.js";
+import { parseSchedulePatch } from "./scheduleEdit.js";
 import {
   Authenticator,
   WS_SUBPROTOCOL,
@@ -520,14 +521,7 @@ export async function startServer(options: {
         if (!harness.findSchedule(schedId)) throw new HttpError(404, `Schedule not found: ${schedId}`);
         if (!action && req.method === "PATCH") {
           const body = await readBody(req);
-          sendJson(
-            res,
-            200,
-            harness.updateScheduleDelivery(schedId, {
-              deliver: parseDeliverList(body.deliver),
-              notifyOn: parseNotifyOn(body.notifyOn),
-            })
-          );
+          sendJson(res, 200, harness.updateSchedule(schedId, parseSchedulePatch(body)));
           return;
         }
         if (action === "toggle" && req.method === "POST") {

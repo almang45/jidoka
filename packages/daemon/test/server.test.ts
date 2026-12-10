@@ -231,6 +231,33 @@ describe("server error mapping", () => {
       expect(server.harness.findSchedule(created.id)).toMatchObject({ deliver: ["webhook"], notifyOn: "failure" });
     });
 
+    it("PATCH edits prompt, cron and engine and answers 400 without applying invalid fields", async () => {
+      const { id } = await schedule({ deliver: ["webhook"] });
+      const ok = await api(`/api/schedules/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: "renamed", prompt: "new prompt", cron: "*/10 * * * *", engine: "agy" }),
+      });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({
+        name: "renamed",
+        prompt: "new prompt",
+        cron: "*/10 * * * *",
+        engine: "agy",
+        deliver: ["webhook"],
+      });
+
+      for (const body of [{ cron: "*/x * * * *" }, { engine: "gpt" }, { name: "" }, { enabled: false }]) {
+        const res = await api(`/api/schedules/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ prompt: "must not stick", ...body }),
+        });
+        expect(res.status).toBe(400);
+        expect(((await res.json()) as { error: string }).error).toBeTruthy();
+      }
+      expect(server.harness.findSchedule(id)).toMatchObject({ prompt: "new prompt", cron: "*/10 * * * *" });
+      expect((await api("/api/schedules/sched-nope", { method: "PATCH", body: "{}" })).status).toBe(404);
+    });
+
     it("PATCH updates delivery settings", async () => {
       const { id } = await schedule();
       const res = await api(`/api/schedules/${id}`, {

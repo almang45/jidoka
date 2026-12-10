@@ -34,6 +34,7 @@ jidoka/
 │   │       ├── git/             # gitExec.ts (execFile wrapper), worktree.ts (.jidoka/worktrees), checkpoints.ts (refs/jidoka/checkpoints, rollback), workspaceGit.ts, repoLock.ts (per-repo mutex), sshAuthSock.ts (JIDOKA_SSH_AUTH_SOCK)
 │   │       ├── harness.ts       # Core state machine & event emitter
 │   │       ├── scheduler.ts     # 5-field cron prompt scheduler
+│   │       ├── scheduleEdit.ts  # PATCH /api/schedules/:id validation (all fields checked before any is applied)
 │   │       ├── scheduleRuns.ts  # Tracks one in-flight run per schedule until it finishes (chat turn end, tmux quiet, timeout)
 │   │       ├── delivery/        # channels.ts (env + 0600 channels.json), format.ts, transport.ts (retry/backoff), index.ts
 │   │       ├── server.ts        # REST API, static web app, /ws/events, /ws/terminal/:id, Unix socket

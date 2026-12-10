@@ -802,12 +802,12 @@ describe("JidokaHarness", () => {
 
       it("updates delivery settings and never persists channel secrets", async () => {
         const sched = harness.addSchedule({ ...base, cron: "0 3 * * *" });
-        expect(harness.updateScheduleDelivery(sched.id, { deliver: ["slack"], notifyOn: "failure" })).toMatchObject({
+        expect(harness.updateSchedule(sched.id, { deliver: ["slack"], notifyOn: "failure" })).toMatchObject({
           deliver: ["slack"],
           notifyOn: "failure",
         });
-        expect(harness.updateScheduleDelivery(sched.id, { deliver: [] })?.deliver).toBeUndefined();
-        expect(harness.updateScheduleDelivery("sched-missing", {})).toBeUndefined();
+        expect(harness.updateSchedule(sched.id, { deliver: [] })?.deliver).toBeUndefined();
+        expect(harness.updateSchedule("sched-missing", {})).toBeUndefined();
         await harness.store.flush();
         const persisted = await fs.readFile(path.join(dir, "state.json"), "utf8");
         expect(persisted).not.toContain("secretpath");

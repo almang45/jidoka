@@ -60,6 +60,7 @@ import {
   type RunOutcome,
   type ScheduleRunHandle,
 } from "./scheduleRuns.js";
+import { applySchedulePatch, type SchedulePatch } from "./scheduleEdit.js";
 
 export type EventListener = (event: ServerEvent) => void;
 
@@ -1146,15 +1147,11 @@ export class JidokaHarness {
     return sched;
   }
 
-  updateScheduleDelivery(
-    idOrName: string,
-    patch: { deliver?: string[]; notifyOn?: ScheduleNotifyOn }
-  ): ScheduledPrompt | undefined {
+  /** `patch` must come from parseSchedulePatch, which validates every field up front. */
+  updateSchedule(idOrName: string, patch: SchedulePatch): ScheduledPrompt | undefined {
     const sched = this.findSchedule(idOrName);
     if (!sched) return undefined;
-    if (patch.deliver !== undefined) sched.deliver = patch.deliver.length ? patch.deliver : undefined;
-    if (patch.notifyOn !== undefined) sched.notifyOn = patch.notifyOn;
-    this.emitSchedules();
+    if (applySchedulePatch(sched, patch)) this.emitSchedules();
     return sched;
   }
 

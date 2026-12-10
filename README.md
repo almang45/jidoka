@@ -224,7 +224,8 @@ URLs must be https; plain http is allowed only for ntfy/webhook on localhost. Ea
 10 s and is retried up to 3 times with jittered exponential backoff on network errors, 408, 429
 (honouring `Retry-After`) and 5xx. Messages are truncated to each platform's limit. The Schedules view
 has a Channels panel (reload + test-send) and deliver checkboxes. The API offers `GET /api/channels[?reload=1]`,
-`POST /api/channels/:id/test`, `PATCH /api/schedules/:id` (`deliver`, `notifyOn`), and
+`POST /api/channels/:id/test`, `PATCH /api/schedules/:id` (any of `name`, `cron`, `prompt`, `engine`,
+`deliver`, `notifyOn`; validated like create, all-or-nothing; also the pencil button in the UI), and
 `POST /api/schedules/:id/{pause,resume,run}`.
 
 ### Terminals (tmux control mode)

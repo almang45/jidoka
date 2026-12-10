@@ -21,6 +21,16 @@ import type {
 } from "@jidoka/shared";
 import { UnauthorizedError, authHeaders, markAuthorized, markUnauthorized } from "./auth";
 
+/** Fields editable via PATCH /api/schedules/:id; the daemon validates them like create. */
+export interface SchedulePatch {
+  name?: string;
+  cron?: string;
+  prompt?: string;
+  engine?: AgentEngine;
+  deliver?: string[];
+  notifyOn?: ScheduleNotifyOn;
+}
+
 export function getApiBase(): string {
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
     return "http://127.0.0.1:3210";
@@ -214,7 +224,7 @@ export const api = {
       method: "POST",
     }),
 
-  updateScheduleDelivery: (id: string, payload: { deliver?: string[]; notifyOn?: ScheduleNotifyOn }) =>
+  updateSchedule: (id: string, payload: SchedulePatch) =>
     req<ScheduledPrompt>(`/api/schedules/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(payload),

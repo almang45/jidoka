@@ -37,13 +37,22 @@ const CONTROL_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
 /** Makes agent output safe to embed: no escape sequences, CRLF normalized, trailing blank lines gone. */
 export function cleanExcerpt(text: string): string {
-  return text
-    .replace(ANSI_PATTERN, "")
-    .replace(/\r\n?/g, "\n")
-    .replace(CONTROL_PATTERN, "")
-    .replace(/[ \t]+$/gm, "")
-    .replace(/\n+$/, "")
-    .replace(/^\n+/, "");
+  const normalized = text.replace(ANSI_PATTERN, "").replace(/\r\n?/g, "\n").replace(CONTROL_PATTERN, "");
+  // trimEnd per line and an outer newline trim are linear, unlike anchored `[ \t]+$` / `\n+$` regexes.
+  return trimNewlines(
+    normalized
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .join("\n")
+  );
+}
+
+function trimNewlines(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === "\n") start++;
+  while (end > start && text[end - 1] === "\n") end--;
+  return text.slice(start, end);
 }
 
 const utf8Length = (s: string): number => Buffer.byteLength(s, "utf8");
