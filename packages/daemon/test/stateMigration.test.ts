@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { CrewJob, CrewMember, ScheduledPrompt, Workspace } from "@jidoka/shared";
-import { migrateLegacyState, migrationChanged, type LegacyStateInput } from "../src/stateMigration.js";
+import {
+  killLegacyHerdrViewerSessions,
+  migrateLegacyState,
+  migrationChanged,
+  type LegacyStateInput,
+} from "../src/stateMigration.js";
 
 const usage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
 
@@ -75,55 +80,70 @@ describe("migrateLegacyState", () => {
 
   it("drops herdr workspaces and logs them once", () => {
     const state: LegacyStateInput = {
-      workspaces: [workspace("hc-a1", "claude", "herdr"), workspace("hc-a2", "hermes", "herdr"), workspace("w1", "shell", "tmux")],
-      crew: [],
-      jobs: [],
-      schedules: [],
+      workspaces: [workspace("hc-a1", "claude", "herdr"), workspace("hc-a2", "shell", "herdr"), workspace("w1", "shell", "tmux")],
+      crew: [crew("c1", "agy")],
+      jobs: [job("j1", "c1")],
+      schedules: [schedule("s1", "agy")],
     };
     const report = migrateLegacyState(state);
     expect(state.workspaces.map((w) => w.id)).toEqual(["w1"]);
+    expect(state.crew).toHaveLength(1);
+    expect(state.jobs).toHaveLength(1);
+    expect(state.schedules).toHaveLength(1);
+    expect(migrationChanged(report)).toBe(true);
     expect(report.removedHerdrWorkspaces).toEqual([
       { id: "hc-a1", name: "name-hc-a1" },
       { id: "hc-a2", name: "name-hc-a2" },
     ]);
-    // A herdr workspace running hermes is reported once, as herdr.
-    expect(report.removedHermesWorkspaces).toEqual([]);
     expect(logged()).toEqual([
       expect.objectContaining({ level: "warn", component: "store", event: "legacy_herdr_workspaces_removed", count: 2 }),
     ]);
   });
+});
 
-  it("drops hermes workspaces, crew with their jobs and schedules, keeping memory files", () => {
-    const state: LegacyStateInput = {
-      workspaces: [workspace("w1", "hermes", "chat"), workspace("w2", "agy", "tmux")],
-      crew: [crew("c1", "hermes"), crew("c2", "claude")],
-      jobs: [job("j1", "c1"), job("j2", "c2")],
-      schedules: [schedule("s1", "hermes"), schedule("s2", "agy")],
-    };
-    const report = migrateLegacyState(state);
+describe("killLegacyHerdrViewerSessions", () => {
+  let stderr: MockInstance<typeof process.stderr.write>;
 
-    expect(state.workspaces.map((w) => w.id)).toEqual(["w2"]);
-    expect(state.crew.map((c) => c.id)).toEqual(["c2"]);
-    expect(state.jobs.map((j) => j.id)).toEqual(["j2"]);
-    expect(state.schedules.map((s) => s.id)).toEqual(["s2"]);
-    expect(JSON.stringify(state)).not.toContain("hermes");
-    expect(migrationChanged(report)).toBe(true);
-    expect(report).toEqual({
-      removedHerdrWorkspaces: [],
-      removedHermesWorkspaces: [{ id: "w1", name: "name-w1" }],
-      removedHermesCrew: [{ id: "c1", name: "c1" }],
-      removedHermesJobs: [{ id: "j1", name: "title-j1" }],
-      removedHermesSchedules: [{ id: "s1", name: "s1" }],
-      keptMemoryFiles: ["/tmp/c1.md"],
+  beforeEach(() => {
+    stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const tmuxWith = (names: string[]) => ({
+    listSessions: vi.fn(async () => names.map((name) => ({ name }))),
+    killSession: vi.fn(async (_name: string): Promise<void> => undefined),
+  });
+
+  it("kills jdh- viewer sessions but spares workspace sessions", async () => {
+    const tmux = tmuxWith(["jdh-hc-a1", "jd-abc123", "jdh-kept", "other"]);
+    const kept = { ...workspace("w1", "shell", "tmux"), externalRef: "jdh-kept" };
+    await expect(killLegacyHerdrViewerSessions(tmux, [kept])).resolves.toEqual(["jdh-hc-a1"]);
+    expect(tmux.killSession.mock.calls).toEqual([["jdh-hc-a1"]]);
+    expect(JSON.parse(String(stderr.mock.calls[0][0]))).toMatchObject({
+      level: "warn",
+      event: "legacy_herdr_viewer_sessions_killed",
+      sessions: ["jdh-hc-a1"],
     });
-    expect(logged()).toEqual([
-      expect.objectContaining({
-        level: "warn",
-        component: "store",
-        event: "legacy_hermes_records_removed",
-        count: 4,
-        memoryFilesLeftInPlace: ["/tmp/c1.md"],
-      }),
-    ]);
+  });
+
+  it("does nothing and logs nothing when no viewer session is left", async () => {
+    const tmux = tmuxWith(["jd-abc123"]);
+    await expect(killLegacyHerdrViewerSessions(tmux, [])).resolves.toEqual([]);
+    expect(tmux.killSession).not.toHaveBeenCalled();
+    expect(stderr).not.toHaveBeenCalled();
+  });
+
+  it("logs and never throws when tmux fails", async () => {
+    const tmux = tmuxWith([]);
+    tmux.listSessions.mockRejectedValueOnce(new Error("no tmux"));
+    await expect(killLegacyHerdrViewerSessions(tmux, [])).resolves.toEqual([]);
+    expect(JSON.parse(String(stderr.mock.calls[0][0]))).toMatchObject({
+      level: "warn",
+      event: "legacy_herdr_viewer_sweep_failed",
+      error: "no tmux",
+    });
   });
 });

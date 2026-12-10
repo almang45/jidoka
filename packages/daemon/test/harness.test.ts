@@ -177,7 +177,20 @@ describe("JidokaHarness", () => {
       expect(String(errSpy.mock.calls[0][0])).toContain('"event":"ops_poll_failed"');
       // The poll reschedules itself after a failure.
       await vi.advanceTimersByTimeAsync(15_000);
-      expect(harness.tmux.listSessions).toHaveBeenCalledTimes(3);
+      // init: legacy viewer sweep + sync; then the failed poll and its retry.
+      expect(harness.tmux.listSessions).toHaveBeenCalledTimes(4);
+    });
+
+    it("kills leftover herdr viewer sessions at startup", async () => {
+      const ws = await harness.createWorkspace({ engine: "shell", name: "term" });
+      vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      vi.mocked(harness.tmux.listSessions).mockResolvedValue([
+        { name: "jdh-hc-a1", currentCommand: "hc", activity: 0 },
+        { name: ws.externalRef!, currentCommand: "", activity: 0 },
+      ] as never);
+      await harness.init();
+      expect(harness.tmux.killSession).toHaveBeenCalledTimes(1);
+      expect(harness.tmux.killSession).toHaveBeenCalledWith("jdh-hc-a1");
     });
   });
 

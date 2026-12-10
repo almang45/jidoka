@@ -1,9 +1,10 @@
 import type { CrewJob, CrewMember, ScheduledPrompt, Workspace } from "@jidoka/shared";
-import { logEvent } from "./log.js";
+import { errorMessage, logEvent } from "./log.js";
 
-// Values Jidoka no longer supports; kept as plain strings because the shared types no longer allow them.
+// A value Jidoka no longer supports; kept as a plain string because the shared types no longer allow it.
 const LEGACY_HERDR_BACKEND = "herdr";
-const LEGACY_HERMES_ENGINE = "hermes";
+// The removed herdr backend ran `hc attach` in sessions named `jdh-<address>` on Jidoka's own tmux socket.
+const LEGACY_HERDR_VIEWER_PREFIX = "jdh-";
 
 export interface LegacyStateInput {
   workspaces: Workspace[];
@@ -19,83 +20,65 @@ export interface RemovedRecord {
 
 export interface LegacyMigrationReport {
   removedHerdrWorkspaces: RemovedRecord[];
-  removedHermesWorkspaces: RemovedRecord[];
-  removedHermesCrew: RemovedRecord[];
-  removedHermesJobs: RemovedRecord[];
-  removedHermesSchedules: RemovedRecord[];
-  /** Crew memory files are user-authored notes, so they stay on disk for manual recovery. */
-  keptMemoryFiles: string[];
 }
 
 export function migrationChanged(report: LegacyMigrationReport): boolean {
-  return (
-    report.removedHerdrWorkspaces.length > 0 ||
-    report.removedHermesWorkspaces.length > 0 ||
-    report.removedHermesCrew.length > 0 ||
-    report.removedHermesJobs.length > 0 ||
-    report.removedHermesSchedules.length > 0
-  );
-}
-
-/** Returns the items to keep and appends the dropped ones to `removed`. */
-function partition<T>(items: T[], drop: (item: T) => boolean, removed: T[]): T[] {
-  return items.filter((item) => {
-    if (!drop(item)) return true;
-    removed.push(item);
-    return false;
-  });
+  return report.removedHerdrWorkspaces.length > 0;
 }
 
 /**
  * Rewrites state persisted before Jidoka went tmux-only, in place.
- * herdr terminals cannot be reattached and the Hermes engine no longer exists, so their records
- * are dropped outright rather than left half-working; every removal is logged with ids and names.
+ * herdr terminals cannot be reattached, so their workspaces are dropped outright rather than left
+ * half-working; every removal is logged with ids and names.
  */
 export function migrateLegacyState(state: LegacyStateInput): LegacyMigrationReport {
-  const isHermes = (engine: string): boolean => engine === LEGACY_HERMES_ENGINE;
+  const removed: Workspace[] = [];
+  state.workspaces = state.workspaces.filter((w) => {
+    if ((w.backend as string) !== LEGACY_HERDR_BACKEND) return true;
+    removed.push(w);
+    return false;
+  });
 
-  const herdrWorkspaces: Workspace[] = [];
-  state.workspaces = partition(state.workspaces, (w) => (w.backend as string) === LEGACY_HERDR_BACKEND, herdrWorkspaces);
-  const hermesWorkspaces: Workspace[] = [];
-  state.workspaces = partition(state.workspaces, (w) => isHermes(w.engine), hermesWorkspaces);
-  const hermesCrew: CrewMember[] = [];
-  state.crew = partition(state.crew, (c) => isHermes(c.engine), hermesCrew);
-  const removedCrewIds = new Set(hermesCrew.map((c) => c.id));
-  const hermesJobs: CrewJob[] = [];
-  state.jobs = partition(state.jobs, (j) => removedCrewIds.has(j.crewId), hermesJobs);
-  const hermesSchedules: ScheduledPrompt[] = [];
-  state.schedules = partition(state.schedules, (s) => isHermes(s.engine), hermesSchedules);
-
-  const named = (r: { id: string; name: string }): RemovedRecord => ({ id: r.id, name: r.name });
   const report: LegacyMigrationReport = {
-    removedHerdrWorkspaces: herdrWorkspaces.map(named),
-    removedHermesWorkspaces: hermesWorkspaces.map(named),
-    removedHermesCrew: hermesCrew.map(named),
-    removedHermesJobs: hermesJobs.map((j) => ({ id: j.id, name: j.title })),
-    removedHermesSchedules: hermesSchedules.map(named),
-    keptMemoryFiles: hermesCrew.map((c) => c.memoryPath).filter(Boolean),
+    removedHerdrWorkspaces: removed.map((w) => ({ id: w.id, name: w.name })),
   };
-
   if (report.removedHerdrWorkspaces.length > 0) {
     logEvent("warn", "store", "legacy_herdr_workspaces_removed", {
       count: report.removedHerdrWorkspaces.length,
       workspaces: report.removedHerdrWorkspaces,
     });
   }
-  const hermesRemoved =
-    report.removedHermesWorkspaces.length +
-    report.removedHermesCrew.length +
-    report.removedHermesJobs.length +
-    report.removedHermesSchedules.length;
-  if (hermesRemoved > 0) {
-    logEvent("warn", "store", "legacy_hermes_records_removed", {
-      count: hermesRemoved,
-      workspaces: report.removedHermesWorkspaces,
-      crew: report.removedHermesCrew,
-      jobs: report.removedHermesJobs,
-      schedules: report.removedHermesSchedules,
-      memoryFilesLeftInPlace: report.keptMemoryFiles,
-    });
-  }
   return report;
+}
+
+/** The slice of TmuxBackend the viewer sweep needs. */
+export interface TmuxSessionControl {
+  listSessions(): Promise<Array<{ name: string }>>;
+  killSession(sessionName: string): Promise<void>;
+}
+
+/**
+ * Kills leftover herdr viewer sessions on the jidoka tmux socket; returns the names it killed.
+ * Matched by prefix on every start rather than from the one-shot migration report, so a sweep
+ * interrupted by a crash is retried. Best-effort: failures are logged, never thrown.
+ */
+export async function killLegacyHerdrViewerSessions(
+  tmux: TmuxSessionControl,
+  workspaces: Workspace[]
+): Promise<string[]> {
+  try {
+    // Never kill a session a current workspace points at, however it happens to be named.
+    const inUse = new Set(workspaces.map((w) => w.externalRef).filter(Boolean));
+    const stale = (await tmux.listSessions())
+      .map((s) => s.name)
+      .filter((name) => name.startsWith(LEGACY_HERDR_VIEWER_PREFIX) && !inUse.has(name));
+    for (const name of stale) await tmux.killSession(name);
+    if (stale.length > 0) {
+      logEvent("warn", "store", "legacy_herdr_viewer_sessions_killed", { count: stale.length, sessions: stale });
+    }
+    return stale;
+  } catch (err) {
+    logEvent("warn", "store", "legacy_herdr_viewer_sweep_failed", { error: errorMessage(err) });
+    return [];
+  }
 }

@@ -13,7 +13,7 @@
 
 Inspired by [`havban/awak`](https://github.com/havban/awak) and the Japanese lean manufacturing principle of *Jidoka* (stopping the line and lighting the andon when human judgment is needed).
 
-Jidoka is **tmux-only**: tmux is its single terminal runtime and it does not shell out to the Herdr (`hc`) or Hermes Agent binaries. Features inspired by those tools (terminal discovery, persistent agent memory, scheduled prompts, skills) are implemented natively on top of tmux, with more landing in follow-up releases. When upgrading, saved herdr workspaces and any Hermes-engine workspaces, crew members (with their jobs) and schedules are removed on first start and logged as warnings; crew memory files are left on disk.
+Jidoka is **tmux-only**: tmux is its single terminal runtime and it does not shell out to the Herdr (`hc`) or Hermes Agent binaries. Features inspired by those tools (terminal discovery, persistent agent memory, scheduled prompts, skills) are implemented natively on top of tmux, with more landing in follow-up releases. When upgrading, saved herdr workspaces are removed on first start and their leftover viewer sessions on the `jidoka` tmux socket are killed; both are logged as warnings.
 
 ## Features
 

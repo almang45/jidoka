@@ -15,7 +15,7 @@ This file documents the architecture, build commands, conventions, and inter-age
 
 Supported platforms: **macOS and Linux only** (Windows is permanently out of scope). Requires **tmux >= 3.2**.
 
-Jidoka is **tmux-only**. It never shells out to the Herdr (`hc`) or Hermes Agent binaries; features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces and every `hermes` workspace, crew member (with its jobs) and schedule are removed, each kind logged once as a `warn` event listing ids/names; crew memory files stay on disk and their paths are logged.
+Jidoka is **tmux-only**. It never shells out to the Herdr (`hc`) or Hermes Agent binaries; features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces are removed and logged once as a `warn` event listing ids/names, and on every start any leftover `jdh-*` herdr viewer session on the `jidoka` tmux socket is killed best-effort (logged, never fatal).
 
 ## Repository Structure
 
@@ -33,7 +33,7 @@ jidoka/
 │   │       ├── harness.ts       # Core state machine & event emitter
 │   │       ├── scheduler.ts     # 5-field cron prompt scheduler
 │   │       ├── server.ts        # REST API, static web app, /ws/events, /ws/terminal/:id, Unix socket
-│   │       ├── stateMigration.ts # One-shot rewrite of legacy herdr/hermes state on load
+│   │       ├── stateMigration.ts # One-shot removal of legacy herdr state + viewer sessions
 │   │       └── store.ts         # Persistent JSON state & memory files (data dir, see README)
 │   ├── cli/                     # @jidoka/cli — `jidoka` CLI client talking over the Unix control socket
 │   └── web/                     # @jidoka/web — React 19 + Vite + Tailwind v4 + xterm.js PWA

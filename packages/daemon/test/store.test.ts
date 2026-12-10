@@ -118,44 +118,29 @@ describe("DataStore", () => {
     });
   });
 
-  it("migrates legacy herdr/hermes state once and persists the result", async () => {
+  it("migrates legacy herdr state once and persists the result", async () => {
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     await fs.writeFile(
       path.join(dir, "state.json"),
       JSON.stringify({
         workspaces: [
           { id: "hc-a1", name: "t", engine: "claude", backend: "herdr", messages: [] },
-          { id: "w1", name: "h", engine: "hermes", backend: "chat", messages: [] },
+          { id: "w1", name: "k", engine: "shell", backend: "tmux", messages: [] },
         ],
-        crew: [
-          { id: "c1", name: "old", engine: "hermes", memoryPath: path.join(dir, "memory", "old.md") },
-          { id: "c2", name: "keep", engine: "claude", memoryPath: path.join(dir, "memory", "keep.md") },
-        ],
-        jobs: [
-          { id: "j1", title: "gone", crewId: "c1" },
-          { id: "j2", title: "kept", crewId: "c2" },
-        ],
-        schedules: [
-          { id: "s1", name: "gone", engine: "hermes", enabled: true },
-          { id: "s2", name: "kept", engine: "agy", enabled: true },
-        ],
+        crew: [],
+        jobs: [],
+        schedules: [],
       }),
       "utf8"
     );
-    await fs.mkdir(path.join(dir, "memory"), { recursive: true });
-    await fs.writeFile(path.join(dir, "memory", "old.md"), "notes", "utf8");
     const store = new DataStore(dir);
     await store.init();
 
-    await expect(fs.readFile(path.join(dir, "memory", "old.md"), "utf8")).resolves.toBe("notes");
     const persisted = await readState();
-    expect(persisted.workspaces).toEqual([]);
-    expect(persisted.crew.map((c) => c.id)).toEqual(["c2"]);
-    expect(persisted.jobs.map((j) => j.id)).toEqual(["j2"]);
-    expect(persisted.schedules.map((s) => s.id)).toEqual(["s2"]);
-    expect(JSON.stringify(persisted)).not.toContain("hermes");
+    expect(persisted.workspaces.map((w) => w.id)).toEqual(["w1"]);
+    expect(JSON.stringify(persisted)).not.toContain("herdr");
     const warnings = stderr.mock.calls.length;
-    expect(warnings).toBe(2);
+    expect(warnings).toBe(1);
 
     await new DataStore(dir).init();
     expect(stderr.mock.calls.length).toBe(warnings);

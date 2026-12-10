@@ -28,6 +28,7 @@ import {
 import { OpsManager } from "./ops/index.js";
 import { errorMessage, logEvent } from "./log.js";
 import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
+import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
 
 export type EventListener = (event: ServerEvent) => void;
 
@@ -80,6 +81,7 @@ export class JidokaHarness {
 
   async init(): Promise<void> {
     await this.store.init();
+    await killLegacyHerdrViewerSessions(this.tmux, this.store.getState().workspaces);
     this.reconcileAfterRestart();
     await this.syncExternalTerminals();
     this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
