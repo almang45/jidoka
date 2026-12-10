@@ -93,6 +93,7 @@ node packages/cli/dist/index.js list
 node packages/cli/dist/index.js new --name reviewer --engine claude --backend tmux --cwd ~/repo
 node packages/cli/dist/index.js send reviewer --wait "Review the diff in src/"
 node packages/cli/dist/index.js read reviewer --screen
+node packages/cli/dist/index.js explain reviewer   # status, its source (hook event / screen rule) and since when
 node packages/cli/dist/index.js notify "Build & tests passed"
 node packages/cli/dist/index.js job add "Fix auth bug" "Check token refresh" --crew crew-concierge
 node packages/cli/dist/index.js ops
@@ -131,6 +132,51 @@ as `refresh-client -C`. Closing the tab or stopping the daemon only detaches the
 
 Limitations: only the active pane of the active window is rendered (splits work; the view follows the
 focused pane), and tmux copy mode is not drawn in the browser — use xterm's own scrollback.
+
+### Agent status (hooks and screen rules)
+
+A workspace is `working`, `blocked` (needs you), `done`, `idle` or `error`. Where that comes from:
+
+- **Claude (`claude`, `claude:<profile>`, tmux and chat)** — Claude Code hooks. On start the daemon writes
+  its own settings file, `<data dir>/hooks/claude-settings.json` (dir `0700`, file `0600`), and launches
+  Claude with `--settings <that file>`. Claude merges it with your settings, so your `~/.claude*` files
+  are never read or changed and your own hooks keep running. Each registered event (`SessionStart`,
+  `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Notification`, `Stop`,
+  `SessionEnd`) runs `jidoka hook <event>`, which forwards a trimmed copy of the hook JSON to the
+  control socket. The daemon validates it (256 KiB cap, event allowlist, field patterns, the workspace
+  must exist) and maps it: prompt/tool events → `working`, `PermissionRequest` and permission/elicitation
+  notifications → `blocked`, `Stop` → `done`, `SessionEnd` → `idle`. The hook always exits `0`, so a
+  stopped daemon never blocks Claude.
+  The hook command is `JIDOKA_HOOK_COMMAND` (absolute path to the `jidoka` CLI) if set, else the CLI
+  built next to the daemon, else `jidoka` on `PATH`; with none of these, or with `JIDOKA_CLAUDE_HOOKS=0`,
+  Claude falls back to screen rules.
+- **Everything else (`agy`, `shell`)** — screen rules (`packages/daemon/src/agentStatus/screenRules.ts`).
+  Every 3 s the daemon checks tmux panes; once one has been quiet for 2 s after new output, the bottom
+  15 lines of the visible screen and the foreground process are matched against a per-engine rule
+  table (confirmation prompts → `blocked`, API errors → `error`, spinners → `working`, shell at its
+  prompt → `idle`, otherwise a finished agent turn → `done`).
+
+Moving into `blocked` or `done` raises one notification per transition (in-app toast, plus a native
+notification through the Notification API / Tauri when the window is not focused).
+`jidoka explain <target>` and `GET /api/workspaces/:id/explain` show the status, the hook event or
+screen rule that set it, and when.
+
+### Permission approvals
+
+For hook-driven Claude sessions, a `PermissionRequest` hook waits for a decision from the Web UI, which
+shows **Allow / Always / Deny** with the tool name and an input summary on the workspace card.
+
+- Security model: the decision travels hook → `0600` control socket → daemon ← bearer-token
+  `POST /api/workspaces/:id/approvals/:approvalId`. Anyone who can reach either already controls your
+  agents, so approvals add no new trust boundary. Tool input is shown as plain text: control and bidi
+  characters are stripped, it is truncated, and React renders it escaped (never as HTML/markdown).
+- Nothing is ever auto-allowed. With no Web UI connected the hook returns at once; after
+  `JIDOKA_APPROVAL_TIMEOUT_SEC` (default 60, 5-600) it gives up; if the hook process dies (interrupt)
+  the request is cancelled. In all three cases the hook returns no decision and Claude shows its
+  own terminal prompt.
+- **Always** is session-scoped and in-memory: it allows the same tool (for `Bash`, the exact same
+  command) until that Claude session ends or the daemon restarts. Deny returns a deny decision with a
+  message, and Claude continues without running the tool.
 
 ### Security
 

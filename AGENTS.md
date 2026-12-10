@@ -29,6 +29,7 @@ jidoka/
 │   ├── daemon/                  # @jidoka/daemon — HTTP/WS server, Unix control socket, runtimes, ops, crew, scheduler
 │   │   └── src/
 │   │       ├── runtime/         # engines.ts, tmux.ts, tmuxControl.ts + controlProtocol.ts, chatRunner.ts
+│   │       ├── agentStatus/     # Claude hooks (settings file, payload validation, status mapping), screen rules, approvals
 │   │       ├── ops/             # index.ts (Account Guard, Infra, Andon, Worktrees, BgJobs), bots.ts (launchd/systemd), skills.ts
 │   │       ├── harness.ts       # Core state machine & event emitter
 │   │       ├── scheduler.ts     # 5-field cron prompt scheduler
@@ -67,6 +68,7 @@ jidoka list
 jidoka new --name reviewer --engine claude --backend tmux --cwd /path/to/repo
 jidoka send reviewer --wait "Review the diff in src/"
 jidoka read reviewer --screen
+jidoka explain reviewer   # status + source (hook event or screen rule) + timestamp
 jidoka interrupt reviewer
 jidoka notify "Build and tests passed"
 jidoka crew
@@ -89,5 +91,9 @@ jidoka login-url   # Web UI login URL (contains the API token)
   - `JIDOKA_TOKEN`: pin the HTTP/WS bearer token instead of `$JIDOKA_DATA/token` (32-256 chars of `[A-Za-z0-9._~-]`)
   - `JIDOKA_ALLOWED_ORIGINS`: comma-separated extra browser origins allowed for CORS and WebSocket upgrades
   - `JIDOKA_USE_API_KEY=1`: opt-in to keep `ANTHROPIC_API_KEY` in spawned Claude processes (stripped by default to prevent accidental API billing)
+  - `JIDOKA_CLAUDE_HOOKS=0`: disable Claude Code hooks (status falls back to screen rules, no web approvals)
+  - `JIDOKA_HOOK_COMMAND`: absolute path to the `jidoka` CLI used by hooks (default: CLI built next to the daemon, else `jidoka` on PATH)
+  - `JIDOKA_APPROVAL_TIMEOUT_SEC`: how long a permission request waits for the Web UI before Claude asks in the terminal (5-600, default 60)
 - **Security invariants** (do not regress): no `Access-Control-Allow-Origin: *`; every `/api/*` route except `/api/health` goes through the bearer check in `packages/daemon/src/auth.ts`; WebSocket upgrades check Origin and the `token.<value>` subprotocol; request bodies are capped at 1 MiB and engine/backend values are validated (`parseEngine`/`parseBackend`); agent markdown is sanitized with DOMPurify before rendering; never log the token.
+- **Agent status**: Claude engines report through hooks (`jidoka hook <event>` → control socket `hook` command, validated in `agentStatus/hookPayload.ts`); other engines use the data-driven table in `agentStatus/screenRules.ts`. Every status change goes through `AgentStatusService.transition()`, which records `statusSource` and notifies once per transition into `blocked`/`done`. Never write to the user's `~/.claude*` settings: hooks live in `$JIDOKA_DATA/hooks/claude-settings.json` passed via `--settings`. Permission approvals never auto-allow; a timeout or disconnect returns no decision so Claude prompts in the terminal.
 - **Zero native C++ addons, no PTY in the daemon**: terminals are tmux sessions. `runtime/tmuxControl.ts` attaches one `tmux -C attach-session` control client per terminal WebSocket over plain pipes and `runtime/controlProtocol.ts` parses its protocol (`%output` octal escapes decoded to bytes then a streaming UTF-8 decoder; `%begin/%end/%error` replies correlated in order; `%exit`, `%session-changed`, `%window-pane-changed`, `%pause` with `pause-after` flow control). Input is `send-keys -H` (raw bytes, chunked), resize is `refresh-client -C WxH`, and a reload replays `capture-pane -e -J` plus cursor/terminal modes. Closing a WebSocket or stopping the daemon detaches only; never kill sessions from the terminal path. Chat workspaces (`claude -p` stream-json) have no terminal.
