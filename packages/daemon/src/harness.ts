@@ -30,6 +30,7 @@ import { errorMessage, logEvent } from "./log.js";
 import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
 import { AgentStatusService, type HookReply } from "./agentStatus/statusService.js";
 import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
+import { prepareCliBinDir } from "./cliBin.js";
 
 export type EventListener = (event: ServerEvent) => void;
 
@@ -70,6 +71,8 @@ export class JidokaHarness {
   private statusTimer: NodeJS.Timeout | null = null;
   private stopped = false;
   private serverUrl: string;
+  /** `<dataDir>/bin` holding a `jidoka` link to the desktop app's bundled CLI; prepended to agents' PATH. */
+  private cliBinDir: string | undefined;
 
   constructor(options: { dataDir?: string; serverUrl: string }) {
     this.store = new DataStore(options.dataDir);
@@ -92,6 +95,7 @@ export class JidokaHarness {
 
   async init(): Promise<void> {
     await this.store.init();
+    this.cliBinDir = (await prepareCliBinDir(this.store.dataDir)) ?? undefined;
     await this.agentStatus.prepare(this.store.dataDir);
     await killLegacyHerdrViewerSessions(this.tmux, this.store.getState().workspaces);
     this.reconcileAfterRestart();
@@ -334,6 +338,7 @@ export class JidokaHarness {
             workspaceId: id,
             socketPath: this.store.socketPath,
             serverUrl: this.serverUrl,
+            cliBinDir: this.cliBinDir,
           });
 
     if (backend === "tmux" && agentEnv) {
@@ -419,6 +424,7 @@ export class JidokaHarness {
           serverUrl: this.serverUrl,
           systemPrompt,
           claudeSettingsPath: this.agentStatus.claudeSettingsPath,
+          cliBinDir: this.cliBinDir,
         },
         {
           onMessage: (msg) => {
@@ -554,6 +560,7 @@ export class JidokaHarness {
       workspaceId: ws.id,
       socketPath: this.store.socketPath,
       serverUrl: this.serverUrl,
+      cliBinDir: this.cliBinDir,
     });
     const cwd = await existingDirOrHome(ws.cwd);
 

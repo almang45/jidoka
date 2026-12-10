@@ -212,29 +212,34 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Compile jidoka-daemon sidecar
+      - name: Compile jidoka-daemon and jidoka-cli sidecars
         env:
           TARGET: ${{ matrix.target }}
           BUN_TARGETS: ${{ matrix.bun-targets }}
         run: |
           set -euo pipefail
-          out="src-tauri/binaries/jidoka-daemon-${TARGET}"
           work_dir="${RUNNER_TEMP}/sidecar"
-          mkdir -p "$(dirname "${out}")" "${work_dir}"
-          slices=()
-          for bun_target in ${BUN_TARGETS}; do
-            slice="${work_dir}/jidoka-daemon-${bun_target}"
-            bun build --compile --target="${bun_target}" packages/daemon/dist/index.js --outfile "${slice}"
-            slices+=("${slice}")
+          mkdir -p src-tauri/binaries "${work_dir}"
+          # The CLI is bundled so Claude hooks and agents can run `jidoka` without a separate install.
+          for entry in jidoka-daemon:packages/daemon/dist/index.js jidoka-cli:packages/cli/dist/index.js; do
+            name="${entry%%:*}"
+            src="${entry#*:}"
+            out="src-tauri/binaries/${name}-${TARGET}"
+            slices=()
+            for bun_target in ${BUN_TARGETS}; do
+              slice="${work_dir}/${name}-${bun_target}"
+              bun build --compile --target="${bun_target}" "${src}" --outfile "${slice}"
+              slices+=("${slice}")
+            done
+            if [ "${TARGET}" = "universal-apple-darwin" ]; then
+              # Tauri resolves externalBin by target triple, so a universal build needs fat sidecars.
+              lipo -create "${slices[@]}" -output "${out}"
+              lipo "${out}" -verify_arch arm64 x86_64
+            else
+              mv "${slices[0]}" "${out}"
+            fi
+            file "${out}"
           done
-          if [ "${TARGET}" = "universal-apple-darwin" ]; then
-            # Tauri resolves externalBin by target triple, so a universal build needs a fat sidecar.
-            lipo -create "${slices[@]}" -output "${out}"
-            lipo "${out}" -verify_arch arm64 x86_64
-          else
-            mv "${slices[0]}" "${out}"
-          fi
-          file "${out}"
 
       - name: Write release config override (updater pubkey)
         env:

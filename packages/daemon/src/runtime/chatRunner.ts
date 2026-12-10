@@ -76,6 +76,8 @@ export class ChatRunner {
       systemPrompt?: string;
       /** Jidoka hook settings for `claude --settings`; absent when hooks are off. */
       claudeSettingsPath?: string | null;
+      /** Directory with the bundled `jidoka` CLI, put first on the agent's PATH. */
+      cliBinDir?: string;
     },
     cb: ChatTurnCallbacks
   ): void {
@@ -86,6 +88,7 @@ export class ChatRunner {
       workspaceId: workspace.id,
       socketPath: opts.socketPath,
       serverUrl: opts.serverUrl,
+      cliBinDir: opts.cliBinDir,
     });
 
     let bin = "claude";

@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 import { whichBin } from "../runtime/engines.js";
+import { bundledCliPath, validateCliExecutable } from "../cliBin.js";
 import { HOOK_EVENTS, type HookEventName } from "./hookPayload.js";
 
 /**
@@ -20,7 +21,7 @@ const TOOL_EVENTS: ReadonlySet<HookEventName> = new Set(["PreToolUse", "PostTool
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 // Same relative layout from src/ (tsx) and dist/ (tsc): packages/daemon/{src,dist}/agentStatus.
-const BUNDLED_CLI = path.resolve(MODULE_DIR, "../../../cli/dist/index.js");
+const WORKSPACE_CLI = path.resolve(MODULE_DIR, "../../../cli/dist/index.js");
 
 /** JIDOKA_CLAUDE_HOOKS=0 turns hook-based status off; screen rules then cover Claude too. */
 export function claudeHooksEnabled(): boolean {
@@ -45,21 +46,23 @@ async function isFile(candidate: string): Promise<boolean> {
 
 /**
  * The shell-quoted command prefix that runs `jidoka`, so hooks work without the CLI on PATH:
- * JIDOKA_HOOK_COMMAND, then the CLI built next to this daemon, then `jidoka` on PATH.
- * Null when none exists (e.g. the bundled desktop sidecar without a CLI install).
+ * JIDOKA_HOOK_COMMAND, then the desktop app's bundled sidecar (JIDOKA_CLI_PATH), then the CLI built
+ * next to this daemon, then `jidoka` on PATH. Null when none exists.
  */
 export async function resolveHookCommand(): Promise<string | null> {
   const override = process.env.JIDOKA_HOOK_COMMAND?.trim();
   if (override) {
-    if (!path.isAbsolute(override) || !(await isFile(override))) {
+    const valid = await validateCliExecutable(override);
+    if (!valid) {
       logEvent("warn", "hooks", "hook_command_invalid", {
-        reason: "JIDOKA_HOOK_COMMAND must be an absolute path to the jidoka CLI",
+        reason: "JIDOKA_HOOK_COMMAND must be an absolute path to the executable jidoka CLI",
       });
-      return null;
     }
-    return shellQuote(override);
+    return valid ? shellQuote(valid) : null;
   }
-  if (await isFile(BUNDLED_CLI)) return `${shellQuote(process.execPath)} ${shellQuote(BUNDLED_CLI)}`;
+  const bundled = await bundledCliPath();
+  if (bundled) return shellQuote(bundled);
+  if (await isFile(WORKSPACE_CLI)) return `${shellQuote(process.execPath)} ${shellQuote(WORKSPACE_CLI)}`;
   const onPath = await whichBin("jidoka");
   return onPath ? shellQuote(onPath) : null;
 }

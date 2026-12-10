@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
@@ -56,14 +57,39 @@ fn hand_token_to_webview(app: &AppHandle, login_url: &str) {
     }
 }
 
+// Must match CLI_PATH_ENV in packages/daemon/src/cliBin.ts.
+const CLI_PATH_ENV: &str = "JIDOKA_CLI_PATH";
+
+/// Bundled sidecars sit next to the app executable with the target triple stripped.
+fn bundled_cli_path() -> Option<PathBuf> {
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(err) => {
+            eprintln!("[jidoka] cannot locate the app executable: {err}");
+            return None;
+        }
+    };
+    let cli = exe.parent()?.join("jidoka-cli");
+    if cli.is_file() {
+        Some(cli)
+    } else {
+        eprintln!("[jidoka] bundled jidoka-cli not found at {}", cli.display());
+        None
+    }
+}
+
 fn spawn_daemon(app: &tauri::App) {
-    let sidecar = match app.shell().sidecar("jidoka-daemon") {
+    let mut sidecar = match app.shell().sidecar("jidoka-daemon") {
         Ok(cmd) => cmd,
         Err(err) => {
             eprintln!("[jidoka] cannot resolve jidoka-daemon sidecar: {err}");
             return;
         }
     };
+    // Lets Claude hooks and agents run `jidoka` on installs that have no CLI on PATH.
+    if let Some(cli) = bundled_cli_path() {
+        sidecar = sidecar.env(CLI_PATH_ENV, cli);
+    }
     let (mut rx, child) = match sidecar.args(["--port", "3210"]).spawn() {
         Ok(pair) => pair,
         Err(err) => {

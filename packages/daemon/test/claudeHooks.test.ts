@@ -17,7 +17,8 @@ describe("claude hook settings", () => {
 
   beforeEach(async () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-hooks-"));
+    // realpath: the CLI override is resolved through symlinks (macOS /var -> /private/var).
+    dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-hooks-")));
   });
 
   afterEach(async () => {
