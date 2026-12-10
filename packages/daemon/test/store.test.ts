@@ -118,6 +118,34 @@ describe("DataStore", () => {
     });
   });
 
+  it("migrates legacy herdr/hermes state once and persists the result", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    await fs.writeFile(
+      path.join(dir, "state.json"),
+      JSON.stringify({
+        workspaces: [
+          { id: "hc-a1", name: "t", engine: "claude", backend: "herdr", messages: [] },
+          { id: "w1", name: "h", engine: "hermes", backend: "chat", messages: [] },
+        ],
+        crew: [{ id: "c1", engine: "hermes" }],
+        schedules: [{ id: "s1", engine: "hermes", enabled: true }],
+      }),
+      "utf8"
+    );
+    const store = new DataStore(dir);
+    await store.init();
+
+    const persisted = await readState();
+    expect(persisted.workspaces).toEqual([expect.objectContaining({ id: "w1", engine: "shell" })]);
+    expect(persisted.crew).toEqual([expect.objectContaining({ id: "c1", engine: "shell", archived: true })]);
+    expect(persisted.schedules).toEqual([expect.objectContaining({ id: "s1", engine: "shell", enabled: false })]);
+    const warnings = stderr.mock.calls.length;
+    expect(warnings).toBe(2);
+
+    await new DataStore(dir).init();
+    expect(stderr.mock.calls.length).toBe(warnings);
+  });
+
   it("flushes atomically via a temp file and leaves no temp behind", async () => {
     const store = new DataStore(dir);
     await store.init();

@@ -7,10 +7,8 @@ import { errorCode, errorMessage, logEvent } from "../log.js";
 
 export interface ToolAvailability {
   tmux: boolean;
-  herdr: boolean;
   claude: boolean;
   agy: boolean;
-  hermes: boolean;
 }
 
 // Daemons started by launchd/systemd get a minimal PATH, so common install locations are searched first.
@@ -55,24 +53,16 @@ export async function whichBin(name: string): Promise<string | null> {
 }
 
 export async function detectTools(): Promise<ToolAvailability> {
-  const [tmux, herdr, claude, agy, hermes] = await Promise.all([
-    whichBin("tmux"),
-    whichBin("hc"),
-    whichBin("claude"),
-    whichBin("agy"),
-    whichBin("hermes"),
-  ]);
+  const [tmux, claude, agy] = await Promise.all([whichBin("tmux"), whichBin("claude"), whichBin("agy")]);
   return {
     tmux: Boolean(tmux),
-    herdr: Boolean(herdr),
     claude: Boolean(claude),
     agy: Boolean(agy),
-    hermes: Boolean(hermes),
   };
 }
 
-const BASE_ENGINES: ReadonlySet<string> = new Set(["claude", "agy", "hermes", "shell"]);
-const RUNTIME_BACKENDS: ReadonlySet<string> = new Set(["tmux", "herdr", "chat"]);
+const BASE_ENGINES: ReadonlySet<string> = new Set(["claude", "agy", "shell"]);
+const RUNTIME_BACKENDS: ReadonlySet<string> = new Set(["tmux", "chat"]);
 // The profile becomes a directory name (~/.claude-<profile>), so path separators and dots are banned.
 const CLAUDE_PROFILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
@@ -86,14 +76,14 @@ export function parseEngine(value: unknown, fallback: AgentEngine = "claude"): A
     return value as AgentEngine;
   }
   throw new ValidationError(
-    "engine must be one of claude, claude:<profile> ([A-Za-z0-9_-], max 64), agy, hermes, shell"
+    "engine must be one of claude, claude:<profile> ([A-Za-z0-9_-], max 64), agy, shell"
   );
 }
 
 export function parseBackend(value: unknown): RuntimeBackend | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value === "string" && RUNTIME_BACKENDS.has(value)) return value as RuntimeBackend;
-  throw new ValidationError("backend must be one of tmux, herdr, chat");
+  throw new ValidationError("backend must be one of tmux, chat");
 }
 
 export function claudeProfileFromEngine(engine: AgentEngine): string | null {
@@ -119,7 +109,7 @@ export function strippedEnvVars(): string[] {
   return process.env.JIDOKA_USE_API_KEY ? [] : [...API_KEY_ENV_VARS];
 }
 
-/** The subset of an agent env that tmux/herdr sessions need explicitly set. */
+/** The subset of an agent env that tmux sessions need explicitly set. */
 export function sessionEnv(env: Record<string, string>): Record<string, string> {
   const picked: Record<string, string> = {};
   for (const key of SESSION_ENV_KEYS) {
@@ -189,8 +179,6 @@ export function engineCommand(engine: AgentEngine): string[] {
       return ["claude"];
     case "agy":
       return ["agy"];
-    case "hermes":
-      return ["hermes"];
     case "shell":
     default:
       return [process.env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh")];
@@ -205,8 +193,6 @@ export function engineLabel(engine: AgentEngine): string {
       return "Claude CLI";
     case "agy":
       return "Antigravity CLI";
-    case "hermes":
-      return "Hermes Agent";
     case "shell":
       return "Shell";
     default:

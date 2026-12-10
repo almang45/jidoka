@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { resolveJidokaPaths } from "@jidoka/shared/paths";
 import { assertValidToken } from "./auth.js";
 import { logEvent } from "./log.js";
+import { migrateLegacyState, migrationChanged } from "./stateMigration.js";
 import type {
   CrewJob,
   CrewMember,
@@ -52,13 +53,15 @@ export class DataStore {
     const loaded = await this.loadState(stateFile);
     if (loaded) {
       this.state = loaded;
+      // Persist right away so the migration (and its warning) runs once, not on every start.
+      if (migrationChanged(migrateLegacyState(this.state))) await this.flush();
     } else {
       // Seed default crew member if brand new
       const defaultCrewId = "crew-concierge";
       const memPath = path.join(this.memoryDir, "jidoka-lead.md");
       await fs.writeFile(
         memPath,
-        "# Jidoka Lead Memory\n\n- Coordinates multi-agent tasks across Claude, Antigravity, and Hermes.\n",
+        "# Jidoka Lead Memory\n\n- Coordinates multi-agent tasks across Claude, Antigravity, and shell agents.\n",
         "utf8"
       );
       this.state.crew = [

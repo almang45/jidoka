@@ -465,7 +465,7 @@ export async function startServer(options: {
         return;
       }
 
-      // ---- Ops (Herdr mods) ----
+      // ---- Ops ----
       if (pathname === "/api/ops" && req.method === "GET") {
         const force = url.searchParams.get("refresh") === "1";
         sendJson(res, 200, await harness.refreshOps(force));

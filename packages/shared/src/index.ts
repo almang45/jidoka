@@ -2,10 +2,9 @@ export type AgentEngine =
   | "claude"
   | `claude:${string}`
   | "agy"
-  | "hermes"
   | "shell";
 
-export type RuntimeBackend = "tmux" | "herdr" | "chat";
+export type RuntimeBackend = "tmux" | "chat";
 
 export type WorkspaceStatus = "idle" | "working" | "blocked" | "done" | "error";
 
@@ -41,7 +40,7 @@ export interface Workspace {
   pinned?: boolean;
   crewId?: string;
   jobId?: string;
-  /** tmux session name (e.g. jidoka-abc) or hc address (e.g. t1) */
+  /** tmux session name (e.g. jd-abc123) */
   externalRef?: string;
   /** claude --resume session id */
   sessionId?: string;
@@ -221,10 +220,8 @@ export interface OpsSnapshot {
   worktrees: WorktreeRepo[];
   tools: {
     tmux: boolean;
-    herdr: boolean;
     claude: boolean;
     agy: boolean;
-    hermes: boolean;
   };
 }
 

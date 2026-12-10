@@ -92,10 +92,8 @@ export function TopOpsBar({
             {(
               [
                 ["tmux", ops.tools.tmux],
-                ["hc", ops.tools.herdr],
                 ["claude", ops.tools.claude],
                 ["agy", ops.tools.agy],
-                ["hermes", ops.tools.hermes],
               ] as const
             ).map(([label, ok]) => (
               <span
@@ -115,7 +113,7 @@ export function TopOpsBar({
 
       {/* Right: Account Guard Chip + Infra Chip + Split + Ops Drawer */}
       <div className="flex items-center gap-2">
-        {/* Account Guard Chip (from user's Herdr mod) */}
+        {/* Account Guard Chip */}
         <button
           onClick={() => {
             setAcctOpen((v) => !v);

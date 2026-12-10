@@ -101,9 +101,6 @@ export class ChatRunner {
     } else if (workspace.engine === "agy") {
       bin = "agy";
       args = ["-p", prompt];
-    } else if (workspace.engine === "hermes") {
-      bin = "hermes";
-      args = ["chat", "-q", prompt];
     } else {
       bin = process.env.SHELL || "/bin/zsh";
       args = ["-lc", prompt];

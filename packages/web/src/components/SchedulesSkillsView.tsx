@@ -27,13 +27,13 @@ export function SchedulesSkillsView({ schedules }: Props) {
 
   return (
     <div className="grid h-full grid-cols-1 gap-5 overflow-y-auto bg-[#0b0e14] p-5 lg:grid-cols-2">
-      {/* Left: Hermes-style Scheduled Prompts */}
+      {/* Left: Scheduled Prompts */}
       <div className="flex flex-col rounded-xl border border-slate-800 bg-[#0e131d] p-4">
         <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2 mb-1">
-          <Clock className="h-4 w-4 text-indigo-400" /> Scheduled Prompts (Hermes Cron)
+          <Clock className="h-4 w-4 text-indigo-400" /> Scheduled Prompts
         </h2>
         <p className="text-xs text-slate-400 mb-4">
-          Automatically dispatch recurring prompts to Claude, Antigravity, or Hermes on a cron schedule.
+          Automatically dispatch recurring prompts to Claude or Antigravity on a cron schedule.
         </p>
 
         <div className="rounded-lg border border-slate-800 bg-[#121826] p-3 space-y-2 mb-4 text-xs">
@@ -66,7 +66,6 @@ export function SchedulesSkillsView({ schedules }: Props) {
             >
               <option value="claude">Claude CLI</option>
               <option value="agy">Antigravity CLI (agy)</option>
-              <option value="hermes">Hermes Agent</option>
             </select>
             <button
               onClick={handleAdd}
@@ -129,7 +128,7 @@ export function SchedulesSkillsView({ schedules }: Props) {
         </div>
       </div>
 
-      {/* Right: Skillshare & Hermes Skills Library */}
+      {/* Right: Skills Library */}
       <div className="flex flex-col rounded-xl border border-slate-800 bg-[#0e131d] p-4">
         <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2 mb-1">
           <BookOpen className="h-4 w-4 text-emerald-400" /> Installed Skills (Skillshare + Agents)

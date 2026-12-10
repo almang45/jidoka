@@ -29,23 +29,6 @@ export class MockTmuxBackend {
   captureScreen = vi.fn(async (_name: string, _lines?: number): Promise<string> => "tmux screen");
 }
 
-export class MockHerdrBackend {
-  bin = vi.fn(async (): Promise<string | null> => "/usr/bin/hc");
-  isAvailable = vi.fn(async (): Promise<boolean> => false);
-  listTerminals = vi.fn(async (): Promise<unknown[] | null> => []);
-  spawn = vi.fn(async (_options: {
-    command: string[];
-    cwd: string;
-    name: string;
-    env?: Record<string, string>;
-    sessionEnv?: Record<string, string>;
-  }): Promise<string> => "hc-addr-1");
-  send = vi.fn(async (_address: string, _text: string): Promise<void> => undefined);
-  interrupt = vi.fn(async (_address: string): Promise<void> => undefined);
-  read = vi.fn(async (_address: string): Promise<string> => "herdr screen");
-  kill = vi.fn(async (_address: string): Promise<void> => undefined);
-}
-
 export interface RecordedTurn {
   workspace: Workspace;
   prompt: string;

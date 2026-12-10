@@ -225,8 +225,8 @@ export function App() {
           </div>
           <h2 className="text-base font-semibold text-slate-100">Welcome to Jidoka</h2>
           <p className="mt-1 max-w-md text-xs text-slate-400 leading-relaxed">
-            Unified AI Agent Factory Harness combining Claude CLI, Antigravity CLI, Hermes Agent,
-            Herdr Core, Tmux, Cmux split panes, Crew Kanban, and Andon ops telemetry.
+            Unified AI Agent Factory Harness running Claude CLI and Antigravity CLI on tmux, with
+            split panes, Crew Kanban, scheduled prompts, and Andon ops telemetry.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
             {(
@@ -234,7 +234,6 @@ export function App() {
                 ["Claude Tmux", "claude", "tmux"],
                 ["Claude Chat", "claude", "chat"],
                 ["Antigravity (agy)", "agy", "tmux"],
-                ["Hermes Agent", "hermes", "tmux"],
                 ["Tmux Shell", "shell", "tmux"],
               ] as const
             ).map(([label, engine, backend]) => (
@@ -483,7 +482,6 @@ export function App() {
                     </option>
                   ))}
                   <option value="agy">Antigravity CLI (agy)</option>
-                  <option value="hermes">Hermes Agent</option>
                   <option value="shell">Raw Shell</option>
                 </select>
               </div>
@@ -495,7 +493,6 @@ export function App() {
                   className="w-full rounded-lg border border-slate-700 bg-black/40 px-2.5 py-2 text-slate-100"
                 >
                   <option value="tmux">Tmux (persistent TUI)</option>
-                  <option value="herdr">Herdr Core (hc)</option>
                   <option value="chat">Structured Chat Stream</option>
                 </select>
               </div>

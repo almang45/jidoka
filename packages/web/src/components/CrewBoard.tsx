@@ -132,7 +132,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
             <Users className="h-5 w-5 text-indigo-400" /> Crew & Team Kanban Board
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Hire AI crew members across Claude, Antigravity & Hermes, assign jobs, and review results.
+            Hire AI crew members across Claude & Antigravity, assign jobs, and review results.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -329,7 +329,6 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
             >
               <option value="claude">Claude CLI</option>
               <option value="agy">Antigravity CLI (agy)</option>
-              <option value="hermes">Hermes Agent</option>
             </select>
             <input
               value={hireCwd}

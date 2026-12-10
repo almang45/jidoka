@@ -9,9 +9,6 @@ vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/runtime/tmux.js")>()),
   TmuxBackend: (await import("./runtimeMocks.js")).MockTmuxBackend,
 }));
-vi.mock("../src/runtime/herdr.js", async () => ({
-  HerdrBackend: (await import("./runtimeMocks.js")).MockHerdrBackend,
-}));
 vi.mock("../src/runtime/chatRunner.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/runtime/chatRunner.js")>()),
   ChatRunner: (await import("./runtimeMocks.js")).MockChatRunner,
