@@ -28,6 +28,24 @@ interface ActiveTurn {
   interrupted: boolean;
 }
 
+// Turns run in their own process group so a signal reaches the whole tree (shell pipelines,
+// tool subprocesses), not just the direct child, which may ignore it while waiting.
+const USE_PROCESS_GROUP = process.platform !== "win32";
+
+function signalTurn(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (USE_PROCESS_GROUP && child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch (err) {
+      // ESRCH: the group is already gone; fall through to the direct child just in case.
+      if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
+    }
+  }
+  child.kill(signal);
+}
+
 export class ChatRunner {
   private active = new Map<string, ActiveTurn>();
 
@@ -39,17 +57,15 @@ export class ChatRunner {
     const turn = this.active.get(workspaceId);
     if (!turn) return false;
     turn.interrupted = true;
-    turn.child.kill("SIGINT");
+    signalTurn(turn.child, "SIGINT");
     return true;
   }
 
   /** Terminate every running turn; used on daemon shutdown so agents are not orphaned. */
   killAll(): void {
     for (const turn of this.active.values()) {
-      if (turn.child.exitCode === null && turn.child.signalCode === null) {
-        turn.interrupted = true;
-        turn.child.kill("SIGTERM");
-      }
+      turn.interrupted = true;
+      signalTurn(turn.child, "SIGTERM");
     }
   }
 
@@ -106,6 +122,7 @@ export class ChatRunner {
       cwd: workspace.cwd,
       env,
       stdio: ["ignore", "pipe", "pipe"],
+      detached: USE_PROCESS_GROUP,
     });
     const turn: ActiveTurn = { child, interrupted: false };
     this.active.set(workspace.id, turn);
