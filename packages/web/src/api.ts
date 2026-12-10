@@ -1,0 +1,150 @@
+import type {
+  AgentEngine,
+  CrewJob,
+  CrewMember,
+  OpsSnapshot,
+  RuntimeBackend,
+  ScheduledPrompt,
+  SkillEntry,
+  Workspace,
+} from "@jidoka/shared";
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...init,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error((body as { error?: string }).error || res.statusText);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  createWorkspace: (payload: {
+    name?: string;
+    engine: AgentEngine;
+    backend?: RuntimeBackend;
+    cwd?: string;
+    prompt?: string;
+    crewId?: string;
+  }) =>
+    req<Workspace>("/api/workspaces", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteWorkspace: (id: string) =>
+    req<{ ok: boolean }>(`/api/workspaces/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  sendMessage: (id: string, text: string) =>
+    req<{ workspace: Workspace }>(`/api/workspaces/${encodeURIComponent(id)}/send`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+
+  interruptWorkspace: (id: string) =>
+    req<{ ok: boolean }>(`/api/workspaces/${encodeURIComponent(id)}/interrupt`, {
+      method: "POST",
+    }),
+
+  markRead: (id: string) =>
+    req<{ ok: boolean }>(`/api/workspaces/${encodeURIComponent(id)}/mark-read`, {
+      method: "POST",
+    }),
+
+  splitTmux: (id: string, direction: "h" | "v") =>
+    req<{ ok: boolean }>(`/api/workspaces/${encodeURIComponent(id)}/split`, {
+      method: "POST",
+      body: JSON.stringify({ direction }),
+    }),
+
+  hireCrew: (payload: {
+    name: string;
+    role: string;
+    engine: AgentEngine;
+    defaultCwd?: string;
+    avatarColor?: string;
+    personality?: Record<string, number>;
+  }) =>
+    req<CrewMember>("/api/crew", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getCrewMemory: (id: string) =>
+    req<{ path: string; content: string }>(
+      `/api/crew/${encodeURIComponent(id)}/memory`
+    ),
+
+  saveCrewMemory: (id: string, content: string) =>
+    req<{ ok: boolean }>(`/api/crew/${encodeURIComponent(id)}/memory`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+
+  addJob: (payload: {
+    title: string;
+    instructions: string;
+    crewId: string;
+    cwd?: string;
+  }) =>
+    req<CrewJob>("/api/jobs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  reviewJob: (id: string, decision: "approve" | "send_back", feedback?: string) =>
+    req<CrewJob>(`/api/jobs/${encodeURIComponent(id)}/review`, {
+      method: "POST",
+      body: JSON.stringify({ decision, feedback }),
+    }),
+
+  addSchedule: (payload: {
+    name: string;
+    cron: string;
+    prompt: string;
+    engine: AgentEngine;
+    cwd?: string;
+  }) =>
+    req<ScheduledPrompt>("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  toggleSchedule: (id: string, enabled: boolean) =>
+    req<ScheduledPrompt>(`/api/schedules/${encodeURIComponent(id)}/toggle`, {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    }),
+
+  runScheduleNow: (id: string) =>
+    req<{ ok: boolean }>(`/api/schedules/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+    }),
+
+  deleteSchedule: (id: string) =>
+    req<{ ok: boolean }>(`/api/schedules/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  getSkills: () => req<SkillEntry[]>("/api/skills"),
+
+  refreshOps: (force = false) =>
+    req<OpsSnapshot>(`/api/ops${force ? "?refresh=1" : ""}`),
+
+  switchKubeContext: (context: string) =>
+    req<OpsSnapshot>("/api/ops/kube-context", {
+      method: "POST",
+      body: JSON.stringify({ context }),
+    }),
+
+  switchGcloudConfig: (config: string) =>
+    req<OpsSnapshot>("/api/ops/gcloud-config", {
+      method: "POST",
+      body: JSON.stringify({ config }),
+    }),
+};

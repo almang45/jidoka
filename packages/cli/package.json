@@ -1,0 +1,19 @@
+{
+  "name": "@jidoka/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "jidoka": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && chmod +x dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@jidoka/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2"
+  }
+}

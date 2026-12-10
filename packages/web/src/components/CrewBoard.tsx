@@ -1,0 +1,363 @@
+import { useState } from "react";
+import type { AgentEngine, CrewJob, CrewMember } from "@jidoka/shared";
+import {
+  CheckCircle2,
+  FileText,
+  Plus,
+  RotateCcw,
+  Users,
+  X,
+} from "lucide-react";
+import { api } from "../api";
+
+interface Props {
+  crew: CrewMember[];
+  jobs: CrewJob[];
+  onOpenWorkspace: (workspaceId: string) => void;
+}
+
+export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
+  const [showHire, setShowHire] = useState(false);
+  const [showNewJob, setShowNewJob] = useState(false);
+  const [memoryCrew, setMemoryCrew] = useState<CrewMember | null>(null);
+  const [memoryText, setMemoryText] = useState("");
+
+  // Hire form
+  const [hireName, setHireName] = useState("");
+  const [hireRole, setHireRole] = useState("");
+  const [hireEngine, setHireEngine] = useState<AgentEngine>("claude");
+  const [hireCwd, setHireCwd] = useState("");
+
+  // Job form
+  const [jobTitle, setJobTitle] = useState("");
+  const [jobInstructions, setJobInstructions] = useState("");
+  const [jobCrewId, setJobCrewId] = useState(crew[0]?.id ?? "");
+
+  // Feedback state
+  const [feedbackFor, setFeedbackFor] = useState<string | null>(null);
+  const [feedbackText, setFeedbackText] = useState("");
+
+  const openMemory = async (m: CrewMember) => {
+    setMemoryCrew(m);
+    const res = await api.getCrewMemory(m.id);
+    setMemoryText(res.content);
+  };
+
+  const saveMemory = async () => {
+    if (!memoryCrew) return;
+    await api.saveCrewMemory(memoryCrew.id, memoryText);
+    setMemoryCrew(null);
+  };
+
+  const handleHire = async () => {
+    if (!hireName.trim()) return;
+    await api.hireCrew({
+      name: hireName.trim(),
+      role: hireRole.trim() || "Software Engineer",
+      engine: hireEngine,
+      defaultCwd: hireCwd.trim() || undefined,
+    });
+    setHireName("");
+    setHireRole("");
+    setShowHire(false);
+  };
+
+  const handleAddJob = async () => {
+    if (!jobTitle.trim() || !(jobCrewId || crew[0]?.id)) return;
+    await api.addJob({
+      title: jobTitle.trim(),
+      instructions: jobInstructions.trim(),
+      crewId: jobCrewId || crew[0].id,
+    });
+    setJobTitle("");
+    setJobInstructions("");
+    setShowNewJob(false);
+  };
+
+  const columns: Array<{ key: CrewJob["status"]; label: string; accent: string }> = [
+    { key: "todo", label: "Queued", accent: "border-slate-700" },
+    { key: "in_progress", label: "In Progress", accent: "border-amber-500/50" },
+    { key: "review", label: "Waiting Review", accent: "border-orange-500/70" },
+    { key: "done", label: "Approved", accent: "border-emerald-500/50" },
+  ];
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-[#0b0e14] p-5">
+      <div className="flex items-center justify-between mb-5">
+        <div>
+          <h1 className="text-lg font-semibold text-slate-100 flex items-center gap-2">
+            <Users className="h-5 w-5 text-indigo-400" /> Crew & Team Kanban Board
+          </h1>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Hire AI crew members across Claude, Antigravity & Hermes, assign jobs, and review results.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowHire(true)}
+            className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+          >
+            <Plus className="h-3.5 w-3.5" /> Hire Crew
+          </button>
+          <button
+            onClick={() => {
+              setJobCrewId(crew[0]?.id ?? "");
+              setShowNewJob(true);
+            }}
+            className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+          >
+            <Plus className="h-3.5 w-3.5" /> New Job
+          </button>
+        </div>
+      </div>
+
+      {/* Crew Roster Strip */}
+      <div className="flex gap-3 overflow-x-auto pb-3 mb-4 shrijd-0">
+        {crew.map((m) => (
+          <div
+            key={m.id}
+            className="w-64 shrijd-0 rounded-xl border border-slate-800 bg-[#101521] p-3"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold text-white"
+                  style={{ backgroundColor: m.avatarColor }}
+                >
+                  {m.name.slice(0, 1).toUpperCase()}
+                </span>
+                <div>
+                  <div className="text-xs font-semibold text-slate-100">{m.name}</div>
+                  <div className="text-[10px] font-mono text-indigo-300">{m.engine}</div>
+                </div>
+              </div>
+              <button
+                onClick={() => openMemory(m)}
+                title="Edit Crew Memory"
+                className="rounded border border-slate-700 bg-slate-800/80 px-2 py-1 text-[10px] text-slate-300 hover:bg-slate-700 flex items-center gap-1"
+              >
+                <FileText className="h-3 w-3" /> Memory
+              </button>
+            </div>
+            <p className="mt-2 text-[11px] text-slate-400 line-clamp-2">{m.role}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Kanban Columns */}
+      <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-4 min-h-0">
+        {columns.map((col) => {
+          const items = jobs.filter((j) => j.status === col.key);
+          return (
+            <div
+              key={col.key}
+              className={`flex flex-col rounded-xl border-t-2 ${col.accent} border border-slate-800/80 bg-[#0e131d] p-3`}
+            >
+              <div className="flex items-center justify-between mb-3 text-xs font-semibold text-slate-200">
+                <span>{col.label}</span>
+                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+                  {items.length}
+                </span>
+              </div>
+              <div className="flex-1 space-y-2.5 overflow-y-auto">
+                {items.map((job) => {
+                  const owner = crew.find((c) => c.id === job.crewId);
+                  return (
+                    <div
+                      key={job.id}
+                      className="rounded-lg border border-slate-800 bg-[#131926] p-3 text-xs space-y-2"
+                    >
+                      <div className="font-semibold text-slate-100">{job.title}</div>
+                      <p className="text-[11px] text-slate-400 line-clamp-3">
+                        {job.resultSummary || job.instructions}
+                      </p>
+                      <div className="flex items-center justify-between text-[10px] text-slate-500">
+                        <span>{owner?.name ?? "Crew"}</span>
+                        {job.workspaceId && (
+                          <button
+                            onClick={() => onOpenWorkspace(job.workspaceId!)}
+                            className="text-indigo-400 hover:underline"
+                          >
+                            Open chat →
+                          </button>
+                        )}
+                      </div>
+
+                      {job.status === "review" && (
+                        <div className="pt-1.5 border-t border-slate-800 space-y-2">
+                          <div className="flex gap-1.5">
+                            <button
+                              onClick={() => api.reviewJob(job.id, "approve")}
+                              className="flex-1 flex items-center justify-center gap-1 rounded bg-emerald-600/90 py-1 text-[11px] font-medium text-white hover:bg-emerald-500"
+                            >
+                              <CheckCircle2 className="h-3 w-3" /> Approve
+                            </button>
+                            <button
+                              onClick={() => setFeedbackFor(job.id)}
+                              className="flex-1 flex items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
+                            >
+                              <RotateCcw className="h-3 w-3" /> Send Back
+                            </button>
+                          </div>
+                          {feedbackFor === job.id && (
+                            <div className="space-y-1.5">
+                              <textarea
+                                value={feedbackText}
+                                onChange={(e) => setFeedbackText(e.target.value)}
+                                placeholder="What should be fixed?"
+                                rows={2}
+                                className="w-full rounded border border-slate-700 bg-black/50 p-1.5 text-[11px] text-slate-100"
+                              />
+                              <button
+                                onClick={async () => {
+                                  await api.reviewJob(job.id, "send_back", feedbackText);
+                                  setFeedbackFor(null);
+                                  setFeedbackText("");
+                                }}
+                                className="w-full rounded bg-amber-600 py-1 text-[11px] font-semibold text-white"
+                              >
+                                Send Feedback
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Hire Modal */}
+      {showHire && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#111622] p-5 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-100">Hire Crew Member</h2>
+              <button onClick={() => setShowHire(false)} className="text-slate-400">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <input
+              value={hireName}
+              onChange={(e) => setHireName(e.target.value)}
+              placeholder="Name (e.g. Budi, Sari, Forge)"
+              className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
+            />
+            <textarea
+              value={hireRole}
+              onChange={(e) => setHireRole(e.target.value)}
+              placeholder="Role & specialty (e.g. Careful backend & security reviewer)"
+              rows={3}
+              className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
+            />
+            <select
+              value={hireEngine}
+              onChange={(e) => setHireEngine(e.target.value as AgentEngine)}
+              className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
+            >
+              <option value="claude">Claude CLI</option>
+              <option value="agy">Antigravity CLI (agy)</option>
+              <option value="hermes">Hermes Agent</option>
+            </select>
+            <input
+              value={hireCwd}
+              onChange={(e) => setHireCwd(e.target.value)}
+              placeholder="Default workspace folder (optional)"
+              className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100 font-mono"
+            />
+            <button
+              onClick={handleHire}
+              className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-500"
+            >
+              Hire Crew Member
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* New Job Modal */}
+      {showNewJob && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#111622] p-5 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-100">Assign Crew Job</h2>
+              <button onClick={() => setShowNewJob(false)} className="text-slate-400">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <input
+              value={jobTitle}
+              onChange={(e) => setJobTitle(e.target.value)}
+              placeholder="Job title"
+              className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
+            />
+            <textarea
+              value={jobInstructions}
+              onChange={(e) => setJobInstructions(e.target.value)}
+              placeholder="Detailed instructions for the sub-agent…"
+              rows={4}
+              className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
+            />
+            <select
+              value={jobCrewId}
+              onChange={(e) => setJobCrewId(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
+            >
+              {crew.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.engine})
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={handleAddJob}
+              className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-500"
+            >
+              Dispatch Job
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Crew Memory Editor Modal */}
+      {memoryCrew && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-2xl rounded-xl border border-slate-700 bg-[#111622] p-5 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-100">
+                {memoryCrew.name} — Persistent Memory
+              </h2>
+              <button onClick={() => setMemoryCrew(null)} className="text-slate-400">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <textarea
+              value={memoryText}
+              onChange={(e) => setMemoryText(e.target.value)}
+              rows={14}
+              className="w-full rounded-lg border border-slate-700 bg-black/50 p-3 font-mono text-xs text-slate-200"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setMemoryCrew(null)}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={saveMemory}
+                className="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-500"
+              >
+                Save Memory
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

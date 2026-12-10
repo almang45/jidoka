@@ -1,0 +1,676 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import type {
+  AgentEngine,
+  ChatMessage,
+  CrewJob,
+  CrewMember,
+  CrewPersonality,
+  NotificationToast,
+  OpsSnapshot,
+  RuntimeBackend,
+  ScheduledPrompt,
+  ServerEvent,
+  Workspace,
+} from "@jidoka/shared";
+import { DataStore } from "./store.js";
+import { TmuxBackend } from "./runtime/tmux.js";
+import { HerdrBackend } from "./runtime/herdr.js";
+import { ChatRunner } from "./runtime/chatRunner.js";
+import { engineCommand } from "./runtime/engines.js";
+import { OpsManager } from "./ops/index.js";
+import { nextCronRun, PromptScheduler } from "./scheduler.js";
+
+export type EventListener = (event: ServerEvent) => void;
+
+export class JidokaHarness {
+  readonly store: DataStore;
+  readonly tmux = new TmuxBackend();
+  readonly herdr = new HerdrBackend();
+  readonly chat = new ChatRunner();
+  readonly ops = new OpsManager();
+  private scheduler: PromptScheduler;
+  private listeners = new Set<EventListener>();
+  private opsCache: OpsSnapshot | null = null;
+  private opsTimer: NodeJS.Timeout | null = null;
+  private serverUrl: string;
+
+  constructor(options: { dataDir?: string; serverUrl: string }) {
+    this.store = new DataStore(options.dataDir);
+    this.serverUrl = options.serverUrl;
+    this.scheduler = new PromptScheduler(
+      () => this.store.getState().schedules,
+      async (sched) => {
+        await this.triggerSchedule(sched.id);
+      }
+    );
+  }
+
+  async init(): Promise<void> {
+    await this.store.init();
+    await this.syncExternalTerminals();
+    this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
+    this.scheduler.start();
+
+    this.opsTimer = setInterval(async () => {
+      try {
+        await this.syncExternalTerminals();
+        this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
+        this.emit({ type: "ops_updated", ops: this.opsCache });
+      } catch (err) {
+        console.error("[harness] ops poll error:", err);
+      }
+    }, 15_000);
+  }
+
+  stop(): void {
+    this.scheduler.stop();
+    if (this.opsTimer) clearInterval(this.opsTimer);
+  }
+
+  subscribe(fn: EventListener): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  emit(event: ServerEvent): void {
+    for (const fn of this.listeners) {
+      try {
+        fn(event);
+      } catch {
+        // ignore listener failure
+      }
+    }
+  }
+
+  notify(
+    title: string,
+    body: string,
+    level: NotificationToast["level"] = "info",
+    workspaceId?: string
+  ): void {
+    this.emit({
+      type: "toast",
+      toast: {
+        id: crypto.randomUUID(),
+        title,
+        body,
+        level,
+        workspaceId,
+        timestamp: Date.now(),
+      },
+    });
+  }
+
+  async getSnapshot(): Promise<Extract<ServerEvent, { type: "snapshot" }>> {
+    if (!this.opsCache) {
+      this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
+    }
+    const s = this.store.getState();
+    return {
+      type: "snapshot",
+      workspaces: s.workspaces,
+      crew: s.crew,
+      jobs: s.jobs,
+      schedules: s.schedules,
+      ops: this.opsCache,
+    };
+  }
+
+  async refreshOps(forceWorktrees = false): Promise<OpsSnapshot> {
+    if (forceWorktrees) {
+      await this.ops.readWorktrees(true);
+    }
+    this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
+    this.emit({ type: "ops_updated", ops: this.opsCache });
+    return this.opsCache;
+  }
+
+  private async syncExternalTerminals(): Promise<void> {
+    const state = this.store.getState();
+    const tmuxSessions = await this.tmux.listSessions();
+    const tmuxByName = new Map(tmuxSessions.map((s) => [s.name, s]));
+
+    let changed = false;
+    for (const w of state.workspaces) {
+      if (w.backend === "tmux" && w.externalRef) {
+        const live = tmuxByName.get(w.externalRef);
+        if (live) {
+          const nextActivity = live.currentCommand
+            ? `tmux · ${live.currentCommand}`
+            : "tmux session";
+          if (w.activity !== nextActivity) {
+            w.activity = nextActivity;
+            changed = true;
+          }
+        } else if (w.status !== "idle") {
+          w.status = "idle";
+          w.activity = "Session ended";
+          changed = true;
+        }
+      }
+    }
+
+    // Discover live Herdr Core (hc) terminals so they appear seamlessly in the sidebar!
+    if (await this.herdr.isAvailable()) {
+      const hcTerms = await this.herdr.listTerminals();
+      for (const t of hcTerms) {
+        if (!t.address) continue;
+        const existing = state.workspaces.find(
+          (w) => w.backend === "herdr" && w.externalRef === t.address
+        );
+        const mappedStatus =
+          t.status === "blocked"
+            ? "blocked"
+            : t.status === "working"
+              ? "working"
+              : t.status === "done"
+                ? "done"
+                : "idle";
+        if (existing) {
+          if (existing.status !== mappedStatus) {
+            existing.status = mappedStatus;
+            existing.needsAttention = mappedStatus === "blocked";
+            existing.updatedAt = Date.now();
+            this.emit({ type: "workspace_updated", workspace: existing });
+            changed = true;
+          }
+        } else {
+          const engine: AgentEngine = t.program?.includes("claude")
+            ? "claude"
+            : t.program?.includes("agy")
+              ? "agy"
+              : t.program?.includes("hermes")
+                ? "hermes"
+                : "shell";
+          const ws: Workspace = {
+            id: `hc-${t.address}`,
+            name: t.name || `hc:${t.address}`,
+            engine,
+            backend: "herdr",
+            cwd: t.cwd || os.homedir(),
+            status: mappedStatus,
+            activity: `herdr · ${t.program || "terminal"}`,
+            unread: 0,
+            needsAttention: mappedStatus === "blocked",
+            externalRef: t.address,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+            messages: [],
+          };
+          state.workspaces.push(ws);
+          this.emit({ type: "workspace_updated", workspace: ws });
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      this.store.scheduleSave();
+    }
+  }
+
+  findWorkspace(idOrName: string): Workspace | undefined {
+    const list = this.store.getState().workspaces;
+    return (
+      list.find((w) => w.id === idOrName) ||
+      list.find((w) => w.name.toLowerCase() === idOrName.toLowerCase())
+    );
+  }
+
+  async createWorkspace(opts: {
+    name?: string;
+    engine: AgentEngine;
+    backend?: RuntimeBackend;
+    cwd?: string;
+    prompt?: string;
+    crewId?: string;
+    jobId?: string;
+  }): Promise<Workspace> {
+    const id = `ws-${crypto.randomBytes(4).toString("hex")}`;
+    const cwd = opts.cwd || os.homedir();
+    const backend: RuntimeBackend =
+      opts.backend || (opts.engine === "shell" ? "tmux" : "chat");
+    const name =
+      opts.name?.trim() || `${opts.engine}-${id.slice(-4)}`;
+
+    const ws: Workspace = {
+      id,
+      name,
+      engine: opts.engine,
+      backend,
+      cwd,
+      status: "idle",
+      activity: backend === "chat" ? "Ready" : `Starting ${backend}…`,
+      unread: 0,
+      needsAttention: false,
+      crewId: opts.crewId,
+      jobId: opts.jobId,
+      account: opts.engine.startsWith("claude:")
+        ? opts.engine.slice("claude:".length)
+        : "default",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      messages: [],
+    };
+
+    if (backend === "tmux") {
+      const sessionName = `jd-${id.slice(-6)}`;
+      await this.tmux.createSession({
+        sessionName,
+        cwd,
+        command: engineCommand(opts.engine),
+      });
+      ws.externalRef = sessionName;
+      ws.activity = `tmux · ${opts.engine}`;
+    } else if (backend === "herdr") {
+      const addr = await this.herdr.spawn({
+        command: engineCommand(opts.engine),
+        cwd,
+        name,
+      });
+      ws.externalRef = addr;
+      ws.activity = `herdr · ${addr}`;
+    }
+
+    this.store.getState().workspaces.unshift(ws);
+    this.store.scheduleSave();
+    this.emit({ type: "workspace_updated", workspace: ws });
+
+    if (opts.prompt) {
+      await this.sendMessage(ws.id, opts.prompt);
+    }
+
+    return ws;
+  }
+
+  async sendMessage(
+    idOrName: string,
+    text: string,
+    opts?: { fromWorkspace?: string; wait?: boolean }
+  ): Promise<{ workspace: Workspace; reply?: string }> {
+    const ws = this.findWorkspace(idOrName);
+    if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
+
+    const formatted = opts?.fromWorkspace
+      ? `[from ${opts.fromWorkspace}] ${text}`
+      : text;
+
+    const userMsg: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content: formatted,
+      fromWorkspace: opts?.fromWorkspace,
+      timestamp: Date.now(),
+    };
+    ws.messages.push(userMsg);
+    ws.unread = 0;
+    ws.updatedAt = Date.now();
+    this.emit({ type: "workspace_updated", workspace: ws });
+    this.store.scheduleSave();
+
+    if (ws.backend === "tmux" && ws.externalRef) {
+      await this.tmux.sendText(ws.externalRef, formatted, true);
+      ws.status = "working";
+      ws.activity = "Sent to tmux";
+      this.emit({ type: "workspace_updated", workspace: ws });
+      return { workspace: ws };
+    }
+
+    if (ws.backend === "herdr" && ws.externalRef) {
+      await this.herdr.send(ws.externalRef, formatted);
+      ws.status = "working";
+      ws.activity = "Sent to herdr";
+      this.emit({ type: "workspace_updated", workspace: ws });
+      return { workspace: ws };
+    }
+
+    // Build crew + inter-agent system prompt
+    let systemPrompt =
+      `You are running inside Jidoka Harness (workspace "${ws.name}", id "${ws.id}"). ` +
+      `You can orchestrate other agents with the \`jidoka\` CLI (list, new, send, read, wait, notify, job add).`;
+
+    if (ws.crewId) {
+      const member = this.store.getState().crew.find((c) => c.id === ws.crewId);
+      if (member) {
+        const mem = await fs.readFile(member.memoryPath, "utf8").catch(() => "");
+        systemPrompt +=
+          `\nYou are crew member ${member.name}. Role: ${member.role}. ` +
+          `Style sliders (1-5): verbosity=${member.personality.verbosity}, formality=${member.personality.formality}, warmth=${member.personality.warmth}, directness=${member.personality.directness}, humor=${member.personality.humor}.` +
+          (mem ? `\nYour persistent memory:\n${mem.slice(0, 2000)}` : "");
+      }
+    }
+
+    const turnPromise = new Promise<string>((resolve) => {
+      this.chat.runTurn(
+        ws,
+        formatted,
+        {
+          socketPath: this.store.socketPath,
+          serverUrl: this.serverUrl,
+          systemPrompt,
+        },
+        {
+          onMessage: (msg) => {
+            const idx = ws.messages.findIndex((m) => m.id === msg.id);
+            if (idx >= 0) ws.messages[idx] = msg;
+            else ws.messages.push(msg);
+            this.emit({ type: "workspace_updated", workspace: ws });
+            this.store.scheduleSave();
+          },
+          onUpdateWorkspace: (patch) => {
+            Object.assign(ws, patch);
+            this.emit({ type: "workspace_updated", workspace: ws });
+            this.store.scheduleSave();
+          },
+          onComplete: (finalText) => {
+            this.notify(
+              `${ws.name} finished`,
+              finalText.slice(0, 120) || "Turn complete",
+              "success",
+              ws.id
+            );
+            this.checkJobCompletion(ws, finalText);
+            resolve(finalText);
+          },
+          onError: (err) => {
+            ws.messages.push({
+              id: crypto.randomUUID(),
+              role: "system",
+              content: `Error: ${err}`,
+              timestamp: Date.now(),
+            });
+            this.notify(`${ws.name} error`, err.slice(0, 140), "error", ws.id);
+            this.emit({ type: "workspace_updated", workspace: ws });
+            this.store.scheduleSave();
+            resolve(`Error: ${err}`);
+          },
+        }
+      );
+    });
+
+    if (opts?.wait) {
+      const reply = await turnPromise;
+      return { workspace: ws, reply };
+    }
+    return { workspace: ws };
+  }
+
+  private checkJobCompletion(ws: Workspace, summary: string): void {
+    if (!ws.jobId) return;
+    const job = this.store.getState().jobs.find((j) => j.id === ws.jobId);
+    if (!job || job.status !== "in_progress") return;
+    job.status = "review";
+    job.resultSummary = summary.slice(0, 800);
+    job.usage = { ...ws.usage };
+    job.updatedAt = Date.now();
+    this.store.scheduleSave();
+    this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
+    this.notify(
+      `Job ready for review: ${job.title}`,
+      "Open Crew Board to Approve or Send Back with feedback.",
+      "warning",
+      ws.id
+    );
+  }
+
+  async readWorkspace(
+    idOrName: string,
+    opts?: { screen?: boolean; lastN?: number }
+  ): Promise<{ screen?: string; messages?: ChatMessage[] }> {
+    const ws = this.findWorkspace(idOrName);
+    if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
+    if (opts?.screen) {
+      if (ws.backend === "tmux" && ws.externalRef) {
+        return { screen: await this.tmux.captureScreen(ws.externalRef, 200) };
+      }
+      if (ws.backend === "herdr" && ws.externalRef) {
+        return { screen: await this.herdr.read(ws.externalRef) };
+      }
+    }
+    const n = opts?.lastN ?? 10;
+    return { messages: ws.messages.slice(-n) };
+  }
+
+  async interruptWorkspace(idOrName: string): Promise<void> {
+    const ws = this.findWorkspace(idOrName);
+    if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
+    if (ws.backend === "tmux" && ws.externalRef) {
+      await this.tmux.interrupt(ws.externalRef);
+    } else if (ws.backend === "herdr" && ws.externalRef) {
+      await this.herdr.interrupt(ws.externalRef);
+    } else {
+      this.chat.interrupt(ws.id);
+    }
+    ws.status = "idle";
+    ws.activity = "Interrupted";
+    ws.updatedAt = Date.now();
+    this.emit({ type: "workspace_updated", workspace: ws });
+    this.store.scheduleSave();
+  }
+
+  async removeWorkspace(idOrName: string): Promise<void> {
+    const ws = this.findWorkspace(idOrName);
+    if (!ws) return;
+    if (ws.backend === "tmux" && ws.externalRef) {
+      await this.tmux.killSession(ws.externalRef);
+    } else if (ws.backend === "herdr" && ws.externalRef) {
+      await this.herdr.kill(ws.externalRef);
+    } else {
+      this.chat.interrupt(ws.id);
+    }
+    const state = this.store.getState();
+    state.workspaces = state.workspaces.filter((w) => w.id !== ws.id);
+    this.store.scheduleSave();
+    this.emit({ type: "workspace_removed", id: ws.id });
+  }
+
+  markRead(id: string): void {
+    const ws = this.findWorkspace(id);
+    if (!ws) return;
+    ws.unread = 0;
+    ws.needsAttention = false;
+    this.emit({ type: "workspace_updated", workspace: ws });
+    this.store.scheduleSave();
+  }
+
+  // ---- Crew & Kanban Jobs ----
+
+  async hireCrew(opts: {
+    name: string;
+    role: string;
+    engine: AgentEngine;
+    defaultCwd?: string;
+    avatarColor?: string;
+    personality?: Partial<CrewPersonality>;
+  }): Promise<CrewMember> {
+    const id = `crew-${crypto.randomBytes(4).toString("hex")}`;
+    const safeSlug = opts.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || id;
+    const memoryPath = path.join(this.store.memoryDir, `${safeSlug}.md`);
+    await fs.writeFile(
+      memoryPath,
+      `# ${opts.name} — Memory\n\nRole: ${opts.role}\n\n## Notes & Lessons\n`,
+      "utf8"
+    );
+    const member: CrewMember = {
+      id,
+      name: opts.name,
+      role: opts.role,
+      avatarColor: opts.avatarColor || "#10b981",
+      engine: opts.engine,
+      defaultCwd: opts.defaultCwd || os.homedir(),
+      personality: {
+        verbosity: opts.personality?.verbosity ?? 3,
+        formality: opts.personality?.formality ?? 3,
+        warmth: opts.personality?.warmth ?? 3,
+        directness: opts.personality?.directness ?? 4,
+        humor: opts.personality?.humor ?? 2,
+      },
+      memoryPath,
+      createdAt: Date.now(),
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    };
+    this.store.getState().crew.push(member);
+    this.store.scheduleSave();
+    this.emit({ type: "crew_updated", crew: this.store.getState().crew });
+    return member;
+  }
+
+  async addJob(opts: {
+    title: string;
+    instructions: string;
+    crewId: string;
+    cwd?: string;
+    autoStart?: boolean;
+  }): Promise<CrewJob> {
+    const member = this.store.getState().crew.find((c) => c.id === opts.crewId);
+    if (!member) throw new Error(`Crew member not found: ${opts.crewId}`);
+
+    const job: CrewJob = {
+      id: `job-${crypto.randomBytes(4).toString("hex")}`,
+      title: opts.title,
+      instructions: opts.instructions,
+      crewId: member.id,
+      cwd: opts.cwd || member.defaultCwd,
+      status: "todo",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    };
+    this.store.getState().jobs.unshift(job);
+    this.store.scheduleSave();
+    this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
+
+    if (opts.autoStart !== false) {
+      await this.startJob(job.id);
+    }
+    return job;
+  }
+
+  async startJob(jobId: string): Promise<CrewJob> {
+    const job = this.store.getState().jobs.find((j) => j.id === jobId);
+    if (!job) throw new Error(`Job not found: ${jobId}`);
+    const member = this.store.getState().crew.find((c) => c.id === job.crewId);
+    if (!member) throw new Error(`Crew not found: ${job.crewId}`);
+
+    job.status = "in_progress";
+    job.updatedAt = Date.now();
+    const ws = await this.createWorkspace({
+      name: `${member.name}: ${job.title.slice(0, 24)}`,
+      engine: member.engine,
+      backend: "chat",
+      cwd: job.cwd,
+      crewId: member.id,
+      jobId: job.id,
+      prompt: `Job: ${job.title}\n\nInstructions:\n${job.instructions}`,
+    });
+    job.workspaceId = ws.id;
+    this.store.scheduleSave();
+    this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
+    return job;
+  }
+
+  async reviewJob(
+    jobId: string,
+    decision: "approve" | "send_back",
+    feedback?: string
+  ): Promise<CrewJob> {
+    const job = this.store.getState().jobs.find((j) => j.id === jobId);
+    if (!job) throw new Error(`Job not found: ${jobId}`);
+    if (decision === "approve") {
+      job.status = "done";
+      job.updatedAt = Date.now();
+    } else {
+      job.status = "in_progress";
+      job.feedback = feedback;
+      job.updatedAt = Date.now();
+      if (job.workspaceId && feedback) {
+        await this.sendMessage(
+          job.workspaceId,
+          `Review feedback — please address and re-verify:\n${feedback}`
+        );
+      }
+    }
+    this.store.scheduleSave();
+    this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
+    return job;
+  }
+
+  // ---- Scheduled Prompts (Hermes-style) ----
+
+  addSchedule(opts: {
+    name: string;
+    cron: string;
+    prompt: string;
+    engine: AgentEngine;
+    cwd?: string;
+    targetWorkspaceId?: string;
+    targetCrewId?: string;
+  }): ScheduledPrompt {
+    const sched: ScheduledPrompt = {
+      id: `sched-${crypto.randomBytes(4).toString("hex")}`,
+      name: opts.name,
+      cron: opts.cron,
+      prompt: opts.prompt,
+      engine: opts.engine,
+      cwd: opts.cwd || os.homedir(),
+      targetWorkspaceId: opts.targetWorkspaceId,
+      targetCrewId: opts.targetCrewId,
+      enabled: true,
+      nextRunAt: nextCronRun(opts.cron),
+    };
+    this.store.getState().schedules.push(sched);
+    this.store.scheduleSave();
+    this.emit({ type: "schedules_updated", schedules: this.store.getState().schedules });
+    return sched;
+  }
+
+  toggleSchedule(id: string, enabled: boolean): ScheduledPrompt | undefined {
+    const sched = this.store.getState().schedules.find((s) => s.id === id);
+    if (!sched) return undefined;
+    sched.enabled = enabled;
+    sched.nextRunAt = enabled ? nextCronRun(sched.cron) : undefined;
+    this.store.scheduleSave();
+    this.emit({ type: "schedules_updated", schedules: this.store.getState().schedules });
+    return sched;
+  }
+
+  removeSchedule(id: string): void {
+    const s = this.store.getState();
+    s.schedules = s.schedules.filter((x) => x.id !== id);
+    this.store.scheduleSave();
+    this.emit({ type: "schedules_updated", schedules: s.schedules });
+  }
+
+  async triggerSchedule(id: string): Promise<void> {
+    const sched = this.store.getState().schedules.find((s) => s.id === id);
+    if (!sched) throw new Error(`Schedule not found: ${id}`);
+    sched.lastRunAt = Date.now();
+    sched.nextRunAt = nextCronRun(sched.cron);
+
+    try {
+      if (sched.targetWorkspaceId && this.findWorkspace(sched.targetWorkspaceId)) {
+        await this.sendMessage(sched.targetWorkspaceId, `[scheduled: ${sched.name}] ${sched.prompt}`);
+      } else {
+        await this.createWorkspace({
+          name: `cron:${sched.name}`,
+          engine: sched.engine,
+          backend: "chat",
+          cwd: sched.cwd,
+          crewId: sched.targetCrewId,
+          prompt: sched.prompt,
+        });
+      }
+      sched.lastStatus = "ok";
+    } catch (err) {
+      sched.lastStatus = "error";
+      sched.lastOutput = err instanceof Error ? err.message : String(err);
+    }
+    this.store.scheduleSave();
+    this.emit({ type: "schedules_updated", schedules: this.store.getState().schedules });
+  }
+}

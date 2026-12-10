@@ -1,0 +1,16 @@
+{
+  "name": "jidoka",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Unified AI Agent Harness combining Hermes Agent, Herdr, Claude CLI, Antigravity CLI, Tmux, and Cmux — inspired by havban/awak",
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @jidoka/daemon --filter @jidoka/web dev",
+    "build": "pnpm --filter @jidoka/shared build && pnpm --filter @jidoka/web build && pnpm --filter @jidoka/daemon build && pnpm --filter @jidoka/cli build",
+    "start": "node packages/daemon/dist/index.js",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

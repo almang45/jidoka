@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import type { Workspace } from "@jidoka/shared";
+
+const SOCKET_PATH =
+  process.env.JIDOKA_SOCKET ||
+  path.join(os.homedir(), ".local", "share", "jidoka", "jidoka.sock");
+
+function callSocket(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const conn = net.createConnection(SOCKET_PATH);
+    let buf = "";
+
+    conn.on("connect", () => {
+      conn.write(`${JSON.stringify({ cmd, args })}\n`);
+    });
+
+    conn.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      const idx = buf.indexOf("\n");
+      if (idx >= 0) {
+        const line = buf.slice(0, idx);
+        conn.end();
+        try {
+          const parsed = JSON.parse(line) as { ok: boolean; data?: unknown; error?: string };
+          if (parsed.ok) resolve(parsed.data);
+          else reject(new Error(parsed.error || "Unknown daemon error"));
+        } catch (err) {
+          reject(err);
+        }
+      }
+    });
+
+    conn.on("error", (err) => {
+      reject(
+        new Error(
+          `Cannot connect to Jidoka daemon at ${SOCKET_PATH} (${err.message}). Is the daemon running?`
+        )
+      );
+    });
+  });
+}
+
+function usage(): void {
+  console.log(`⚓ jidoka — unified agent harness CLI
+
+Usage:
+  jidoka list
+  jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|hermes|shell] [--backend tmux|herdr|chat] [--cwd DIR] [prompt]
+  jidoka send <target> [--wait] <message>
+  jidoka read <target> [--screen] [-n N]
+  jidoka interrupt <target>
+  jidoka kill <target>
+  jidoka notify <message>
+  jidoka crew
+  jidoka job add <title> <instructions> [--crew ID]
+  jidoka ops
+`);
+}
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const cmd = argv[0];
+  if (!cmd || cmd === "-h" || cmd === "--help") {
+    usage();
+    return;
+  }
+
+  const fromWorkspace = process.env.JIDOKA_WORKSPACE;
+
+  if (cmd === "list" || cmd === "ls") {
+    const list = (await callSocket("list")) as Workspace[];
+    if (list.length === 0) {
+      console.log("No active workspaces.");
+      return;
+    }
+    for (const w of list) {
+      console.log(
+        `${w.id.padEnd(14)} ${w.status.padEnd(9)} ${w.engine.padEnd(12)} ${w.backend.padEnd(6)} ${w.name} — ${w.activity}`
+      );
+    }
+    return;
+  }
+
+  if (cmd === "new") {
+    let name: string | undefined;
+    let engine = "claude";
+    let backend: string | undefined;
+    let cwd = process.cwd();
+    const rest: string[] = [];
+
+    for (let i = 1; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === "--name" && argv[i + 1]) name = argv[++i];
+      else if (a === "--engine" && argv[i + 1]) engine = argv[++i];
+      else if (a === "--backend" && argv[i + 1]) backend = argv[++i];
+      else if (a === "--terminal") backend = "tmux";
+      else if (a === "--cwd" && argv[i + 1]) cwd = path.resolve(argv[++i]);
+      else rest.push(a);
+    }
+
+    const prompt = rest.join(" ").trim() || undefined;
+    const ws = (await callSocket("new", { name, engine, backend, cwd, prompt })) as Workspace;
+    console.log(`Created ${ws.id} (${ws.name}) [${ws.engine} / ${ws.backend}]`);
+    return;
+  }
+
+  if (cmd === "send") {
+    const target = argv[1];
+    if (!target) throw new Error("Missing <target>");
+    let wait = false;
+    const parts: string[] = [];
+    for (let i = 2; i < argv.length; i++) {
+      if (argv[i] === "--wait") wait = true;
+      else parts.push(argv[i]);
+    }
+    const text = parts.join(" ").trim();
+    if (!text) throw new Error("Missing <message>");
+    const res = (await callSocket("send", {
+      target,
+      text,
+      wait,
+      fromWorkspace,
+    })) as { reply?: string };
+    if (res.reply) console.log(res.reply);
+    else console.log(`Sent to ${target}`);
+    return;
+  }
+
+  if (cmd === "read") {
+    const target = argv[1];
+    if (!target) throw new Error("Missing <target>");
+    let screen = false;
+    let n = 5;
+    for (let i = 2; i < argv.length; i++) {
+      if (argv[i] === "--screen") screen = true;
+      else if (argv[i] === "-n" && argv[i + 1]) n = Number(argv[++i]);
+    }
+    const res = (await callSocket("read", { target, screen, n })) as {
+      screen?: string;
+      messages?: Array<{ role: string; content: string }>;
+    };
+    if (res.screen !== undefined) {
+      console.log(res.screen);
+    } else {
+      for (const m of res.messages ?? []) {
+        console.log(`[${m.role}] ${m.content}\n`);
+      }
+    }
+    return;
+  }
+
+  if (cmd === "interrupt") {
+    await callSocket("interrupt", { target: argv[1] });
+    console.log(`Interrupted ${argv[1]}`);
+    return;
+  }
+
+  if (cmd === "kill") {
+    await callSocket("kill", { target: argv[1] });
+    console.log(`Removed ${argv[1]}`);
+    return;
+  }
+
+  if (cmd === "notify") {
+    const message = argv.slice(1).join(" ").trim();
+    await callSocket("notify", { title: "Jidoka CLI", message, fromWorkspace });
+    console.log("Notified.");
+    return;
+  }
+
+  if (cmd === "crew") {
+    const data = await callSocket("crew");
+    console.log(JSON.stringify(data, null, 2));
+    return;
+  }
+
+  if (cmd === "job" && argv[1] === "add") {
+    const title = argv[2];
+    const instructions = argv[3] || "";
+    let crewId: string | undefined;
+    for (let i = 4; i < argv.length; i++) {
+      if (argv[i] === "--crew" && argv[i + 1]) crewId = argv[++i];
+    }
+    const job = await callSocket("job.add", {
+      title,
+      instructions,
+      crewId,
+      cwd: process.cwd(),
+    });
+    console.log(JSON.stringify(job, null, 2));
+    return;
+  }
+
+  if (cmd === "ops") {
+    const ops = await callSocket("ops");
+    console.log(JSON.stringify(ops, null, 2));
+    return;
+  }
+
+  usage();
+  process.exit(1);
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});
