@@ -109,8 +109,9 @@ describe("agent hierarchy", () => {
       expect(child.notifyParent).toBeUndefined();
       const opts = vi.mocked(harness.tmux.createSession).mock.calls[1][0];
       expect(opts.sessionEnv).toMatchObject({ JIDOKA_PARENT: parent.id, JIDOKA_WORKSPACE: child.id });
-      expect(opts.command.slice(0, 2)).toEqual(["claude", "--append-system-prompt"]);
-      expect(opts.command[2]).toContain("jidoka report");
+      // Claude reads its context (which carries the tree note) through the --append-system-prompt wrapper.
+      expect(opts.command.slice(0, 2)).toEqual(["/bin/sh", "-c"]);
+      expect(await fs.readFile(opts.command[4], "utf8")).toContain("jidoka report");
       expect(vi.mocked(harness.tmux.createSession).mock.calls[0][0].sessionEnv).not.toHaveProperty("JIDOKA_PARENT");
     });
 
@@ -140,13 +141,15 @@ describe("agent hierarchy", () => {
     it("caps children per parent, including a slot taken while the session was starting", async () => {
       vi.stubEnv("JIDOKA_MAX_CHILDREN", "1");
       const p = await harness.createWorkspace({ engine: "shell", name: "p" });
-      const [first, second] = await Promise.allSettled([
+      const results = await Promise.allSettled([
         harness.createWorkspace({ engine: "shell", parent: p.id }),
         harness.createWorkspace({ engine: "shell", parent: p.id }),
       ]);
-      expect(first.status).toBe("fulfilled");
-      expect(second.status).toBe("rejected");
-      expect(String((second as PromiseRejectedResult).reason)).toMatch(/already has 1 children/);
+      // Context-file writes make the finishing order nondeterministic: exactly one of the two wins.
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+      expect(rejected).toHaveLength(1);
+      expect(String(rejected[0].reason)).toMatch(/already has 1 children/);
       expect(harness.store.getState().workspaces.filter((w) => w.parentId === p.id)).toHaveLength(1);
       // The loser's freshly created session is cleaned up rather than leaked.
       expect(harness.tmux.killSession).toHaveBeenCalledTimes(1);
@@ -335,9 +338,8 @@ describe("agent hierarchy", () => {
       // The real runner frees the slot before publishing "done"; the mock frees it in onComplete.
       turn.cb.onComplete("ok");
       turn.cb.onUpdateWorkspace({ status: "done", activity: "Ready" });
-      await vi.advanceTimersByTimeAsync(0);
-
-      expect(chat().turns).toHaveLength(turns + 1);
+      // Delivery builds the agent context from disk first, so wait for the turn rather than one tick.
+      await vi.waitFor(() => expect(chat().turns).toHaveLength(turns + 1));
       expect(chat().turns.at(-1)?.prompt).toBe("[from a] half way\n[from b] status: done · Ready");
     });
 
@@ -360,8 +362,7 @@ describe("agent hierarchy", () => {
       expect(turn.prompt).toBe("resume");
       turn.cb.onComplete("ok");
       turn.cb.onUpdateWorkspace({ status: "done", activity: "Ready" });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(chat().turns.at(-1)?.prompt).toBe("[from a] half way\n[from a] more");
+      await vi.waitFor(() => expect(chat().turns.at(-1)?.prompt).toBe("[from a] half way\n[from a] more"));
     });
   });
 

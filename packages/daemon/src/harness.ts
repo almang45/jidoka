@@ -15,19 +15,19 @@ import type {
   ScheduledPrompt,
   RollbackResult,
   ServerEvent,
+  TranscriptSearchHit,
   Workspace,
   WorkspaceRemovalResult,
   WorkspaceWorktree,
 } from "@jidoka/shared";
 import { DataStore } from "./store.js";
-import { TmuxBackend } from "./runtime/tmux.js";
+import { TmuxBackend, type TmuxSessionInfo } from "./runtime/tmux.js";
 import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
 import {
   buildAgentEnv,
   ValidationError,
   claudeProfileFromEngine,
   engineCommand,
-  isClaudeEngine,
   sessionEnv,
 } from "./runtime/engines.js";
 import { AgentHierarchy, hierarchyPromptNote } from "./hierarchy.js";
@@ -40,6 +40,16 @@ import { prepareCliBinDir } from "./cliBin.js";
 import { removeJidokaWorktree } from "./git/worktree.js";
 import { createCheckpoint, listCheckpoints, restoreCheckpoint } from "./git/checkpoints.js";
 import { autoCheckpoint, jidokaWorktreeRepos, prepareWorktree, releaseWorkspaceGit } from "./git/workspaceGit.js";
+import { TemplateStore } from "./templates.js";
+import { MemoryStore } from "./memory.js";
+import {
+  ContextFiles,
+  assembleAgentContext,
+  contextPointer,
+  prependContext,
+  withContextFile,
+} from "./agentContext.js";
+import { TranscriptStore, chatTranscriptText, searchDocuments, type TranscriptDoc } from "./transcripts.js";
 
 export type EventListener = (event: ServerEvent) => void;
 
@@ -53,6 +63,9 @@ function skippedNote(result: RollbackResult): string {
   const skipped = result.skippedPaths ?? [];
   return skipped.length > 0 ? ` Left untouched: ${skipped.join(", ")}.` : "";
 }
+
+// Live tmux scrollback is snapshotted at most this often, so a session that dies still leaves a transcript.
+const TRANSCRIPT_SNAPSHOT_MS = 120_000;
 
 function tmuxSessionNameFor(workspaceId: string): string {
   return `jd-${workspaceId.slice(-6)}`;
@@ -88,6 +101,11 @@ export class JidokaHarness {
   private serverUrl: string;
   /** `<dataDir>/bin` holding a `jidoka` link to the desktop app's bundled CLI; prepended to agents' PATH. */
   private cliBinDir: string | undefined;
+  readonly templates: TemplateStore;
+  readonly memory: MemoryStore;
+  readonly transcripts: TranscriptStore;
+  private readonly contextFiles: ContextFiles;
+  private readonly transcriptSnapshotAt = new Map<string, number>();
 
   constructor(options: { dataDir?: string; serverUrl: string }) {
     this.store = new DataStore(options.dataDir);
@@ -100,6 +118,10 @@ export class JidokaHarness {
       },
       notify: (title, body, level, workspaceId) => this.notify(title, body, level, workspaceId, true),
     });
+    this.templates = new TemplateStore(path.join(this.store.dataDir, "templates"));
+    this.memory = new MemoryStore(this.store.memoryDir);
+    this.transcripts = new TranscriptStore(path.join(this.store.dataDir, "transcripts"));
+    this.contextFiles = new ContextFiles(path.join(this.store.dataDir, "context"));
     this.scheduler = new PromptScheduler(
       () => this.store.getState().schedules,
       async (sched) => {
@@ -164,7 +186,7 @@ export class JidokaHarness {
 
   private async pollOps(): Promise<void> {
     try {
-      await this.syncExternalTerminals();
+      await this.snapshotLiveTranscripts(await this.syncExternalTerminals());
       this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
       this.emit({ type: "ops_updated", ops: this.opsCache });
     } catch (err) {
@@ -285,7 +307,8 @@ export class JidokaHarness {
     this.trimMessages(ws);
   }
 
-  private async syncExternalTerminals(): Promise<void> {
+  /** Returns the live tmux sessions so callers in the same poll need not list them again. */
+  private async syncExternalTerminals(): Promise<TmuxSessionInfo[]> {
     const state = this.store.getState();
     const tmuxSessions = await this.tmux.listSessions();
     const tmuxByName = new Map(tmuxSessions.map((s) => [s.name, s]));
@@ -316,12 +339,13 @@ export class JidokaHarness {
       this.store.scheduleSave();
     }
     this.hierarchy.observeTmuxLiveness(new Set(tmuxByName.keys()));
+    return tmuxSessions;
   }
 
-  /** Interactive Claude gets the tree note on its command line; chat turns get it in sendMessage. */
-  private agentCommand(ws: Pick<Workspace, "engine" | "parentId">): string[] {
+  /** Claude reads the context file (role, memory, tree note) through the --append-system-prompt wrapper. */
+  private agentCommand(ws: Pick<Workspace, "engine">, contextFile: string): string[] {
     const command = engineCommand(ws.engine, { claudeSettingsPath: this.agentStatus.claudeSettingsPath });
-    return isClaudeEngine(ws.engine) ? [...command, "--append-system-prompt", hierarchyPromptNote(ws)] : command;
+    return withContextFile(ws.engine, command, contextFile);
   }
 
   findWorkspace(idOrName: string): Workspace | undefined {
@@ -334,7 +358,8 @@ export class JidokaHarness {
 
   async createWorkspace(opts: {
     name?: string;
-    engine: AgentEngine;
+    /** Defaults to the template's engine, then claude. */
+    engine?: AgentEngine;
     backend?: RuntimeBackend;
     cwd?: string;
     prompt?: string;
@@ -350,14 +375,17 @@ export class JidokaHarness {
     reuseWorktree?: WorkspaceWorktree;
     /** Checkpoint taken before the initial prompt is sent (job start). */
     checkpointLabel?: string;
+    templateSlug?: string;
   }): Promise<Workspace> {
+    const template = opts.templateSlug ? await this.templates.require(opts.templateSlug) : null;
+    const engine: AgentEngine = opts.engine ?? template?.engine ?? "claude";
     const parent = opts.parent ? this.hierarchy.resolveParent(opts.parent) : null;
     const id = `ws-${crypto.randomBytes(4).toString("hex")}`;
     let cwd = opts.cwd || os.homedir();
     const backend: RuntimeBackend =
-      opts.backend || (opts.engine === "shell" ? "tmux" : "chat");
+      opts.backend || (engine === "shell" ? "tmux" : "chat");
     const name =
-      opts.name?.trim() || `${opts.engine}-${id.slice(-4)}`;
+      opts.name?.trim() || `${template?.slug ?? engine}-${id.slice(-4)}`;
 
     let worktree: WorkspaceWorktree | undefined;
     let worktreeCreated = false;
@@ -371,7 +399,7 @@ export class JidokaHarness {
     const ws: Workspace = {
       id,
       name,
-      engine: opts.engine,
+      engine,
       backend,
       cwd,
       status: "idle",
@@ -383,7 +411,8 @@ export class JidokaHarness {
       parentId: parent?.id ?? null,
       ...(parent && opts.notifyParent === false ? { notifyParent: false } : {}),
       ...(parent && opts.outliveParent ? { outliveParent: true } : {}),
-      account: claudeProfileFromEngine(opts.engine) ?? "default",
+      templateSlug: template?.slug,
+      account: claudeProfileFromEngine(engine) ?? "default",
       worktree,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -395,7 +424,7 @@ export class JidokaHarness {
       backend === "chat"
         ? null
         : buildAgentEnv({
-            engine: opts.engine,
+            engine,
             workspaceId: id,
             parentId: ws.parentId,
             socketPath: this.store.socketPath,
@@ -403,13 +432,15 @@ export class JidokaHarness {
             cliBinDir: this.cliBinDir,
           });
 
+    let preamble: string | undefined;
     if (backend === "tmux" && agentEnv) {
       const sessionName = tmuxSessionNameFor(id);
+      const contextFile = await this.contextFiles.write(id, await this.buildAgentContext(ws));
       try {
         await this.tmux.createSession({
           sessionName,
           cwd,
-          command: this.agentCommand(ws),
+          command: this.agentCommand(ws, contextFile),
           sessionEnv: sessionEnv(agentEnv),
         });
       } catch (err) {
@@ -418,7 +449,9 @@ export class JidokaHarness {
         throw err;
       }
       ws.externalRef = sessionName;
-      ws.activity = `tmux · ${opts.engine}`;
+      ws.activity = `tmux · ${engine}`;
+      // A shell prompt is a command, so only agy (no system-prompt flag) gets the pointer.
+      if (engine === "agy") preamble = contextPointer(contextFile);
     }
 
     if (parent) {
@@ -439,7 +472,7 @@ export class JidokaHarness {
     if (opts.checkpointLabel) await this.startCheckpoint(ws, opts.checkpointLabel);
 
     if (opts.prompt) {
-      await this.sendMessage(ws.id, opts.prompt);
+      await this.sendMessage(ws.id, opts.prompt, { preamble });
     }
 
     return ws;
@@ -448,10 +481,12 @@ export class JidokaHarness {
   async sendMessage(
     idOrName: string,
     text: string,
-    opts?: { fromWorkspace?: string; wait?: boolean }
+    opts?: { fromWorkspace?: string; wait?: boolean; preamble?: string }
   ): Promise<{ workspace: Workspace; reply?: string }> {
     const ws = this.findWorkspace(idOrName);
     if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
+    // Built before the busy check: no await may separate that check from runTurn, or two sends could both pass it.
+    const systemPrompt = ws.backend === "chat" ? await this.buildAgentContext(ws) : "";
     // Reject before recording the message so a refused send leaves no trace in the transcript.
     if (ws.backend === "chat" && this.chat.isRunning(ws.id)) throw new ChatBusyError(ws.id);
 
@@ -473,33 +508,20 @@ export class JidokaHarness {
     this.store.scheduleSave();
 
     if (ws.backend === "tmux" && ws.externalRef) {
-      await this.tmux.sendText(ws.externalRef, formatted, true);
+      // The preamble is delivered but not recorded, so the transcript shows what the user typed.
+      await this.tmux.sendText(ws.externalRef, opts?.preamble ? `${opts.preamble} ${formatted}` : formatted, true);
       this.agentStatus.runtimeTransition(ws, { status: "working", activity: "Sent to tmux" }, "prompt sent to tmux");
       this.emit({ type: "workspace_updated", workspace: ws });
       return { workspace: ws };
     }
 
-    // Build crew + inter-agent system prompt
-    let systemPrompt =
-      `You are running inside Jidoka Harness (workspace "${ws.name}", id "${ws.id}"). ` +
-      `You can orchestrate other agents with the \`jidoka\` CLI: list, new, send (add --wait to block for the reply), ` +
-      `read, interrupt, kill, notify, report, wait, crew, job add, ops. ${hierarchyPromptNote(ws)}`;
-
-    if (ws.crewId) {
-      const member = this.store.getState().crew.find((c) => c.id === ws.crewId);
-      if (member) {
-        const mem = await fs.readFile(member.memoryPath, "utf8").catch(() => "");
-        systemPrompt +=
-          `\nYou are crew member ${member.name}. Role: ${member.role}. ` +
-          `Style sliders (1-5): verbosity=${member.personality.verbosity}, formality=${member.personality.formality}, warmth=${member.personality.warmth}, directness=${member.personality.directness}, humor=${member.personality.humor}.` +
-          (mem ? `\nYour persistent memory:\n${mem.slice(0, 2000)}` : "");
-      }
-    }
+    // `agy -p` is stateless and has no system-prompt flag, so every turn carries the context.
+    const turnPrompt = ws.engine === "agy" ? prependContext(systemPrompt, formatted) : formatted;
 
     const turnPromise = new Promise<string>((resolve) => {
       this.chat.runTurn(
         ws,
-        formatted,
+        turnPrompt,
         {
           socketPath: this.store.socketPath,
           serverUrl: this.serverUrl,
@@ -649,10 +671,12 @@ export class JidokaHarness {
     const cwd = await existingDirOrHome(ws.cwd);
 
     const sessionName = ws.externalRef || tmuxSessionNameFor(ws.id);
+    // Rebuilt every time: a recreated session should see the current memory and role.
+    const contextFile = await this.contextFiles.write(ws.id, await this.buildAgentContext(ws));
     const created = await this.tmux.ensureSession({
       sessionName,
       cwd,
-      command: this.agentCommand(ws),
+      command: this.agentCommand(ws, contextFile),
       sessionEnv: sessionEnv(agentEnv),
     });
     if (created || ws.externalRef !== sessionName) {
@@ -681,12 +705,18 @@ export class JidokaHarness {
 
   /** Returns a warning when git cleanup left something behind (a dirty worktree that was kept). */
   private async removeSingleWorkspace(ws: Workspace): Promise<string | undefined> {
+    // Before the kill, while the scrollback still exists; a failed snapshot must not block removal.
+    await this.saveTranscript(ws);
     if (ws.backend === "tmux" && ws.externalRef) {
       await this.tmux.killSession(ws.externalRef);
     } else {
       this.chat.interrupt(ws.id);
     }
     this.agentStatus.forget(ws.id);
+    this.transcriptSnapshotAt.delete(ws.id);
+    await this.contextFiles.remove(ws.id).catch((err: unknown) => {
+      logEvent("warn", "harness", "context_file_remove_failed", { workspaceId: ws.id, error: errorMessage(err) });
+    });
     const state = this.store.getState();
     state.workspaces = state.workspaces.filter((w) => w.id !== ws.id);
     this.store.scheduleSave();
@@ -790,16 +820,103 @@ export class JidokaHarness {
     this.store.scheduleSave();
   }
 
+  // ---- Agent context, memory & transcripts ----
+
+  /** The context injected into every agent turn/session; unreadable pieces are logged and left out. */
+  async buildAgentContext(ws: Pick<Workspace, "id" | "name" | "crewId" | "templateSlug" | "parentId">): Promise<string> {
+    const member = ws.crewId ? this.store.getState().crew.find((c) => c.id === ws.crewId) : undefined;
+    const slug = ws.templateSlug ?? member?.templateSlug;
+    const optional = async <T>(what: string, read: () => Promise<T>, fallback: T): Promise<T> => {
+      try {
+        return await read();
+      } catch (err) {
+        logEvent("warn", "harness", "context_part_unavailable", { workspaceId: ws.id, part: what, error: errorMessage(err) });
+        return fallback;
+      }
+    };
+    const [sharedMemory, userProfile, template, crewMemory] = await Promise.all([
+      optional("MEMORY.md", () => this.memory.readForInjection("MEMORY"), ""),
+      optional("USER.md", () => this.memory.readForInjection("USER"), ""),
+      slug ? optional(`template:${slug}`, () => this.templates.get(slug), null) : Promise.resolve(null),
+      member ? optional("crew memory", () => fs.readFile(member.memoryPath, "utf8"), "") : Promise.resolve(""),
+    ]);
+    return assembleAgentContext({
+      workspace: { id: ws.id, name: ws.name },
+      sharedMemory,
+      userProfile,
+      template,
+      crew: member ?? null,
+      crewMemory,
+      hierarchyNote: hierarchyPromptNote(ws),
+    });
+  }
+
+  private async saveTranscript(ws: Workspace): Promise<void> {
+    try {
+      if (ws.backend === "tmux") {
+        if (!ws.externalRef || !(await this.tmux.hasSession(ws.externalRef))) return;
+        await this.transcripts.save(ws, "tmux", await this.tmux.captureHistory(ws.externalRef));
+      } else if (ws.messages.length > 0) {
+        await this.transcripts.save(ws, "chat", chatTranscriptText(ws.messages));
+      }
+    } catch (err) {
+      logEvent("warn", "harness", "transcript_save_failed", { workspaceId: ws.id, error: errorMessage(err) });
+    }
+  }
+
+  /** Throttled snapshots of tmux sessions that produced output since their last snapshot. */
+  private async snapshotLiveTranscripts(sessions: TmuxSessionInfo[]): Promise<void> {
+    const live = new Map(sessions.map((s) => [s.name, s]));
+    const now = Date.now();
+    for (const ws of this.store.getState().workspaces) {
+      if (ws.backend !== "tmux" || !ws.externalRef) continue;
+      const session = live.get(ws.externalRef);
+      const last = this.transcriptSnapshotAt.get(ws.id) ?? 0;
+      if (!session || session.activity <= last || now - last < TRANSCRIPT_SNAPSHOT_MS) continue;
+      this.transcriptSnapshotAt.set(ws.id, now);
+      await this.saveTranscript(ws);
+    }
+  }
+
+  /** Searches live chat workspaces plus saved transcripts; a live chat supersedes its own file. */
+  async searchTranscripts(query: string, limit: number): Promise<TranscriptSearchHit[]> {
+    const state = this.store.getState();
+    const liveIds = new Set(state.workspaces.map((w) => w.id));
+    const docs: TranscriptDoc[] = state.workspaces
+      .filter((w) => w.backend === "chat" && w.messages.length > 0)
+      .map((w) => ({
+        workspaceId: w.id,
+        name: w.name,
+        source: "chat" as const,
+        live: true,
+        updatedAt: w.updatedAt,
+        text: chatTranscriptText(w.messages),
+      }));
+    const chatIds = new Set(docs.map((d) => d.workspaceId));
+    for (const doc of await this.transcripts.loadDocs()) {
+      if (chatIds.has(doc.workspaceId)) continue;
+      docs.push({ ...doc, live: liveIds.has(doc.workspaceId) });
+    }
+    return searchDocuments(docs, query, limit);
+  }
+
   // ---- Crew & Kanban Jobs ----
 
   async hireCrew(opts: {
     name: string;
-    role: string;
-    engine: AgentEngine;
+    /** Defaults to the template's description. */
+    role?: string;
+    /** Defaults to the template's engine, then claude. */
+    engine?: AgentEngine;
     defaultCwd?: string;
     avatarColor?: string;
     personality?: Partial<CrewPersonality>;
+    templateSlug?: string;
   }): Promise<CrewMember> {
+    const template = opts.templateSlug ? await this.templates.require(opts.templateSlug) : null;
+    const role = opts.role?.trim() || template?.description || template?.name || "Generalist engineer";
+    const engine: AgentEngine = opts.engine ?? template?.engine ?? "claude";
+    const personality = { ...template?.personality, ...opts.personality };
     const id = `crew-${crypto.randomBytes(4).toString("hex")}`;
     const slug = opts.name
       .normalize("NFKD")
@@ -813,29 +930,42 @@ export class JidokaHarness {
     const memoryPath = path.join(this.store.memoryDir, slug ? `${slug}-${id}.md` : `${id}.md`);
     await fs.writeFile(
       memoryPath,
-      `# ${opts.name} — Memory\n\nRole: ${opts.role}\n\n## Notes & Lessons\n`,
+      `# ${opts.name} — Memory\n\nRole: ${role}\n\n## Notes & Lessons\n`,
       // "wx" refuses to truncate an existing memory file.
       { encoding: "utf8", flag: "wx" }
     );
     const member: CrewMember = {
       id,
       name: opts.name,
-      role: opts.role,
+      role,
       avatarColor: opts.avatarColor || "#10b981",
-      engine: opts.engine,
+      engine,
       defaultCwd: opts.defaultCwd || os.homedir(),
       personality: {
-        verbosity: opts.personality?.verbosity ?? 3,
-        formality: opts.personality?.formality ?? 3,
-        warmth: opts.personality?.warmth ?? 3,
-        directness: opts.personality?.directness ?? 4,
-        humor: opts.personality?.humor ?? 2,
+        verbosity: personality.verbosity ?? 3,
+        formality: personality.formality ?? 3,
+        warmth: personality.warmth ?? 3,
+        directness: personality.directness ?? 4,
+        humor: personality.humor ?? 2,
       },
       memoryPath,
+      ...(template ? { templateSlug: template.slug, skills: [...template.skills] } : {}),
       createdAt: Date.now(),
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     };
     this.store.getState().crew.push(member);
+    this.store.scheduleSave();
+    this.emit({ type: "crew_updated", crew: this.store.getState().crew });
+    return member;
+  }
+
+  /** Re-enables crew archived by the legacy-engine migration, optionally moving it to another engine. */
+  unarchiveCrew(crewId: string, engine?: AgentEngine): CrewMember | undefined {
+    const member = this.store.getState().crew.find((c) => c.id === crewId);
+    if (!member) return undefined;
+    member.archived = false;
+    if (engine) member.engine = engine;
+    logEvent("info", "harness", "crew_unarchived", { crewId, engine: member.engine });
     this.store.scheduleSave();
     this.emit({ type: "crew_updated", crew: this.store.getState().crew });
     return member;

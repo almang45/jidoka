@@ -53,6 +53,8 @@ export interface Workspace {
   outliveParent?: boolean;
   /** Set when the agent runs in its own Jidoka-managed git worktree. */
   worktree?: WorkspaceWorktree;
+  /** Role template the workspace was launched from (see RoleTemplate). */
+  templateSlug?: string;
   createdAt: number;
   updatedAt: number;
   usage: TokenUsage;
@@ -81,6 +83,10 @@ export interface CrewMember {
   personality: CrewPersonality;
   memoryPath: string;
   archived?: boolean;
+  /** Role template the member was hired from; its body is injected into every turn. */
+  templateSlug?: string;
+  /** Skill names surfaced to the agent (names only; the engine discovers them itself). */
+  skills?: string[];
   createdAt: number;
   usage: TokenUsage;
 }
@@ -129,6 +135,43 @@ export interface SkillEntry {
   description: string;
   path: string;
   source: "skillshare" | "agents" | "gemini" | "jidoka";
+}
+
+// ---- Role templates, shared memory and transcript search ----
+
+/** A reusable agent role stored as `<dataDir>/templates/<slug>.md` (frontmatter + instructions body). */
+export interface RoleTemplate {
+  slug: string;
+  name: string;
+  description: string;
+  engine: AgentEngine;
+  skills: string[];
+  personality?: Partial<CrewPersonality>;
+  /** Role instructions (markdown body after the frontmatter). */
+  body: string;
+  updatedAt: number;
+}
+
+/** MEMORY.md holds shared facts, USER.md the user profile; both are injected into every agent. */
+export type MemoryKind = "MEMORY" | "USER";
+
+export interface MemoryFile {
+  kind: MemoryKind;
+  path: string;
+  content: string;
+  bytes: number;
+  limitBytes: number;
+}
+
+export interface TranscriptSearchHit {
+  workspaceId: string;
+  name: string;
+  source: "chat" | "tmux";
+  /** True while the workspace still exists (the hit can be opened). */
+  live: boolean;
+  updatedAt: number;
+  score: number;
+  snippets: string[];
 }
 
 export interface AccountUsageWindow {
