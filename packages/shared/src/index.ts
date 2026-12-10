@@ -45,6 +45,12 @@ export interface Workspace {
   /** claude --resume session id */
   sessionId?: string;
   account?: string;
+  /** Parent workspace in the agent tree; null (or absent in pre-hierarchy state) for roots. */
+  parentId?: string | null;
+  /** false opts this child out of automatic status notes to its parent. */
+  notifyParent?: boolean;
+  /** true keeps this child alive (re-parented to null) when its parent is killed. */
+  outliveParent?: boolean;
   createdAt: number;
   updatedAt: number;
   usage: TokenUsage;
@@ -282,4 +288,31 @@ export interface StatusExplanation {
   /** True when the engine reports state through Claude Code hooks rather than screen rules. */
   hooksEnabled: boolean;
   pendingApprovals: PendingApproval[];
+}
+
+// ---- Agent hierarchy (parent/child workspaces, `jidoka report` / `jidoka wait --children`) ----
+
+/** A child counts as settled once it is done, errored, or its process/workspace is gone. */
+export type ChildOutcome = "done" | "error" | "exited";
+
+export type ChildWaitMode = "any" | "all";
+
+export interface ChildWaitEntry {
+  id: string;
+  name: string;
+  status: WorkspaceStatus;
+  outcome: ChildOutcome | null;
+}
+
+export interface ChildWaitResult {
+  parentId: string;
+  mode: ChildWaitMode;
+  timedOut: boolean;
+  children: ChildWaitEntry[];
+}
+
+export interface ReportResult {
+  parentId: string;
+  /** true when the parent was mid-turn and the report will be delivered when it is free. */
+  queued: boolean;
 }

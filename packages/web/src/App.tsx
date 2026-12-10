@@ -29,6 +29,7 @@ import { SchedulesSkillsView } from "./components/SchedulesSkillsView";
 import { OpsDrawer } from "./components/OpsDrawer";
 import { ApprovalPrompt } from "./components/ApprovalPrompt";
 import { maybeOsNotify, requestOsNotifyPermissionOnFirstGesture } from "./osNotify";
+import { childStatusSummary, flattenWorkspaceTree } from "./workspaceTree";
 
 type NavMode = "workspace" | "crew" | "schedules";
 
@@ -350,13 +351,14 @@ export function App() {
               No active workspaces. Click <span className="text-indigo-400">+</span> to spawn one.
             </div>
           ) : (
-            workspaces.map((w) => {
+            flattenWorkspaceTree(workspaces).map(({ workspace: w, depth, children }) => {
               const isSelected = nav === "workspace" && activeWs?.id === w.id;
               const isSecond = nav === "workspace" && splitMode && secondaryWs?.id === w.id;
               return (
                 <div key={w.id}>
                 <button
                   onClick={(e) => handleSelectWorkspace(w, e.shiftKey)}
+                  style={depth > 0 ? { marginLeft: `${Math.min(depth, 4) * 0.75}rem`, width: `calc(100% - ${Math.min(depth, 4) * 0.75}rem)` } : undefined}
                   className={`group flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
                     w.needsAttention || w.status === "blocked"
                       ? "border border-orange-500/60 bg-orange-500/10"
@@ -389,6 +391,14 @@ export function App() {
                       )}
                       <span className="truncate">{w.activity}</span>
                     </div>
+                    {children.length > 0 && (
+                      <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-500">
+                        {children.map((c) => (
+                          <span key={c.id} title={`${c.name}: ${c.status}`} className={`h-1.5 w-1.5 rounded-full ${statusDotClass(c)}`} />
+                        ))}
+                        <span className="ml-0.5 truncate">{childStatusSummary(children)}</span>
+                      </div>
+                    )}
                   </div>
                 </button>
                 {(w.pendingApprovals ?? []).map((ap) => (

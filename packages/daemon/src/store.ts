@@ -6,6 +6,7 @@ import { resolveJidokaPaths } from "@jidoka/shared/paths";
 import { assertValidToken } from "./auth.js";
 import { logEvent } from "./log.js";
 import { migrateLegacyState, migrationChanged } from "./stateMigration.js";
+import { normalizeHierarchy } from "./hierarchy.js";
 import type {
   CrewJob,
   CrewMember,
@@ -54,7 +55,9 @@ export class DataStore {
     if (loaded) {
       this.state = loaded;
       // Persist right away so the migration (and its warning) runs once, not on every start.
-      if (migrationChanged(migrateLegacyState(this.state))) await this.flush();
+      const legacyChanged = migrationChanged(migrateLegacyState(this.state));
+      const tree = normalizeHierarchy(this.state.workspaces);
+      if (legacyChanged || tree.defaulted > 0 || tree.detached.length > 0) await this.flush();
     } else {
       // Seed default crew member if brand new
       const defaultCrewId = "crew-concierge";

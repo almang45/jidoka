@@ -86,6 +86,7 @@ export class ChatRunner {
     const env = buildAgentEnv({
       engine: workspace.engine,
       workspaceId: workspace.id,
+      parentId: workspace.parentId,
       socketPath: opts.socketPath,
       serverUrl: opts.serverUrl,
       cliBinDir: opts.cliBinDir,

@@ -14,6 +14,7 @@ import { ChatBusyError } from "./runtime/chatRunner.js";
 import { errorCode, errorMessage, logEvent } from "./log.js";
 import { ValidationError, parseBackend, parseEngine } from "./runtime/engines.js";
 import { discoverSkills } from "./ops/skills.js";
+import { WaitAbortedError, parseWaitMode, parseWaitTimeout } from "./hierarchy.js";
 import {
   Authenticator,
   WS_SUBPROTOCOL,
@@ -91,6 +92,10 @@ function parseNotifyLevel(value: unknown): NotificationToast["level"] {
     return value as NotificationToast["level"];
   }
   throw new ValidationError("level must be one of info, success, warning, error");
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }
 
 function sendJson(res: http.ServerResponse, status: number, data: unknown): void {
@@ -275,6 +280,7 @@ export async function startServer(options: {
           cwd: typeof body.cwd === "string" ? body.cwd : undefined,
           prompt: typeof body.prompt === "string" ? body.prompt : undefined,
           crewId: typeof body.crewId === "string" ? body.crewId : undefined,
+          parent: optionalString(body.parent),
         });
         sendJson(res, 201, ws);
         return;
@@ -722,6 +728,8 @@ export async function startServer(options: {
         const result = await handleSocketCommand(harness, cmd, req.args ?? {}, login, disconnected.signal);
         reply({ ok: true, data: result });
       } catch (err) {
+        // The client is gone, so there is nobody to reply to; the hierarchy already logged it.
+        if (err instanceof WaitAbortedError) return;
         const msg = errorMessage(err);
         logEvent("error", "control", "command_failed", { cmd, error: msg });
         reply({ ok: false, error: msg });
@@ -840,7 +848,23 @@ async function handleSocketCommand(
         backend: parseBackend(args.backend),
         cwd: typeof args.cwd === "string" ? args.cwd : undefined,
         prompt: typeof args.prompt === "string" ? args.prompt : undefined,
+        parent: optionalString(args.parent),
+        notifyParent: args.notify !== false,
+        outliveParent: args.outliveParent === true,
       });
+    case "report": {
+      const from = optionalString(args.fromWorkspace);
+      if (!from) throw new ValidationError("report must run inside a Jidoka workspace (JIDOKA_WORKSPACE is unset)");
+      return harness.hierarchy.report(from, typeof args.message === "string" ? args.message : "");
+    }
+    case "wait": {
+      const target = optionalString(args.target) ?? optionalString(args.fromWorkspace);
+      if (!target) throw new ValidationError("wait needs a <target> outside a Jidoka workspace");
+      return harness.hierarchy.waitChildren(target, parseWaitMode(args.children), {
+        timeoutMs: parseWaitTimeout(args.timeout),
+        signal,
+      });
+    }
     case "send":
       return harness.sendMessage(String(args.target || ""), String(args.text || ""), {
         fromWorkspace:

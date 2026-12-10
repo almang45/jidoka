@@ -102,7 +102,14 @@ export function isClaudeEngine(engine: AgentEngine): boolean {
 
 const API_KEY_ENV_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
 // Only what an agent needs to reach the daemon; never the API token or the full parent env.
-const SESSION_ENV_KEYS = ["PATH", "JIDOKA_WORKSPACE", "JIDOKA_SOCKET", "JIDOKA_URL", "CLAUDE_CONFIG_DIR"] as const;
+const SESSION_ENV_KEYS = [
+  "PATH",
+  "JIDOKA_WORKSPACE",
+  "JIDOKA_PARENT",
+  "JIDOKA_SOCKET",
+  "JIDOKA_URL",
+  "CLAUDE_CONFIG_DIR",
+] as const;
 
 /** Env vars agents must not inherit, so subscription CLIs never silently bill the API key. */
 export function strippedEnvVars(): string[] {
@@ -131,6 +138,8 @@ export function wrapCommandEnv(
 export function buildAgentEnv(options: {
   engine: AgentEngine;
   workspaceId: string;
+  /** Set for child agents so `jidoka report` and scripts can see who spawned them. */
+  parentId?: string | null;
   socketPath: string;
   serverUrl: string;
   cliBinDir?: string;
@@ -159,6 +168,9 @@ export function buildAgentEnv(options: {
   env.JIDOKA_WORKSPACE = options.workspaceId;
   env.JIDOKA_SOCKET = options.socketPath;
   env.JIDOKA_URL = options.serverUrl;
+  // An inherited value would point a root agent at its launcher's parent.
+  delete env.JIDOKA_PARENT;
+  if (options.parentId) env.JIDOKA_PARENT = options.parentId;
 
   const profile = claudeProfileFromEngine(options.engine);
   if (profile) {

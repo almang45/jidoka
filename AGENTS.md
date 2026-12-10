@@ -71,11 +71,16 @@ jidoka read reviewer --screen
 jidoka explain reviewer   # status + source (hook event or screen rule) + timestamp
 jidoka interrupt reviewer
 jidoka notify "Build and tests passed"
+jidoka new --name tests "Run the suite"   # inside a workspace: becomes a child (--parent X / --no-parent)
+jidoka report "Suite green"               # child -> parent, tagged [from tests]
+jidoka wait --children all --timeout 600  # daemon-side waiter; exit 124 on timeout
 jidoka crew
 jidoka job add "Fix auth bug" "Verify token refresh flow" --crew crew-concierge
 jidoka ops
 jidoka login-url   # Web UI login URL (contains the API token)
 ```
+
+Child agents additionally get `JIDOKA_PARENT`. The parent/child tree lives in `packages/daemon/src/hierarchy.ts` (`AgentHierarchy`): it validates parents (exists, no cycles, `JIDOKA_MAX_TREE_DEPTH` default 4 levels, `JIDOKA_MAX_CHILDREN` default 10), turns `workspace_updated`/`workspace_removed` events into debounced `[from <child>] status: …` notes (opt-out `--no-notify`), owns `wait --children` waiters (aborted on socket disconnect) and the cascade kill (`--outlive-parent` children re-parent to null). It never detects status itself. Persisted `parentId` is normalized on load (absent/dangling/cyclic → `null`).
 
 `JIDOKA_URL` is the HTTP API; it requires `Authorization: Bearer <token>` (token in `$JIDOKA_DATA/token`). Prefer the CLI/socket for agent coordination.
 
