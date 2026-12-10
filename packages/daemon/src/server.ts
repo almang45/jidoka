@@ -15,6 +15,7 @@ import { errorCode, errorMessage, logEvent } from "./log.js";
 import { ValidationError, parseBackend, parseEngine } from "./runtime/engines.js";
 import { discoverSkills } from "./ops/skills.js";
 import { WaitAbortedError, parseWaitMode, parseWaitTimeout } from "./hierarchy.js";
+import { normalizeLabel, parseCheckpointId } from "./git/checkpoints.js";
 import {
   Authenticator,
   WS_SUBPROTOCOL,
@@ -96,6 +97,12 @@ function parseNotifyLevel(value: unknown): NotificationToast["level"] {
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+function parseOptionalBool(value: unknown, field: string): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value === "boolean") return value;
+  throw new ValidationError(`${field} must be a boolean`);
 }
 
 function sendJson(res: http.ServerResponse, status: number, data: unknown): void {
@@ -281,6 +288,7 @@ export async function startServer(options: {
           prompt: typeof body.prompt === "string" ? body.prompt : undefined,
           crewId: typeof body.crewId === "string" ? body.crewId : undefined,
           parent: optionalString(body.parent),
+          worktree: parseOptionalBool(body.worktree, "worktree"),
         });
         sendJson(res, 201, ws);
         return;
@@ -304,8 +312,27 @@ export async function startServer(options: {
         const action = wsMatch[2];
 
         if (!action && req.method === "DELETE") {
-          await harness.removeWorkspace(id);
-          sendJson(res, 200, { ok: true });
+          sendJson(res, 200, await harness.removeWorkspace(id));
+          return;
+        }
+        if (action === "checkpoints" && req.method === "GET") {
+          sendJson(res, 200, await harness.listWorkspaceCheckpoints(id));
+          return;
+        }
+        if (action === "checkpoints" && req.method === "POST") {
+          const body = await readBody(req);
+          sendJson(res, 201, await harness.checkpointWorkspace(id, normalizeLabel(body.label, "manual")));
+          return;
+        }
+        if (action === "rollback" && req.method === "POST") {
+          const body = await readBody(req);
+          sendJson(
+            res,
+            200,
+            await harness.rollbackWorkspace(id, parseCheckpointId(body.checkpoint), {
+              force: parseOptionalBool(body.force, "force"),
+            })
+          );
           return;
         }
         if (action === "send" && req.method === "POST") {
@@ -409,6 +436,7 @@ export async function startServer(options: {
           crewId: String(body.crewId || harness.store.getState().crew[0]?.id || ""),
           cwd: typeof body.cwd === "string" ? body.cwd : undefined,
           autoStart: body.autoStart !== false,
+          worktree: parseOptionalBool(body.worktree, "worktree"),
         });
         sendJson(res, 201, job);
         return;
@@ -851,6 +879,7 @@ async function handleSocketCommand(
         parent: optionalString(args.parent),
         notifyParent: args.notify !== false,
         outliveParent: args.outliveParent === true,
+        worktree: parseOptionalBool(args.worktree, "worktree"),
       });
     case "report": {
       const from = optionalString(args.fromWorkspace);
@@ -880,8 +909,15 @@ async function handleSocketCommand(
       await harness.interruptWorkspace(String(args.target || ""));
       return { ok: true };
     case "kill":
-      await harness.removeWorkspace(String(args.target || ""));
-      return { ok: true };
+      return harness.removeWorkspace(String(args.target || ""));
+    case "checkpoint":
+      return harness.checkpointWorkspace(String(args.target || ""), normalizeLabel(args.label, "manual"));
+    case "checkpoints":
+      return harness.listWorkspaceCheckpoints(String(args.target || ""));
+    case "rollback":
+      return harness.rollbackWorkspace(String(args.target || ""), parseCheckpointId(args.checkpoint), {
+        force: parseOptionalBool(args.force, "force"),
+      });
     case "notify":
       harness.notify(
         String(args.title || "Agent Notification"),
@@ -901,6 +937,7 @@ async function handleSocketCommand(
         instructions: String(args.instructions || ""),
         crewId: String(args.crewId || harness.store.getState().crew[0]?.id || ""),
         cwd: typeof args.cwd === "string" ? args.cwd : undefined,
+        worktree: parseOptionalBool(args.worktree, "worktree"),
       });
     case "ops":
       return harness.refreshOps();

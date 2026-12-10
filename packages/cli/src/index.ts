@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import net from "node:net";
 import path from "node:path";
-import type { StatusExplanation, Workspace } from "@jidoka/shared";
+import type { Checkpoint, RollbackResult, StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
 import { resolveCliSocketPath } from "@jidoka/shared/paths";
 import { runHook } from "./hook.js";
 import { formatTreeLines, runReport, runWait } from "./hierarchyCommands.js";
@@ -81,7 +81,7 @@ function usage(): void {
 
 Usage:
   jidoka list
-  jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR]
+  jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR] [--worktree]
              [--parent TARGET | --no-parent] [--no-notify] [--outlive-parent] [prompt]
                             inside a workspace the new agent is its child unless --no-parent
   jidoka report <message>   send a message to this workspace's parent, tagged [from <name>]
@@ -94,7 +94,10 @@ Usage:
   jidoka kill <target>
   jidoka notify <message>
   jidoka crew
-  jidoka job add <title> <instructions> [--crew ID]
+  jidoka job add <title> <instructions> [--crew ID] [--worktree]
+  jidoka checkpoint <target> [label]     snapshot the workspace's files (HEAD/index/stash untouched)
+  jidoka checkpoints <target>            list checkpoints
+  jidoka rollback <target> <id> [--force]  restore files to a checkpoint (saves a pre-rollback one first)
   jidoka ops
   jidoka login-url          print the Web UI login URL (contains the API token)
   jidoka hook <event>       internal: Claude Code hook entry point (reads hook JSON on stdin)
@@ -130,6 +133,7 @@ async function main(): Promise<void> {
     let noParent = false;
     let notify = true;
     let outliveParent = false;
+    let worktree = false;
     const rest: string[] = [];
 
     for (let i = 1; i < argv.length; i++) {
@@ -143,6 +147,7 @@ async function main(): Promise<void> {
       else if (a === "--no-parent") noParent = true;
       else if (a === "--no-notify") notify = false;
       else if (a === "--outlive-parent") outliveParent = true;
+      else if (a === "--worktree") worktree = true;
       else rest.push(a);
     }
     if (parent && noParent) throw new Error("--parent and --no-parent are mutually exclusive");
@@ -159,9 +164,11 @@ async function main(): Promise<void> {
       parent,
       notify,
       outliveParent,
+      worktree,
     })) as Workspace;
     const parentNote = ws.parentId ? ` child of ${ws.parentId}` : "";
     console.log(`Created ${ws.id} (${ws.name}) [${ws.engine} / ${ws.backend}]${parentNote}`);
+    if (ws.worktree) console.log(`Worktree ${ws.worktree.path} on branch ${ws.worktree.branch}`);
     return;
   }
 
@@ -256,8 +263,45 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "kill") {
-    await callSocket("kill", { target: argv[1] });
+    const res = (await callSocket("kill", { target: argv[1] })) as WorkspaceRemovalResult;
     console.log(`Removed ${argv[1]}`);
+    if (res.warning) console.error(`warning: ${res.warning}`);
+    return;
+  }
+
+  if (cmd === "checkpoint") {
+    const target = argv[1];
+    if (!target) throw new Error("Missing <target>");
+    const label = argv.slice(2).join(" ").trim() || undefined;
+    const cp = (await callSocket("checkpoint", { target, label })) as Checkpoint;
+    console.log(`Checkpoint #${cp.id} ${cp.commit.slice(0, 10)} ${cp.label}`);
+    return;
+  }
+
+  if (cmd === "checkpoints") {
+    const target = argv[1];
+    if (!target) throw new Error("Missing <target>");
+    const list = (await callSocket("checkpoints", { target })) as Checkpoint[];
+    if (list.length === 0) {
+      console.log("No checkpoints.");
+      return;
+    }
+    for (const cp of list) {
+      console.log(`#${String(cp.id).padEnd(4)} ${new Date(cp.createdAt).toISOString()} ${cp.commit.slice(0, 10)} ${cp.label}`);
+    }
+    return;
+  }
+
+  if (cmd === "rollback") {
+    const target = argv[1];
+    const checkpoint = argv[2];
+    if (!target || !checkpoint) throw new Error("Usage: jidoka rollback <target> <checkpoint-id> [--force]");
+    const force = argv.slice(3).includes("--force");
+    const res = (await callSocket("rollback", { target, checkpoint, force })) as RollbackResult;
+    console.log(
+      `Restored checkpoint #${res.restored.id} (${res.restored.label}); deleted ${res.deletedFiles} file(s) added since. ` +
+        `Undo with: jidoka rollback ${target} ${res.preRollback.id}`
+    );
     return;
   }
 
@@ -278,14 +322,17 @@ async function main(): Promise<void> {
     const title = argv[2];
     const instructions = argv[3] || "";
     let crewId: string | undefined;
+    let worktree = false;
     for (let i = 4; i < argv.length; i++) {
       if (argv[i] === "--crew" && argv[i + 1]) crewId = argv[++i];
+      else if (argv[i] === "--worktree") worktree = true;
     }
     const job = await callSocket("job.add", {
       title,
       instructions,
       crewId,
       cwd: process.cwd(),
+      worktree,
     });
     console.log(JSON.stringify(job, null, 2));
     return;

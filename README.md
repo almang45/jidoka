@@ -23,12 +23,13 @@ Jidoka is **tmux-only**: tmux is its single terminal runtime and it does not she
   - **Structured Chat Stream** (`claude -p --output-format stream-json --verbose` with `--resume`, tool call accordions, token & cost tracking).
 - **Cmux-Style Workspace UI**: Vertical sidebar with live status dots (`working`, `blocked`, `done`, `idle`, `error`), orange notification rings, unread counters, side-by-side Split View, and keyboard shortcuts (`Alt+U` jump to urgent, `Alt+↑/↓` navigate).
 - **Crew Mode & Kanban Board**: Hire specialized AI crew members with persistent Markdown memory, dispatch sub-agent jobs, and Approve or Send Back with feedback.
+- **Git Worktrees, Checkpoints & Rollback**: Launch any workspace or crew job in its own `git worktree` (`<repo>/.jidoka/worktrees/<slug>` on branch `jidoka/<slug>`), snapshot its files on job start or on demand, and roll back with an automatic "pre-rollback" checkpoint. See [Worktrees & checkpoints](#worktrees--checkpoints).
 - **Scheduled Prompts & Skills**: 5-field cron scheduled prompts plus unified discovery of installed skills (`~/.config/skillshare/skills`, `~/.agents/skills`, `~/.gemini/config/skills`).
 - **Built-In Factory Floor Ops**:
   - **Andon Bridge**: Atomically mirrors live agent status to `~/.cache/claude-andon/sessions/jidoka-*.json` and drives the top-bar lamp.
   - **Account Guard**: Tracks 5h / 7d usage limits across auto-discovered `~/.claude-*` profiles via `session-migrate` state files.
   - **Infra Chip**: Live `kubectl` context/namespace + `gcloud` project indicator that flashes **red** on prod (`prod`/`prd`/`production`, excluding `nonprod`/`preprod`), with one-click switcher.
-  - **Ops Drawer**: Git `.claude/worktrees` board, Claude background jobs, and bots (`launchd` jobs on macOS, systemd user units on Linux).
+  - **Ops Drawer**: Git `.claude/worktrees` + Jidoka `.jidoka/worktrees` board, Claude background jobs, and bots (`launchd` jobs on macOS, systemd user units on Linux).
 - **Inter-Agent Control Socket & CLI**: Unix domain socket (mode `0600`, see [Data & socket paths](#data--socket-paths)) so every agent can spawn, message, read, and coordinate sibling agents.
 - **Parent/Child Agents**: agents spawned from inside a workspace become its children (nested in the sidebar with a status summary on the parent). Children `report` to their parent, the parent gets a tagged note when a child is blocked/done/errored/exits, `wait --children any|all` blocks daemon-side, and killing a parent kills its subtree.
 
@@ -99,6 +100,10 @@ node packages/cli/dist/index.js explain reviewer   # status, its source (hook ev
 node packages/cli/dist/index.js notify "Build & tests passed"
 node packages/cli/dist/index.js job add "Fix auth bug" "Check token refresh" --crew crew-concierge
 node packages/cli/dist/index.js ops
+node packages/cli/dist/index.js new --name fixer --worktree --cwd ~/repo   # isolated git worktree
+node packages/cli/dist/index.js checkpoint fixer "before refactor"
+node packages/cli/dist/index.js checkpoints fixer
+node packages/cli/dist/index.js rollback fixer 1            # --force to interrupt a working agent
 ```
 
 ### Agent trees
@@ -216,6 +221,26 @@ shows **Allow / Always / Deny** with the tool name and an input summary on the w
   matches on that hash; a `Bash` request without the hash is never remembered. A `PermissionRequest`
   whose hook input exceeds 1 MiB is not forwarded at all: Claude asks in the terminal. Deny returns a deny decision with a
   message, and Claude continues without running the tool.
+
+### Worktrees & checkpoints
+
+- **Worktree mode** (`jidoka new --worktree`, `job add --worktree`, the "Isolated git worktree" checkbox in
+  the launch and job dialogs): the working directory must be inside a git repo with at least one commit.
+  Jidoka runs `git worktree add -b jidoka/<slug> <repo>/.jidoka/worktrees/<slug> HEAD` (slug from the
+  workspace name; `-2`, `-3`… on collision) and starts the agent there. `.jidoka/` is added to the repo's
+  `.git/info/exclude`; tracked `.gitignore` files are never edited.
+- **Checkpoints** (`jidoka checkpoint <target> [label]`, Checkpoints button in the workspace header, and
+  automatically when a crew job starts) snapshot the work tree — tracked and untracked files, ignored files
+  excluded — through a temporary `GIT_INDEX_FILE` + `write-tree` + `commit-tree`, stored as
+  `refs/jidoka/checkpoints/<workspace-id>/<n>`. HEAD, the branch, the index and the stash are never touched.
+  Only the newest `JIDOKA_MAX_CHECKPOINTS` (default 20) per workspace are kept.
+- **Rollback** (`jidoka rollback <target> <n> [--force]`, or the UI with a confirmation dialog) refuses while
+  the agent is working unless forced (then it interrupts the agent first), saves the current state as a
+  `pre-rollback` checkpoint, deletes files added since checkpoint `n` and restores its files. HEAD and the
+  branch stay where they are; undo by rolling back to the pre-rollback checkpoint.
+- **Cleanup**: removing a workspace removes its worktree only when `git status` is clean (the `jidoka/<slug>`
+  branch is deleted too if it gained no commits). A dirty worktree and its checkpoints are kept and a warning
+  is shown. Checkpoint refs of other removed workspaces are deleted.
 
 ### Security
 

@@ -83,6 +83,8 @@ export function App() {
   const [newBackend, setNewBackend] = useState<RuntimeBackend>("tmux");
   const [newCwd, setNewCwd] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
+  const [newWorktree, setNewWorktree] = useState(false);
+  const [newError, setNewError] = useState<string | null>(null);
 
   useEffect(() => {
     if (unauthorized) return;
@@ -202,18 +204,28 @@ export function App() {
   };
 
   const handleCreateWorkspace = async () => {
-    const ws = await api.createWorkspace({
-      name: newName.trim() || undefined,
-      engine: newEngine,
-      backend: newBackend,
-      cwd: newCwd.trim() || undefined,
-      prompt: newPrompt.trim() || undefined,
-    });
+    setNewError(null);
+    let ws: Workspace;
+    try {
+      ws = await api.createWorkspace({
+        name: newName.trim() || undefined,
+        engine: newEngine,
+        backend: newBackend,
+        cwd: newCwd.trim() || undefined,
+        prompt: newPrompt.trim() || undefined,
+        worktree: newWorktree || undefined,
+      });
+    } catch (err) {
+      // e.g. "Not inside a git repository" for a worktree launch: keep the form open with the reason.
+      setNewError(err instanceof Error ? err.message : String(err));
+      return;
+    }
     setActiveId(ws.id);
     setNav("workspace");
     setShowNew(false);
     setNewName("");
     setNewPrompt("");
+    setNewWorktree(false);
   };
 
   const activeWs = workspaces.find((w) => w.id === activeId) ?? workspaces[0] ?? null;
@@ -531,6 +543,23 @@ export function App() {
               rows={2}
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             />
+            <label className="flex items-start gap-2 text-slate-300">
+              <input
+                type="checkbox"
+                checked={newWorktree}
+                onChange={(e) => setNewWorktree(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                Isolated git worktree
+                <span className="block text-[10px] text-slate-500">
+                  New branch jidoka/&lt;name&gt; from HEAD under &lt;repo&gt;/.jidoka/worktrees (working directory must be in a git repo)
+                </span>
+              </span>
+            </label>
+            {newError && (
+              <div className="rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-rose-300">{newError}</div>
+            )}
             <button
               onClick={handleCreateWorkspace}
               className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-500"

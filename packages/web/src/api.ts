@@ -1,14 +1,17 @@
 import type {
   AgentEngine,
   ApprovalDecision,
+  Checkpoint,
   CrewJob,
   CrewMember,
   OpsSnapshot,
+  RollbackResult,
   RuntimeBackend,
   ScheduledPrompt,
   SkillEntry,
   StatusExplanation,
   Workspace,
+  WorkspaceRemovalResult,
 } from "@jidoka/shared";
 import { UnauthorizedError, authHeaders, markAuthorized, markUnauthorized } from "./auth";
 
@@ -60,6 +63,7 @@ export const api = {
     cwd?: string;
     prompt?: string;
     crewId?: string;
+    worktree?: boolean;
   }) =>
     req<Workspace>("/api/workspaces", {
       method: "POST",
@@ -67,8 +71,23 @@ export const api = {
     }),
 
   deleteWorkspace: (id: string) =>
-    req<{ ok: boolean }>(`/api/workspaces/${encodeURIComponent(id)}`, {
+    req<WorkspaceRemovalResult>(`/api/workspaces/${encodeURIComponent(id)}`, {
       method: "DELETE",
+    }),
+
+  listCheckpoints: (id: string) =>
+    req<Checkpoint[]>(`/api/workspaces/${encodeURIComponent(id)}/checkpoints`),
+
+  createCheckpoint: (id: string, label?: string) =>
+    req<Checkpoint>(`/api/workspaces/${encodeURIComponent(id)}/checkpoints`, {
+      method: "POST",
+      body: JSON.stringify({ label }),
+    }),
+
+  rollback: (id: string, checkpoint: number, force = false) =>
+    req<RollbackResult>(`/api/workspaces/${encodeURIComponent(id)}/rollback`, {
+      method: "POST",
+      body: JSON.stringify({ checkpoint, force }),
     }),
 
   sendMessage: (id: string, text: string) =>
@@ -131,6 +150,7 @@ export const api = {
     instructions: string;
     crewId: string;
     cwd?: string;
+    worktree?: boolean;
   }) =>
     req<CrewJob>("/api/jobs", {
       method: "POST",

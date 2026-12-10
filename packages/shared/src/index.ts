@@ -51,6 +51,8 @@ export interface Workspace {
   notifyParent?: boolean;
   /** true keeps this child alive (re-parented to null) when its parent is killed. */
   outliveParent?: boolean;
+  /** Set when the agent runs in its own Jidoka-managed git worktree. */
+  worktree?: WorkspaceWorktree;
   createdAt: number;
   updatedAt: number;
   usage: TokenUsage;
@@ -95,6 +97,8 @@ export interface CrewJob {
   workspaceId?: string;
   feedback?: string;
   resultSummary?: string;
+  /** Run the job in its own git worktree (see WorkspaceWorktree). */
+  worktree?: boolean;
   createdAt: number;
   updatedAt: number;
   usage: TokenUsage;
@@ -172,6 +176,8 @@ export interface WorktreeItem {
   behind: number;
   upstream: boolean;
   isMain: boolean;
+  /** Created by Jidoka under <repo>/.jidoka/worktrees. */
+  jidoka?: boolean;
   pr?: {
     number: number;
     state: string;
@@ -315,4 +321,40 @@ export interface ReportResult {
   parentId: string;
   /** true when the parent was mid-turn and the report will be delivered when it is free. */
   queued: boolean;
+}
+
+// ---- Step 4: per-workspace git worktrees, checkpoints and rollback ----
+
+export interface WorkspaceWorktree {
+  /** Top level of the checkout the worktree was branched from. */
+  repoRoot: string;
+  /** <repoRoot>/.jidoka/worktrees/<slug> */
+  path: string;
+  /** jidoka/<slug> */
+  branch: string;
+  /** HEAD commit the branch started from. */
+  baseCommit: string;
+}
+
+/** A snapshot of a workspace's files stored under refs/jidoka/checkpoints/<workspaceId>/<id>. */
+export interface Checkpoint {
+  id: number;
+  ref: string;
+  commit: string;
+  tree: string;
+  label: string;
+  createdAt: number;
+}
+
+export interface RollbackResult {
+  restored: Checkpoint;
+  /** Snapshot of the state just before the rollback, so the rollback itself can be undone. */
+  preRollback: Checkpoint;
+  deletedFiles: number;
+}
+
+export interface WorkspaceRemovalResult {
+  ok: true;
+  /** Set when cleanup left something behind (e.g. a dirty worktree that was kept). */
+  warning?: string;
 }

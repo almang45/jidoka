@@ -38,6 +38,8 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
   // Job form
   const [jobTitle, setJobTitle] = useState("");
   const [jobInstructions, setJobInstructions] = useState("");
+  const [jobWorktree, setJobWorktree] = useState(false);
+  const [jobFormError, setJobFormError] = useState<string | null>(null);
   const [jobCrewId, setJobCrewId] = useState(crew[0]?.id ?? "");
 
   // Feedback state
@@ -106,13 +108,22 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
 
   const handleAddJob = async () => {
     if (!jobTitle.trim() || !(jobCrewId || crew[0]?.id)) return;
-    await api.addJob({
-      title: jobTitle.trim(),
-      instructions: jobInstructions.trim(),
-      crewId: jobCrewId || crew[0].id,
-    });
+    setJobFormError(null);
+    try {
+      await api.addJob({
+        title: jobTitle.trim(),
+        instructions: jobInstructions.trim(),
+        crewId: jobCrewId || crew[0].id,
+        worktree: jobWorktree || undefined,
+      });
+    } catch (err) {
+      // The job is still recorded (as failed); show why it could not start.
+      setJobFormError(err instanceof Error ? err.message : String(err));
+      return;
+    }
     setJobTitle("");
     setJobInstructions("");
+    setJobWorktree(false);
     setShowNewJob(false);
   };
 
@@ -380,6 +391,23 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
                 </option>
               ))}
             </select>
+            <label className="flex items-start gap-2 text-slate-300">
+              <input
+                type="checkbox"
+                checked={jobWorktree}
+                onChange={(e) => setJobWorktree(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                Run in its own git worktree
+                <span className="block text-[10px] text-slate-500">
+                  Branch jidoka/&lt;job&gt; from HEAD of the crew member&apos;s repo; a checkpoint is taken at start
+                </span>
+              </span>
+            </label>
+            {jobFormError && (
+              <div className="rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-rose-300">{jobFormError}</div>
+            )}
             <button
               onClick={handleAddJob}
               className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-500"

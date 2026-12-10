@@ -74,7 +74,8 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
           <>
             {(ops?.worktrees ?? []).length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-800 p-4 text-center text-slate-500">
-                No <code className="text-slate-300">.claude/worktrees</code> repos discovered under your workspace roots.
+                No <code className="text-slate-300">.claude/worktrees</code> or{" "}
+                <code className="text-slate-300">.jidoka/worktrees</code> repos discovered under your workspace roots.
               </div>
             ) : (
               ops!.worktrees.map((repo) => (
@@ -94,8 +95,13 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
                     {repo.worktrees.map((w) => (
                       <div key={w.path} className="px-3 py-2 flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-mono text-[11px] text-slate-200 truncate">
+                          <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-200 truncate">
                             {w.branch || w.head}
+                            {w.jidoka && (
+                              <span className="rounded bg-emerald-500/15 px-1 text-[9px] uppercase text-emerald-300">
+                                jidoka
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10px] text-slate-500">
                             {w.dirty > 0 ? `${w.dirty} changed` : "clean"}
