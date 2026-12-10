@@ -239,8 +239,8 @@ export class SystemdUserBotSource implements BotSource {
 class UnsupportedBotSource implements BotSource {
   constructor(private readonly platform: string) {}
 
-  async list(): Promise<BotListing> {
-    return { bots: [], unavailableReason: `Bot discovery is not supported on ${this.platform}` };
+  list(): Promise<BotListing> {
+    return Promise.resolve({ bots: [], unavailableReason: `Bot discovery is not supported on ${this.platform}` });
   }
 }
 

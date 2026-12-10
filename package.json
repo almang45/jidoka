@@ -10,9 +10,21 @@
     "start": "node packages/daemon/dist/index.js",
     "typecheck": "pnpm -r typecheck",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "lint": "pnpm --filter @jidoka/shared build && eslint .",
+    "lint:fix": "pnpm --filter @jidoka/shared build && eslint . --fix",
+    "test": "pnpm -r --if-present test"
   },
   "engines": {
     "node": ">=20.0.0"
+  },
+  "packageManager": "pnpm@10.29.3",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.75.0"
   }
 }
