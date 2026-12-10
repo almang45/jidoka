@@ -6,12 +6,26 @@ const PATCH_KEYS = ["name", "cron", "prompt", "engine", "deliver", "notifyOn"] a
 
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+interface Overlay {
+  /** The request that owns this overlay; a stale response must not touch a newer one. */
+  seq: number;
+  patch: Partial<ScheduledPrompt>;
+  /** Holds the server's normalized values; any later push is at least as new, so it supersedes them. */
+  confirmed: boolean;
+}
+
+const matchesLive = (live: ScheduledPrompt, patch: Partial<ScheduledPrompt>): boolean =>
+  Object.entries(patch).every(([k, v]) => sameValue(live[k as keyof ScheduledPrompt], v));
+
+let requestSeq = 0;
+
 /**
  * Optimistic schedule edits: the patch shows immediately, is replaced by the server's normalized
- * values on success, rolled back on failure, and dropped once the pushed schedule list agrees.
+ * values on success, rolled back on failure, and dropped once a pushed schedule list carries the
+ * echo (or anything newer), so it can never mask a later change.
  */
 export function useScheduleEdits(schedules: ScheduledPrompt[]) {
-  const [overlays, setOverlays] = useState<Record<string, Partial<ScheduledPrompt>>>({});
+  const [overlays, setOverlays] = useState<Record<string, Overlay>>({});
 
   const [seenSchedules, setSeenSchedules] = useState(schedules);
   // Prune during render when the pushed list changes (React's "adjust state on prop change" pattern).
@@ -19,25 +33,31 @@ export function useScheduleEdits(schedules: ScheduledPrompt[]) {
     setSeenSchedules(schedules);
     const pending = Object.entries(overlays).filter(([id, overlay]) => {
       const live = schedules.find((s) => s.id === id);
-      return live && !Object.entries(overlay).every(([k, v]) => sameValue(live[k as keyof ScheduledPrompt], v));
+      return live && !overlay.confirmed && !matchesLive(live, overlay.patch);
     });
     if (pending.length !== Object.keys(overlays).length) setOverlays(Object.fromEntries(pending));
   }
 
   const view = useMemo(
-    () => schedules.map((s) => (overlays[s.id] ? { ...s, ...overlays[s.id] } : s)),
+    () => schedules.map((s) => (overlays[s.id] ? { ...s, ...overlays[s.id].patch } : s)),
     [schedules, overlays]
   );
 
   const submit = useCallback(async (id: string, patch: SchedulePatch): Promise<void> => {
-    setOverlays((cur) => ({ ...cur, [id]: { ...cur[id], ...patch } }));
+    requestSeq += 1;
+    const seq = requestSeq;
+    setOverlays((cur) => ({ ...cur, [id]: { seq, patch: { ...cur[id]?.patch, ...patch }, confirmed: false } }));
+    const owned = (cur: Record<string, Overlay>): boolean => cur[id]?.seq === seq;
+    const without = (cur: Record<string, Overlay>): Record<string, Overlay> =>
+      Object.fromEntries(Object.entries(cur).filter(([key]) => key !== id));
     try {
       const saved = await api.updateSchedule(id, patch);
       const confirmed: Partial<ScheduledPrompt> = {};
       for (const key of PATCH_KEYS) if (key in patch) Object.assign(confirmed, { [key]: saved[key] });
-      setOverlays((cur) => ({ ...cur, [id]: confirmed }));
+      // Already pruned by the push echo, or superseded by a newer edit: leave it alone.
+      setOverlays((cur) => (owned(cur) ? { ...cur, [id]: { seq, patch: confirmed, confirmed: true } } : cur));
     } catch (err) {
-      setOverlays((cur) => Object.fromEntries(Object.entries(cur).filter(([key]) => key !== id)));
+      setOverlays((cur) => (owned(cur) ? without(cur) : cur));
       throw err;
     }
   }, []);
