@@ -59,6 +59,7 @@ Usage:
   jidoka crew
   jidoka job add <title> <instructions> [--crew ID]
   jidoka ops
+  jidoka login-url          print the Web UI login URL (contains the API token)
 `);
 }
 
@@ -193,6 +194,12 @@ async function main(): Promise<void> {
       cwd: process.cwd(),
     });
     console.log(JSON.stringify(job, null, 2));
+    return;
+  }
+
+  if (cmd === "login-url") {
+    const { url } = (await callSocket("login-url")) as { url: string };
+    console.log(url);
     return;
   }
 

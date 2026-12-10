@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import { assertValidToken } from "./auth.js";
 import type {
   CrewJob,
   CrewMember,
@@ -46,13 +47,7 @@ export class DataStore {
     await fs.mkdir(this.dataDir, { recursive: true });
     await fs.mkdir(this.memoryDir, { recursive: true });
 
-    const tokenFile = path.join(this.dataDir, "token");
-    try {
-      this.token = (await fs.readFile(tokenFile, "utf8")).trim();
-    } catch {
-      this.token = crypto.randomBytes(24).toString("hex");
-      await fs.writeFile(tokenFile, `${this.token}\n`, { mode: 0o600 });
-    }
+    this.token = await this.loadToken();
 
     const stateFile = path.join(this.dataDir, "state.json");
     try {
@@ -95,6 +90,30 @@ export class DataStore {
       ];
       await this.flush();
     }
+  }
+
+  /** JIDOKA_TOKEN wins so a supervisor (e.g. the desktop shell) can pin the secret without touching disk. */
+  private async loadToken(): Promise<string> {
+    const override = process.env.JIDOKA_TOKEN?.trim();
+    if (override) {
+      assertValidToken(override, "JIDOKA_TOKEN");
+      return override;
+    }
+
+    const tokenFile = path.join(this.dataDir, "token");
+    try {
+      const existing = (await fs.readFile(tokenFile, "utf8")).trim();
+      assertValidToken(existing, `Token file ${tokenFile}`);
+      if (process.platform !== "win32") await fs.chmod(tokenFile, 0o600);
+      return existing;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+
+    const generated = crypto.randomBytes(32).toString("hex");
+    // "wx" fails instead of clobbering a token another daemon instance just wrote.
+    await fs.writeFile(tokenFile, `${generated}\n`, { mode: 0o600, flag: "wx" });
+    return generated;
   }
 
   getToken(): string {
