@@ -6,7 +6,9 @@ import type { Workspace } from "@jidoka/shared";
 
 const SOCKET_PATH =
   process.env.JIDOKA_SOCKET ||
-  path.join(os.homedir(), ".local", "share", "jidoka", "jidoka.sock");
+  (process.platform === "win32"
+    ? "\\\\.\\pipe\\jidoka"
+    : path.join(os.homedir(), ".local", "share", "jidoka", "jidoka.sock"));
 
 function callSocket(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
   return new Promise((resolve, reject) => {

@@ -15,6 +15,14 @@ export interface ToolAvailability {
 }
 
 export async function whichBin(name: string): Promise<string | null> {
+  if (process.platform === "win32") {
+    try {
+      const { stdout } = await execFileAsync("where.exe", [name]);
+      return stdout.trim().split(/\r?\n/)[0] || null;
+    } catch {
+      return null;
+    }
+  }
   const extraPaths = [
     path.join(os.homedir(), ".local", "bin"),
     "/opt/homebrew/bin",
@@ -121,7 +129,11 @@ export function engineCommand(engine: AgentEngine): string[] {
       return ["hermes"];
     case "shell":
     default:
-      return [process.env.SHELL || "/bin/zsh"];
+      return [
+        process.platform === "win32"
+          ? process.env.COMSPEC || "powershell.exe"
+          : process.env.SHELL || "/bin/zsh",
+      ];
   }
 }
 

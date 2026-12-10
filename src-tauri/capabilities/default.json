@@ -1,0 +1,22 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capabilities for Jidoka desktop window",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "notification:default",
+    "process:default",
+    "updater:default",
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [
+        {
+          "name": "binaries/jidoka-daemon",
+          "sidecar": true,
+          "args": true
+        }
+      ]
+    }
+  ]
+}

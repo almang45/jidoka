@@ -40,6 +40,21 @@ pnpm start
 
 Open **http://127.0.0.1:3210** (or bind to your Tailscale address with `--bind 100.x.y.z:3210`).
 
+## Native Desktop Apps (macOS, Windows, Linux — Tauri v2)
+
+Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the compiled daemon as a sidecar, adds a native system tray, OS notifications, and GitHub Releases auto-updating (`latest.json`):
+
+- **Automated Multi-OS Releases**: Push a version tag (`git tag v0.1.0 && git push origin v0.1.0`) or trigger **Actions → Release Multi-OS Desktop Apps (Tauri v2)** to build:
+  - **macOS**: `.dmg` & `.app` (Apple Silicon)
+  - **Windows**: `.msi` & `.exe` (NSIS)
+  - **Linux**: `.AppImage` & `.deb`
+- **Local Desktop Dev** (requires Rust + Bun + Tauri CLI):
+  ```bash
+  pnpm build
+  bun build --compile packages/daemon/dist/index.js --outfile src-tauri/binaries/jidoka-daemon-$(rustc -vV | awk '/host:/{print $2}')
+  pnpm tauri:dev
+  ```
+
 ## Inter-Agent CLI
 
 ```bash

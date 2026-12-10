@@ -3,7 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import type { Workspace } from "@jidoka/shared";
 import { Columns2, Rows2, Square, Terminal as TerminalIcon, Trash2 } from "lucide-react";
-import { api } from "../api";
+import { api, getWsBase } from "../api";
 
 interface Props {
   workspace: Workspace;
@@ -42,9 +42,8 @@ export function TerminalPane({ workspace, onDelete }: Props) {
     term.open(el);
     fit.fit();
 
-    const proto = window.location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(
-      `${proto}://${window.location.host}/ws/terminal/${encodeURIComponent(workspace.id)}`
+      `${getWsBase()}/ws/terminal/${encodeURIComponent(workspace.id)}`
     );
 
     ws.onopen = () => {

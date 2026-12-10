@@ -30,11 +30,15 @@ export class DataStore {
   private saveTimer: NodeJS.Timeout | null = null;
 
   constructor(dataDir?: string) {
-    this.dataDir =
-      dataDir ||
-      process.env.JIDOKA_DATA ||
-      path.join(os.homedir(), ".local", "share", "jidoka");
-    this.socketPath = path.join(this.dataDir, "jidoka.sock");
+    const defaultBase =
+      process.platform === "win32"
+        ? path.join(process.env.APPDATA || os.homedir(), "jidoka")
+        : path.join(os.homedir(), ".local", "share", "jidoka");
+    this.dataDir = dataDir || process.env.JIDOKA_DATA || defaultBase;
+    this.socketPath =
+      process.platform === "win32"
+        ? "\\\\.\\pipe\\jidoka"
+        : path.join(this.dataDir, "jidoka.sock");
     this.memoryDir = path.join(this.dataDir, "memory");
   }
 

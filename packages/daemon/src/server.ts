@@ -416,8 +416,10 @@ export async function startServer(options: {
     socket.destroy();
   });
 
-  // ---- Unix Domain Control Socket (for jidoka CLI & inter-agent control) ----
-  await fs.unlink(harness.store.socketPath).catch(() => {});
+  // ---- Control Socket (Unix socket on macOS/Linux, Named Pipe on Windows) ----
+  if (process.platform !== "win32") {
+    await fs.unlink(harness.store.socketPath).catch(() => {});
+  }
   const unixServer = net.createServer((conn) => {
     let buf = "";
     conn.on("data", async (chunk) => {
@@ -443,7 +445,9 @@ export async function startServer(options: {
 
   await new Promise<void>((resolve) => {
     unixServer.listen(harness.store.socketPath, async () => {
-      await fs.chmod(harness.store.socketPath, 0o600).catch(() => {});
+      if (process.platform !== "win32") {
+        await fs.chmod(harness.store.socketPath, 0o600).catch(() => {});
+      }
       resolve();
     });
   });

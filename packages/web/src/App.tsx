@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, getWsBase } from "./api";
 import { TopOpsBar } from "./components/TopOpsBar";
 import { TerminalPane } from "./components/TerminalPane";
 import { ChatPane } from "./components/ChatPane";
@@ -66,8 +66,7 @@ export function App() {
     let retryTimer: number | null = null;
 
     const connect = () => {
-      const proto = window.location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${proto}://${window.location.host}/ws/events`);
+      ws = new WebSocket(`${getWsBase()}/ws/events`);
       ws.onmessage = (evt) => {
         const msg = JSON.parse(evt.data as string) as ServerEvent;
         if (msg.type === "snapshot") {

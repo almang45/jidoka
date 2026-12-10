@@ -9,8 +9,23 @@ import type {
   Workspace,
 } from "@jidoka/shared";
 
+export function getApiBase(): string {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    return "http://127.0.0.1:3210";
+  }
+  return "";
+}
+
+export function getWsBase(): string {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    return "ws://127.0.0.1:3210";
+  }
+  const proto = window.location.protocol === "https:" ? "wss" : "ws";
+  return `${proto}://${window.location.host}`;
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(`${getApiBase()}${url}`, {
     headers: { "Content-Type": "application/json" },
     ...init,
   });

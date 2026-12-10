@@ -19,6 +19,8 @@ This file documents the architecture, build commands, conventions, and inter-age
 ```
 jidoka/
 ├── assets/logo.png              # 512x512 app icon / logo
+├── .github/workflows/           # CI (build/typecheck) & Tauri v2 multi-OS release matrix
+├── src-tauri/                   # Tauri v2 native desktop shell (macOS, Windows, Linux) + tray + updater
 ├── packages/
 │   ├── shared/                  # @jidoka/shared — TypeScript protocol & domain types
 │   ├── daemon/                  # @jidoka/daemon — HTTP/WS server, Unix control socket, runtimes, ops, crew, scheduler
