@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { whichBin } from "./engines.js";
+import { strippedEnvVars, whichBin, wrapCommandEnv } from "./engines.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -27,10 +27,11 @@ export class HerdrBackend {
     return Boolean(await this.bin());
   }
 
-  private async run(args: string[]): Promise<string> {
+  private async run(args: string[], env?: Record<string, string>): Promise<string> {
     const hc = await this.bin();
     if (!hc) throw new Error("herdr-core (hc) is not installed");
     const { stdout } = await execFileAsync(hc, args, {
+      env: env ?? process.env,
       timeout: 15000,
       maxBuffer: 4 * 1024 * 1024,
     });
@@ -64,13 +65,19 @@ export class HerdrBackend {
     command: string[];
     cwd: string;
     name?: string;
+    /** Full agent env; also re-applied on the command since the herdr server may spawn it. */
+    env?: Record<string, string>;
+    sessionEnv?: Record<string, string>;
   }): Promise<string> {
     const args = ["run", "--bg", "--cwd", options.cwd];
     if (options.name) {
       args.push("--label", `name=${options.name}`);
     }
-    args.push("--", ...options.command);
-    const out = await this.run(args);
+    args.push(
+      "--",
+      ...wrapCommandEnv(options.command, { unset: strippedEnvVars(), set: options.sessionEnv })
+    );
+    const out = await this.run(args, options.env);
     return out.trim().split(/\s+/)[0] || out.trim();
   }
 

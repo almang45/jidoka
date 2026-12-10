@@ -19,7 +19,11 @@ import { DataStore } from "./store.js";
 import { TmuxBackend } from "./runtime/tmux.js";
 import { HerdrBackend } from "./runtime/herdr.js";
 import { ChatRunner } from "./runtime/chatRunner.js";
-import { engineCommand } from "./runtime/engines.js";
+import {
+  buildAgentEnv,
+  engineCommand,
+  sessionEnv,
+} from "./runtime/engines.js";
 import { OpsManager } from "./ops/index.js";
 import { nextCronRun, PromptScheduler } from "./scheduler.js";
 
@@ -259,20 +263,33 @@ export class JidokaHarness {
       messages: [],
     };
 
-    if (backend === "tmux") {
+    const agentEnv =
+      backend === "chat"
+        ? null
+        : buildAgentEnv({
+            engine: opts.engine,
+            workspaceId: id,
+            socketPath: this.store.socketPath,
+            serverUrl: this.serverUrl,
+          });
+
+    if (backend === "tmux" && agentEnv) {
       const sessionName = `jd-${id.slice(-6)}`;
       await this.tmux.createSession({
         sessionName,
         cwd,
         command: engineCommand(opts.engine),
+        sessionEnv: sessionEnv(agentEnv),
       });
       ws.externalRef = sessionName;
       ws.activity = `tmux · ${opts.engine}`;
-    } else if (backend === "herdr") {
+    } else if (backend === "herdr" && agentEnv) {
       const addr = await this.herdr.spawn({
         command: engineCommand(opts.engine),
         cwd,
         name,
+        env: agentEnv,
+        sessionEnv: sessionEnv(agentEnv),
       });
       ws.externalRef = addr;
       ws.activity = `herdr · ${addr}`;

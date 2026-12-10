@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { whichBin } from "./engines.js";
+import { strippedEnvVars, whichBin, wrapCommandEnv } from "./engines.js";
+import { errorMessage, logEvent } from "../log.js";
 
 const execFileAsync = promisify(execFile);
 const TMUX_SOCKET = process.env.JIDOKA_TMUX_SOCKET || "jidoka";
@@ -14,6 +15,12 @@ export interface TmuxSessionInfo {
   currentCommand: string;
 }
 
+function clientEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of strippedEnvVars()) delete env[key];
+  return env;
+}
+
 export class TmuxBackend {
   private binPath: string | null = null;
 
@@ -24,13 +31,22 @@ export class TmuxBackend {
     return this.binPath;
   }
 
-  private async run(args: string[], env?: Record<string, string>): Promise<string> {
+  private async run(args: string[]): Promise<string> {
     const tmux = await this.bin();
     const { stdout } = await execFileAsync(tmux, ["-L", TMUX_SOCKET, ...args], {
-      env: env ?? process.env,
+      // The first command starts the jidoka tmux server, whose global env every pane inherits.
+      env: clientEnv(),
       maxBuffer: 4 * 1024 * 1024,
     });
     return stdout;
+  }
+
+  private async runBestEffort(args: string[]): Promise<void> {
+    try {
+      await this.run(args);
+    } catch (err) {
+      logEvent("warn", "tmux", "command_failed", { command: args[0], error: errorMessage(err) });
+    }
   }
 
   async isAvailable(): Promise<boolean> {
@@ -41,22 +57,25 @@ export class TmuxBackend {
     sessionName: string;
     cwd: string;
     command: string[];
-    env?: Record<string, string>;
+    /** Set on the session (tmux -e) so the first process and later splits see it. */
+    sessionEnv?: Record<string, string>;
   }): Promise<void> {
-    const args = [
-      "new-session",
-      "-d",
-      "-s",
-      options.sessionName,
-      "-c",
-      options.cwd,
-      ...options.command,
-    ];
-    await this.run(args, options.env);
+    const unset = strippedEnvVars();
+    const args = ["new-session", "-d", "-s", options.sessionName, "-c", options.cwd];
+    for (const [key, value] of Object.entries(options.sessionEnv ?? {})) {
+      args.push("-e", `${key}=${value}`);
+    }
+    // An already-running tmux server may hold the API key in its global env; env -u strips it.
+    args.push(...wrapCommandEnv(options.command, { unset }));
+    await this.run(args);
+    // -r removes the vars for panes created later (split-window) as well.
+    for (const key of unset) {
+      await this.runBestEffort(["set-environment", "-t", options.sessionName, "-r", key]);
+    }
     // Keep scrollback generous and mouse enabled for xterm.js
-    await this.run(["set-option", "-t", options.sessionName, "history-limit", "20000"]).catch(() => {});
-    await this.run(["set-option", "-t", options.sessionName, "mouse", "on"]).catch(() => {});
-    await this.run(["set-option", "-t", options.sessionName, "status", "off"]).catch(() => {});
+    await this.runBestEffort(["set-option", "-t", options.sessionName, "history-limit", "20000"]);
+    await this.runBestEffort(["set-option", "-t", options.sessionName, "mouse", "on"]);
+    await this.runBestEffort(["set-option", "-t", options.sessionName, "status", "off"]);
   }
 
   async splitPane(sessionName: string, direction: "h" | "v", cwd?: string): Promise<void> {
