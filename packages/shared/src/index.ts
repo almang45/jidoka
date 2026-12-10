@@ -196,6 +196,7 @@ export interface BgJobItem {
   created: number;
 }
 
+/** A launchd job (macOS) or systemd user unit (Linux) matching the configured bot prefixes. */
 export interface LaunchdBotItem {
   label: string;
   name: string;
@@ -215,6 +216,8 @@ export interface OpsSnapshot {
   andon: AndonState;
   bgJobs: BgJobItem[];
   bots: LaunchdBotItem[];
+  /** Why bots cannot be listed on this host (unsupported platform, no systemd user manager, ...). */
+  botsUnavailableReason?: string | null;
   worktrees: WorktreeRepo[];
   tools: {
     tmux: boolean;

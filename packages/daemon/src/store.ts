@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import { resolveJidokaPaths } from "@jidoka/shared/paths";
 import { assertValidToken } from "./auth.js";
 import type {
   CrewJob,
@@ -20,6 +21,7 @@ export interface PersistedState {
 export class DataStore {
   readonly dataDir: string;
   readonly socketPath: string;
+  readonly privateSocketDir: string | null;
   readonly memoryDir: string;
   private state: PersistedState = {
     workspaces: [],
@@ -31,15 +33,10 @@ export class DataStore {
   private saveTimer: NodeJS.Timeout | null = null;
 
   constructor(dataDir?: string) {
-    const defaultBase =
-      process.platform === "win32"
-        ? path.join(process.env.APPDATA || os.homedir(), "jidoka")
-        : path.join(os.homedir(), ".local", "share", "jidoka");
-    this.dataDir = dataDir || process.env.JIDOKA_DATA || defaultBase;
-    this.socketPath =
-      process.platform === "win32"
-        ? "\\\\.\\pipe\\jidoka"
-        : path.join(this.dataDir, "jidoka.sock");
+    const paths = resolveJidokaPaths(dataDir);
+    this.dataDir = paths.dataDir;
+    this.socketPath = paths.socketPath;
+    this.privateSocketDir = paths.privateSocketDir;
     this.memoryDir = path.join(this.dataDir, "memory");
   }
 
@@ -104,7 +101,7 @@ export class DataStore {
     try {
       const existing = (await fs.readFile(tokenFile, "utf8")).trim();
       assertValidToken(existing, `Token file ${tokenFile}`);
-      if (process.platform !== "win32") await fs.chmod(tokenFile, 0o600);
+      await fs.chmod(tokenFile, 0o600);
       return existing;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;

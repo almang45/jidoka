@@ -60,13 +60,14 @@ export function TerminalPane({ workspace, onDelete }: Props) {
           data?: string;
           code?: number;
           signal?: string;
+          reason?: string;
           message?: string;
         };
         if (msg.type === "output" && msg.data) {
           term.write(msg.data);
         } else if (msg.type === "exit") {
-          const how = msg.signal ? `signal ${msg.signal}` : `code ${msg.code ?? 0}`;
-          term.writeln(`\r\n\x1b[90m[process exited with ${how}]\x1b[0m`);
+          const how = msg.reason ?? (msg.signal ? `exited with signal ${msg.signal}` : `exited with code ${msg.code ?? 0}`);
+          term.writeln(`\r\n\x1b[90m[${how}]\x1b[0m`);
         } else if (msg.type === "error") {
           term.writeln(`\r\n\x1b[31m[terminal error: ${msg.message ?? "unknown"}]\x1b[0m`);
         }
@@ -113,14 +114,14 @@ export function TerminalPane({ workspace, onDelete }: Props) {
             <>
               <button
                 onClick={() => api.splitTmux(workspace.id, "h")}
-                title="Split tmux horizontally"
+                title="Split tmux horizontally (the view follows the focused pane)"
                 className="flex items-center gap-1 rounded border border-slate-700/80 bg-slate-800/70 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
               >
                 <Columns2 className="h-3 w-3" /> Split H
               </button>
               <button
                 onClick={() => api.splitTmux(workspace.id, "v")}
-                title="Split tmux vertically"
+                title="Split tmux vertically (the view follows the focused pane)"
                 className="flex items-center gap-1 rounded border border-slate-700/80 bg-slate-800/70 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
               >
                 <Rows2 className="h-3 w-3" /> Split V

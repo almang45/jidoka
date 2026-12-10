@@ -11,8 +11,10 @@ This file documents the architecture, build commands, conventions, and inter-age
 - **Hermes Agent** (`hermes` + cron scheduled prompts + persistent memory + skills index)
 - **Herdr Core (`hc`)** (live terminal discovery & attachment)
 - **Tmux** (`tmux -L jidoka` persistent sessions & split panes)
-- **Cmux-style UI** (vertical status sidebar, orange notification rings, side-by-side split view, interactive `xterm.js` over WebSocket PTY)
-- **Ops Telemetry** (Account Guard 5h/7d usage, Infra Chip for `kubectl`/`gcloud` with prod guard, Andon Bridge to `~/.cache/claude-andon/sessions/`, Worktree Board, Background Jobs, Launchd Bots)
+- **Cmux-style UI** (vertical status sidebar, orange notification rings, side-by-side split view, interactive `xterm.js` streamed from tmux control mode over WebSocket)
+- **Ops Telemetry** (Account Guard 5h/7d usage, Infra Chip for `kubectl`/`gcloud` with prod guard, Andon Bridge to `~/.cache/claude-andon/sessions/`, Worktree Board, Background Jobs, Bots via launchd on macOS / systemd user units on Linux)
+
+Supported platforms: **macOS and Linux only** (Windows is permanently out of scope). Requires **tmux >= 3.2**.
 
 ## Repository Structure
 
@@ -20,18 +22,18 @@ This file documents the architecture, build commands, conventions, and inter-age
 jidoka/
 ├── assets/logo.png              # 512x512 app icon / logo
 ├── .github/workflows/           # CI (build/typecheck) & Tauri v2 multi-OS release matrix
-├── src-tauri/                   # Tauri v2 native desktop shell (macOS, Windows, Linux) + tray + updater
+├── src-tauri/                   # Tauri v2 native desktop shell (macOS, Linux) + tray + updater
 ├── packages/
 │   ├── shared/                  # @jidoka/shared — TypeScript protocol & domain types
 │   ├── daemon/                  # @jidoka/daemon — HTTP/WS server, Unix control socket, runtimes, ops, crew, scheduler
 │   │   └── src/
-│   │       ├── runtime/         # engines.ts, tmux.ts, herdr.ts, ptyBridge.ts, chatRunner.ts
-│   │       ├── ops/             # index.ts (Account Guard, Infra, Andon, Worktrees, BgJobs, Bots), skills.ts
+│   │       ├── runtime/         # engines.ts, tmux.ts, tmuxControl.ts + controlProtocol.ts, herdr.ts, chatRunner.ts
+│   │       ├── ops/             # index.ts (Account Guard, Infra, Andon, Worktrees, BgJobs), bots.ts (launchd/systemd), skills.ts
 │   │       ├── harness.ts       # Core state machine & event emitter
 │   │       ├── scheduler.ts     # 5-field cron prompt scheduler
 │   │       ├── server.ts        # REST API, static web app, /ws/events, /ws/terminal/:id, Unix socket
-│   │       └── store.ts         # Persistent JSON state & memory files (~/.local/share/jidoka)
-│   ├── cli/                     # @jidoka/cli — `jidoka` CLI client talking over ~/.local/share/jidoka/jidoka.sock
+│   │       └── store.ts         # Persistent JSON state & memory files (data dir, see README)
+│   ├── cli/                     # @jidoka/cli — `jidoka` CLI client talking over the Unix control socket
 │   └── web/                     # @jidoka/web — React 19 + Vite + Tailwind v4 + xterm.js PWA
 └── AGENTS.md
 ```
@@ -77,13 +79,13 @@ jidoka login-url   # Web UI login URL (contains the API token)
 
 - **Keep the repository company-agnostic**: never commit real internal company names, personal usernames, private repo URLs, ticket keys, tokens, or credentials in code, tests, or docs. Use generic placeholders (`acme`, `example.com`, `PROJ-123`).
 - **Local configuration** lives outside the repo in `~/.config/jidoka/config.json` or environment variables:
-  - `JIDOKA_DATA`: state/socket directory (default `~/.local/share/jidoka`)
+  - `JIDOKA_DATA`: state/socket directory (default `~/.local/share/jidoka`; on Linux `$XDG_DATA_HOME/jidoka` with the socket in `$XDG_RUNTIME_DIR/jidoka/` when set). Path rules live in `packages/shared/src/paths.ts`, shared by daemon and CLI.
   - `JIDOKA_ACCOUNTS`: comma-separated Claude profile names (default: auto-discovers `~/.claude-*`)
   - `JIDOKA_WORKTREE_ROOTS`: colon-separated directories to scan for `.claude/worktrees`
-  - `JIDOKA_BOT_PREFIXES`: comma-separated launchd label prefixes
+  - `JIDOKA_BOT_PREFIXES`: comma-separated launchd label (macOS) or systemd user unit (Linux) prefixes
   - `JIDOKA_TMUX_SOCKET`: dedicated tmux socket name (default `jidoka`)
   - `JIDOKA_TOKEN`: pin the HTTP/WS bearer token instead of `$JIDOKA_DATA/token` (32-256 chars of `[A-Za-z0-9._~-]`)
   - `JIDOKA_ALLOWED_ORIGINS`: comma-separated extra browser origins allowed for CORS and WebSocket upgrades
   - `JIDOKA_USE_API_KEY=1`: opt-in to keep `ANTHROPIC_API_KEY` in spawned Claude processes (stripped by default to prevent accidental API billing)
 - **Security invariants** (do not regress): no `Access-Control-Allow-Origin: *`; every `/api/*` route except `/api/health` goes through the bearer check in `packages/daemon/src/auth.ts`; WebSocket upgrades check Origin and the `token.<value>` subprotocol; request bodies are capped at 1 MiB and engine/backend values are validated (`parseEngine`/`parseBackend`); agent markdown is sanitized with DOMPurify before rendering; never log the token.
-- **Zero native C++ addons**: `ptyBridge.ts` uses an inline Python 3 `pty.fork` + `termios` bridge so `jidoka` runs across modern Node.js versions (including Node 24/26+) without `node-gyp` compilation.
+- **Zero native C++ addons, no PTY in the daemon**: terminals are tmux sessions. `runtime/tmuxControl.ts` attaches one `tmux -C attach-session` control client per terminal WebSocket over plain pipes and `runtime/controlProtocol.ts` parses its protocol (`%output` octal escapes decoded to bytes then a streaming UTF-8 decoder; `%begin/%end/%error` replies correlated in order; `%exit`, `%session-changed`, `%window-pane-changed`, `%pause` with `pause-after` flow control). Input is `send-keys -H` (raw bytes, chunked), resize is `refresh-client -C WxH`, and a reload replays `capture-pane -e -J` plus cursor/terminal modes. Closing a WebSocket or stopping the daemon detaches only; never kill sessions from the terminal path. Chat workspaces (`claude -p` stream-json) have no terminal.

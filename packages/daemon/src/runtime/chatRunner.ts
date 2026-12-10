@@ -28,13 +28,11 @@ interface ActiveTurn {
   interrupted: boolean;
 }
 
-// Turns run in their own process group so a signal reaches the whole tree (shell pipelines,
-// tool subprocesses), not just the direct child, which may ignore it while waiting.
-const USE_PROCESS_GROUP = process.platform !== "win32";
-
 function signalTurn(child: ChildProcess, signal: NodeJS.Signals): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  if (USE_PROCESS_GROUP && child.pid !== undefined) {
+  // Turns run in their own process group so a signal reaches the whole tree (shell pipelines,
+  // tool subprocesses), not just the direct child, which may ignore it while waiting.
+  if (child.pid !== undefined) {
     try {
       process.kill(-child.pid, signal);
       return;
@@ -122,7 +120,8 @@ export class ChatRunner {
       cwd: workspace.cwd,
       env,
       stdio: ["ignore", "pipe", "pipe"],
-      detached: USE_PROCESS_GROUP,
+      // Own process group, so signalTurn reaches the whole tree.
+      detached: true,
     });
     const turn: ActiveTurn = { child, interrupted: false };
     this.active.set(workspace.id, turn);

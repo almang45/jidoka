@@ -1,10 +1,9 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { constants as fsConstants } from "node:fs";
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AgentEngine, RuntimeBackend } from "@jidoka/shared";
-
-const execFileAsync = promisify(execFile);
+import { errorCode, errorMessage, logEvent } from "../log.js";
 
 export interface ToolAvailability {
   tmux: boolean;
@@ -14,33 +13,45 @@ export interface ToolAvailability {
   hermes: boolean;
 }
 
-export async function whichBin(name: string): Promise<string | null> {
-  if (process.platform === "win32") {
-    try {
-      const { stdout } = await execFileAsync("where.exe", [name]);
-      return stdout.trim().split(/\r?\n/)[0] || null;
-    } catch {
-      return null;
-    }
-  }
-  const extraPaths = [
+// Daemons started by launchd/systemd get a minimal PATH, so common install locations are searched first.
+function binSearchDirs(): string[] {
+  const extra = [
     path.join(os.homedir(), ".local", "bin"),
     "/opt/homebrew/bin",
+    "/home/linuxbrew/.linuxbrew/bin",
     "/usr/local/bin",
     "/usr/bin",
     "/bin",
   ];
-  const env = {
-    ...process.env,
-    PATH: [...extraPaths, process.env.PATH || ""].filter(Boolean).join(":"),
-  };
+  const fromPath = (process.env.PATH || "").split(path.delimiter).filter((dir) => path.isAbsolute(dir));
+  return [...new Set([...extra, ...fromPath])];
+}
+
+async function isExecutableFile(candidate: string): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync("/usr/bin/which", [name], { env });
-    const resolved = stdout.trim().split("\n")[0];
-    return resolved || null;
-  } catch {
-    return null;
+    const stat = await fs.stat(candidate);
+    if (!stat.isFile()) return false;
+    await fs.access(candidate, fsConstants.X_OK);
+    return true;
+  } catch (err) {
+    const code = errorCode(err);
+    if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "EACCES") {
+      logEvent("debug", "engines", "bin_probe_failed", { candidate, error: errorMessage(err) });
+    }
+    return false;
   }
+}
+
+/** PATH lookup without shelling out, so it works identically on macOS and Linux. */
+export async function whichBin(name: string): Promise<string | null> {
+  if (!name || name.includes("/")) {
+    return name && (await isExecutableFile(name)) ? name : null;
+  }
+  for (const dir of binSearchDirs()) {
+    const candidate = path.join(dir, name);
+    if (await isExecutableFile(candidate)) return candidate;
+  }
+  return null;
 }
 
 export async function detectTools(): Promise<ToolAvailability> {
@@ -182,11 +193,7 @@ export function engineCommand(engine: AgentEngine): string[] {
       return ["hermes"];
     case "shell":
     default:
-      return [
-        process.platform === "win32"
-          ? process.env.COMSPEC || "powershell.exe"
-          : process.env.SHELL || "/bin/zsh",
-      ];
+      return [process.env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh")];
   }
 }
 

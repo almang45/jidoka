@@ -16,6 +16,8 @@ import type {
   WorktreeRepo,
 } from "@jidoka/shared";
 import { ValidationError, detectTools } from "../runtime/engines.js";
+import { botSourceForPlatform, type BotSource } from "./bots.js";
+import { errorCode, errorMessage, logEvent } from "../log.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -44,6 +46,18 @@ async function readJsonSafe(filePath: string): Promise<Record<string, unknown> |
     return JSON.parse(await fs.readFile(filePath, "utf8")) as Record<string, unknown>;
   } catch {
     return null;
+  }
+}
+
+/** A bot writes YYYY-MM-DD to <name>.ok after a successful run; a missing marker just means "not yet". */
+async function readOkMarker(filePath: string): Promise<string> {
+  try {
+    return (await fs.readFile(filePath, "utf8")).trim();
+  } catch (err) {
+    if (errorCode(err) !== "ENOENT") {
+      logEvent("debug", "ops", "bot_marker_unreadable", { file: filePath, error: errorMessage(err) });
+    }
+    return "";
   }
 }
 
@@ -77,6 +91,7 @@ function iniValue(text: string, section: string, key: string): string | null {
 export class OpsManager {
   private readonly home = os.homedir();
   private readonly andonDir = path.join(this.home, ".cache", "claude-andon", "sessions");
+  private readonly botSource: BotSource = botSourceForPlatform(process.platform, this.home);
   private lastWorktrees: WorktreeRepo[] = [];
   private lastWorktreeScan = 0;
   private worktreeScanInFlight: Promise<WorktreeRepo[]> | null = null;
@@ -361,69 +376,28 @@ export class OpsManager {
     return out.sort((a, b) => b.updated - a.updated);
   }
 
-  async readLaunchdBots(): Promise<LaunchdBotItem[]> {
-    const dir = path.join(this.home, "Library", "LaunchAgents");
+  /** launchd on macOS, systemd user units on Linux; filtered by the configured bot prefixes. */
+  async readBots(): Promise<{ bots: LaunchdBotItem[]; unavailableReason: string | null }> {
     const localCfg = await this.loadConfig();
     const prefixes = process.env.JIDOKA_BOT_PREFIXES
       ? process.env.JIDOKA_BOT_PREFIXES.split(",").map((s) => s.trim()).filter(Boolean)
       : localCfg.botPrefixes ?? ["actions.runner."];
 
-    let files: string[] = [];
-    try {
-      files = (await fs.readdir(dir)).filter((f) => f.endsWith(".plist"));
-    } catch {
-      return [];
-    }
+    const listing = await this.botSource.list(prefixes);
+    if (listing.bots.length === 0) return { bots: [], unavailableReason: listing.unavailableReason };
 
     const today = new Date().toISOString().slice(0, 10);
+    const accounts = await this.discoverAccounts();
     const bots: LaunchdBotItem[] = [];
-
-    for (const f of files.slice(0, 40)) {
-      try {
-        const { stdout } = await execFileAsync(
-          "plutil",
-          ["-convert", "json", "-o", "-", path.join(dir, f)],
-          { timeout: 5000 }
-        );
-        const plist = JSON.parse(stdout) as Record<string, unknown>;
-        const label = String(plist.Label ?? f.replace(/\.plist$/, ""));
-        const args = Array.isArray(plist.ProgramArguments)
-          ? plist.ProgramArguments.map(String)
-          : [];
-        const isBotScript = args.some((a) => a.includes("run-bot") || a.includes("bot"));
-        if (!isBotScript && !prefixes.some((p) => label.startsWith(p))) continue;
-
-        const name = label.split(".").slice(-1)[0] || label;
-        const accounts = await this.discoverAccounts();
-        let okToday = false;
-        for (const acc of accounts) {
-          const okPath = path.join(this.home, `.claude-${acc}`, "state", "bots", `${name}.ok`);
-          const okDay = (await fs.readFile(okPath, "utf8").catch(() => "")).trim();
-          if (okDay === today) okToday = true;
-        }
-
-        bots.push({
-          label,
-          name,
-          schedule: plist.StartCalendarInterval
-            ? "calendar"
-            : plist.StartInterval
-              ? `every ${Math.round(Number(plist.StartInterval) / 60)}m`
-              : plist.KeepAlive
-                ? "service"
-                : "manual",
-          state: "loaded",
-          runs: 0,
-          exit: null,
-          pid: null,
-          okToday,
-          attemptsToday: 0,
-        });
-      } catch {
-        // skip unreadable plist
+    for (const bot of listing.bots) {
+      let okToday = false;
+      for (const acc of accounts) {
+        const okPath = path.join(this.home, `.claude-${acc}`, "state", "bots", `${bot.name}.ok`);
+        if ((await readOkMarker(okPath)) === today) okToday = true;
       }
+      bots.push({ ...bot, runs: 0, okToday, attemptsToday: 0 });
     }
-    return bots;
+    return { bots, unavailableReason: listing.unavailableReason };
   }
 
   async readWorktrees(force = false): Promise<WorktreeRepo[]> {
@@ -587,7 +561,7 @@ export class OpsManager {
         this.readInfra(),
         this.syncAndonBridge(workspaces),
         this.readBgJobs(),
-        this.readLaunchdBots(),
+        this.readBots(),
         this.readWorktrees(false),
         detectTools(),
       ]);
@@ -597,7 +571,8 @@ export class OpsManager {
       infra,
       andon,
       bgJobs,
-      bots,
+      bots: bots.bots,
+      botsUnavailableReason: bots.unavailableReason,
       worktrees,
       tools,
     };
