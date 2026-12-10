@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { strippedEnvVars, whichBin, wrapCommandEnv } from "./engines.js";
+import { errorMessage, logEvent } from "../log.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -38,7 +39,8 @@ export class HerdrBackend {
     return stdout;
   }
 
-  async listTerminals(): Promise<HerdrTerminal[]> {
+  /** null when hc could not be queried, so callers never mistake a failure for "no terminals". */
+  async listTerminals(): Promise<HerdrTerminal[] | null> {
     try {
       const out = await this.run(["ls", "--json"]);
       const parsed = JSON.parse(out);
@@ -56,8 +58,9 @@ export class HerdrBackend {
               : undefined,
         pid: typeof item.pid === "number" ? item.pid : undefined,
       }));
-    } catch {
-      return [];
+    } catch (err) {
+      logEvent("warn", "herdr", "list_failed", { error: errorMessage(err) });
+      return null;
     }
   }
 

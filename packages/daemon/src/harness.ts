@@ -22,6 +22,7 @@ import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
 import {
   buildAgentEnv,
   ValidationError,
+  claudeProfileFromEngine,
   engineCommand,
   sessionEnv,
 } from "./runtime/engines.js";
@@ -29,6 +30,15 @@ import { OpsManager } from "./ops/index.js";
 import { nextCronRun, PromptScheduler } from "./scheduler.js";
 
 export type EventListener = (event: ServerEvent) => void;
+
+const DEFAULT_MAX_MESSAGES = 500;
+// tmux gives no "agent busy" signal; quiet output for this long means the sent turn is done.
+const TMUX_IDLE_AFTER_MS = 30_000;
+
+function maxMessagesPerWorkspace(): number {
+  const configured = Number(process.env.JIDOKA_MAX_MESSAGES);
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_MESSAGES;
+}
 
 export class JidokaHarness {
   readonly store: DataStore;
@@ -76,6 +86,7 @@ export class JidokaHarness {
     const state = this.store.getState();
     let changed = false;
     for (const ws of state.workspaces) {
+      if (this.trimMessages(ws)) changed = true;
       if (ws.backend === "chat" && ws.status === "working") {
         ws.status = "idle";
         ws.activity = "Interrupted (daemon restarted)";
@@ -159,12 +170,27 @@ export class JidokaHarness {
     return this.opsCache;
   }
 
+  /** Drop the oldest messages beyond the cap; true when anything was removed. */
+  private trimMessages(ws: Workspace): boolean {
+    const excess = ws.messages.length - maxMessagesPerWorkspace();
+    if (excess <= 0) return false;
+    ws.messages.splice(0, excess);
+    return true;
+  }
+
+  private appendMessage(ws: Workspace, msg: ChatMessage): void {
+    ws.messages.push(msg);
+    this.trimMessages(ws);
+  }
+
   private async syncExternalTerminals(): Promise<void> {
     const state = this.store.getState();
     const tmuxSessions = await this.tmux.listSessions();
     const tmuxByName = new Map(tmuxSessions.map((s) => [s.name, s]));
+    const now = Date.now();
 
     let changed = false;
+    const touched = new Set<Workspace>();
     for (const w of state.workspaces) {
       if (w.backend === "tmux" && w.externalRef) {
         const live = tmuxByName.get(w.externalRef);
@@ -174,19 +200,35 @@ export class JidokaHarness {
             : "tmux session";
           if (w.activity !== nextActivity) {
             w.activity = nextActivity;
-            changed = true;
+            touched.add(w);
+          }
+          if (w.status === "working" && live.activity > 0 && now - live.activity >= TMUX_IDLE_AFTER_MS) {
+            w.status = "idle";
+            touched.add(w);
           }
         } else if (w.status !== "idle") {
           w.status = "idle";
           w.activity = "Session ended";
-          changed = true;
+          touched.add(w);
         }
       }
     }
 
     // Discover live Herdr Core (hc) terminals so they appear seamlessly in the sidebar!
-    if (await this.herdr.isAvailable()) {
-      const hcTerms = await this.herdr.listTerminals();
+    const hcTerms = (await this.herdr.isAvailable()) ? await this.herdr.listTerminals() : null;
+    if (hcTerms) {
+      const liveAddresses = new Set(hcTerms.map((t) => t.address).filter(Boolean));
+      for (const w of state.workspaces) {
+        // Keep vanished terminals visible (the user may have created them) but stop showing them as live.
+        if (w.backend !== "herdr" || !w.externalRef || liveAddresses.has(w.externalRef)) continue;
+        if (w.status !== "idle" || w.activity !== "Terminal ended" || w.needsAttention) {
+          w.status = "idle";
+          w.activity = "Terminal ended";
+          w.needsAttention = false;
+          w.updatedAt = now;
+          touched.add(w);
+        }
+      }
       for (const t of hcTerms) {
         if (!t.address) continue;
         const existing = state.workspaces.find(
@@ -239,7 +281,10 @@ export class JidokaHarness {
       }
     }
 
-    if (changed) {
+    for (const w of touched) {
+      this.emit({ type: "workspace_updated", workspace: w });
+    }
+    if (changed || touched.size > 0) {
       this.store.scheduleSave();
     }
   }
@@ -280,9 +325,7 @@ export class JidokaHarness {
       needsAttention: false,
       crewId: opts.crewId,
       jobId: opts.jobId,
-      account: opts.engine.startsWith("claude:")
-        ? opts.engine.slice("claude:".length)
-        : "default",
+      account: claudeProfileFromEngine(opts.engine) ?? "default",
       createdAt: Date.now(),
       updatedAt: Date.now(),
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
@@ -353,7 +396,7 @@ export class JidokaHarness {
       fromWorkspace: opts?.fromWorkspace,
       timestamp: Date.now(),
     };
-    ws.messages.push(userMsg);
+    this.appendMessage(ws, userMsg);
     ws.unread = 0;
     ws.updatedAt = Date.now();
     this.emit({ type: "workspace_updated", workspace: ws });
@@ -378,7 +421,8 @@ export class JidokaHarness {
     // Build crew + inter-agent system prompt
     let systemPrompt =
       `You are running inside Jidoka Harness (workspace "${ws.name}", id "${ws.id}"). ` +
-      `You can orchestrate other agents with the \`jidoka\` CLI (list, new, send, read, wait, notify, job add).`;
+      `You can orchestrate other agents with the \`jidoka\` CLI: list, new, send (add --wait to block for the reply), ` +
+      `read, interrupt, kill, notify, crew, job add, ops.`;
 
     if (ws.crewId) {
       const member = this.store.getState().crew.find((c) => c.id === ws.crewId);
@@ -404,7 +448,7 @@ export class JidokaHarness {
           onMessage: (msg) => {
             const idx = ws.messages.findIndex((m) => m.id === msg.id);
             if (idx >= 0) ws.messages[idx] = msg;
-            else ws.messages.push(msg);
+            else this.appendMessage(ws, msg);
             this.emit({ type: "workspace_updated", workspace: ws });
             this.store.scheduleSave();
           },
@@ -431,7 +475,7 @@ export class JidokaHarness {
             resolve(partialText ? `${partialText}\n[interrupted]` : "[interrupted]");
           },
           onError: (err) => {
-            ws.messages.push({
+            this.appendMessage(ws, {
               id: crypto.randomUUID(),
               role: "system",
               content: `Error: ${err}`,
@@ -750,14 +794,23 @@ export class JidokaHarness {
       if (sched.targetWorkspaceId && this.findWorkspace(sched.targetWorkspaceId)) {
         await this.sendMessage(sched.targetWorkspaceId, `[scheduled: ${sched.name}] ${sched.prompt}`);
       } else {
-        await this.createWorkspace({
-          name: `cron:${sched.name}`,
-          engine: sched.engine,
-          backend: "chat",
-          cwd: sched.cwd,
-          crewId: sched.targetCrewId,
-          prompt: sched.prompt,
-        });
+        const reused = sched.runWorkspaceId
+          ? this.store.getState().workspaces.find((w) => w.id === sched.runWorkspaceId)
+          : undefined;
+        if (reused) {
+          // A still-running previous fire makes this throw busy, which skips the overlap.
+          await this.sendMessage(reused.id, sched.prompt);
+        } else {
+          const ws = await this.createWorkspace({
+            name: `cron:${sched.name}`,
+            engine: sched.engine,
+            backend: "chat",
+            cwd: sched.cwd,
+            crewId: sched.targetCrewId,
+          });
+          sched.runWorkspaceId = ws.id;
+          await this.sendMessage(ws.id, sched.prompt);
+        }
       }
       sched.lastStatus = "ok";
     } catch (err) {

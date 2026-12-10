@@ -105,6 +105,8 @@ export interface ScheduledPrompt {
   lastStatus?: "ok" | "error";
   lastOutput?: string;
   nextRunAt?: number;
+  /** Workspace reused by untargeted runs, so each fire does not create a new one. */
+  runWorkspaceId?: string;
 }
 
 export interface SkillEntry {
