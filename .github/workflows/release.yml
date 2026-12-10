@@ -1,4 +1,9 @@
-name: Release Multi-OS Desktop Apps (Tauri v2)
+name: Release Desktop Apps (macOS + Linux, Tauri v2)
+
+# Windows is intentionally unsupported: terminals and agent sessions run on tmux (>= 3.2, control
+# mode), which does not exist on Windows, and there is no ConPTY path. Linux bundles are built in CI
+# but remain unvalidated on real hardware until a manual smoke test (launch, tmux session, terminal,
+# update) has passed.
 
 on:
   push:
@@ -6,78 +11,385 @@ on:
       - "v*"
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PNPM_VERSION: "10.34.9"
+  NODE_VERSION: "22"
+  BUN_VERSION: "1.4.5"
+  TAURI_CLI_VERSION: "2.13.0"
 
 jobs:
-  publish-tauri:
+  preflight:
+    name: Validate release configuration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require updater signing key pair
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          missing=0
+          if [ -z "${TAURI_UPDATER_PUBKEY}" ]; then
+            echo "::error title=Missing updater public key::Set repository variable TAURI_UPDATER_PUBKEY to the contents of the .pub file from 'tauri signer generate'."
+            missing=1
+          fi
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
+            echo "::error title=Missing updater private key::Set repository secret TAURI_SIGNING_PRIVATE_KEY to the private key from 'tauri signer generate'."
+            missing=1
+          fi
+          exit "${missing}"
+
+      - name: Check Apple signing/notarization secrets are complete
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "${APPLE_CERTIFICATE}" ] && [ -z "${APPLE_CERTIFICATE_PASSWORD}" ]; then
+            echo "::error title=Incomplete Apple signing config::APPLE_CERTIFICATE is set but APPLE_CERTIFICATE_PASSWORD is not."
+            exit 1
+          fi
+          notarize_count=0
+          for value in "${APPLE_ID}" "${APPLE_PASSWORD}" "${APPLE_TEAM_ID}"; do
+            [ -n "${value}" ] && notarize_count=$((notarize_count + 1))
+          done
+          if [ "${notarize_count}" -ne 0 ] && [ "${notarize_count}" -ne 3 ]; then
+            echo "::error title=Incomplete notarization config::APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID must be set together."
+            exit 1
+          fi
+          if [ -z "${APPLE_CERTIFICATE}" ]; then
+            echo "::warning title=Unsigned macOS build::No APPLE_CERTIFICATE secret; the app will be unsigned and Gatekeeper will block it on first launch."
+          elif [ "${notarize_count}" -eq 0 ]; then
+            echo "::warning title=Not notarized::Signed but not notarized; Gatekeeper will still warn users on first launch."
+          fi
+
+  # The draft release is created exactly once so parallel build jobs never race to create duplicates.
+  create-release:
+    name: Create draft release
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      release-id: ${{ steps.release.outputs.id }}
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      product-name: ${{ steps.version.outputs.product-name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve version and verify tag
+        id: version
+        run: |
+          set -euo pipefail
+          app_version="$(jq -er '.version' src-tauri/tauri.conf.json)"
+          tag="v${app_version}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "${tag}" ]; then
+            echo "::error title=Version mismatch::Tag ${GITHUB_REF_NAME} does not match src-tauri/tauri.conf.json version ${tag}."
+            exit 1
+          fi
+          product_name="$(jq -er '.productName' src-tauri/tauri.conf.json)"
+          {
+            echo "tag=${tag}"
+            echo "version=${app_version}"
+            echo "product-name=${product_name}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Create or reuse draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Drafts are not addressable via /releases/tags/{tag}, so search the list.
+          existing="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft)"' | head -n1)"
+          if [ -n "${existing}" ]; then
+            read -r release_id is_draft <<< "${existing}"
+            if [ "${is_draft}" != "true" ]; then
+              echo "::error title=Release already published::${TAG} is already published; bump the version instead of overwriting it."
+              exit 1
+            fi
+            echo "Reusing draft release ${release_id} for ${TAG}"
+          else
+            body_file="${RUNNER_TEMP}/release-body.md"
+            cat > "${body_file}" <<'BODY'
+          Native desktop apps for macOS (universal: Apple Silicon + Intel) and Linux (x86_64, aarch64: AppImage, deb). See Assets below.
+
+          - macOS: if this build is not signed and notarized, Gatekeeper blocks the first launch. Right-click the app and choose Open, or run `xattr -dr com.apple.quarantine /Applications/Jidoka.app`.
+          - Linux: AppImage needs FUSE 2 (`libfuse2` / `libfuse2t64`), or run it with `--appimage-extract-and-run`. Linux builds have not yet been smoke-tested on real hardware.
+          BODY
+            release_id="$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="${TAG}" \
+              -f target_commitish="${GITHUB_SHA}" \
+              -f name="Jidoka ${TAG}" \
+              -F draft=true \
+              -F prerelease=false \
+              -F body=@"${body_file}" \
+              --jq '.id')"
+            echo "Created draft release ${release_id} for ${TAG}"
+          fi
+          echo "id=${release_id}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: create-release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      # Uploads bundles and merges latest.json into the draft release.
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            target: aarch64-apple-darwin
-            ext: ""
-          - platform: ubuntu-22.04
+          # Universal macOS: one .dmg for both chips and a single darwin updater artifact.
+          - runner: macos-15
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            bun-targets: bun-darwin-arm64 bun-darwin-x64
+          - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            ext: ""
-          - platform: windows-latest
-            target: x86_64-pc-windows-msvc
-            ext: ".exe"
-
-    runs-on: ${{ matrix.platform }}
+            rust-targets: x86_64-unknown-linux-gnu
+            bun-targets: bun-linux-x64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            rust-targets: aarch64-unknown-linux-gnu
+            bun-targets: bun-linux-arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Install Linux Tauri dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+      - name: Install Linux Tauri build dependencies
+        if: runner.os == 'Linux'
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+            libxdo-dev libssl-dev build-essential file
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 10
+          version: ${{ env.PNPM_VERSION }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch (no release tags upstream)
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.rust-targets }}
 
-      - uses: swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "./src-tauri -> target"
+          key: ${{ matrix.target }}
 
       - name: Install dependencies and build web + daemon + CLI
         run: |
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Compile standalone jidoka-daemon sidecar
-        shell: bash
+      - name: Compile jidoka-daemon sidecar
+        env:
+          TARGET: ${{ matrix.target }}
+          BUN_TARGETS: ${{ matrix.bun-targets }}
         run: |
-          mkdir -p src-tauri/binaries
-          bun build --compile packages/daemon/dist/index.js \
-            --outfile "src-tauri/binaries/jidoka-daemon-${{ matrix.target }}${{ matrix.ext }}"
+          set -euo pipefail
+          out="src-tauri/binaries/jidoka-daemon-${TARGET}"
+          work_dir="${RUNNER_TEMP}/sidecar"
+          mkdir -p "$(dirname "${out}")" "${work_dir}"
+          slices=()
+          for bun_target in ${BUN_TARGETS}; do
+            slice="${work_dir}/jidoka-daemon-${bun_target}"
+            bun build --compile --target="${bun_target}" packages/daemon/dist/index.js --outfile "${slice}"
+            slices+=("${slice}")
+          done
+          if [ "${TARGET}" = "universal-apple-darwin" ]; then
+            # Tauri resolves externalBin by target triple, so a universal build needs a fat sidecar.
+            lipo -create "${slices[@]}" -output "${out}"
+            lipo "${out}" -verify_arch arm64 x86_64
+          else
+            mv "${slices[0]}" "${out}"
+          fi
+          file "${out}"
 
-      - name: Build Tauri v2 installers & publish GitHub Release
-        uses: tauri-apps/tauri-action@v0
+      - name: Write release config override (updater pubkey)
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          set -euo pipefail
+          override="${RUNNER_TEMP}/tauri.release.conf.json"
+          jq -n --arg pubkey "${TAURI_UPDATER_PUBKEY}" '{plugins: {updater: {pubkey: $pubkey}}}' > "${override}"
+          echo "TAURI_RELEASE_OVERRIDE=${override}" >> "${GITHUB_ENV}"
+
+      # Unset secrets expand to empty strings, which the bundler can mistake for configured signing;
+      # export only the optional secrets that are actually set so unsigned builds stay unsigned.
+      - name: Export optional signing secrets
+        env:
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          set -euo pipefail
+          for name in TAURI_SIGNING_PRIVATE_KEY_PASSWORD APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
+                      APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            value="${!name}"
+            if [ -n "${value}" ]; then
+              delimiter="EOF_$(openssl rand -hex 16)"
+              {
+                echo "${name}<<${delimiter}"
+                echo "${value}"
+                echo "${delimiter}"
+              } >> "${GITHUB_ENV}"
+            fi
+          done
+
+      - name: Build Tauri bundles & upload to draft release
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: v__VERSION__
-          releaseName: "Jidoka v__VERSION__"
-          releaseBody: "Native desktop installers for macOS, Windows, and Linux. See Assets below."
-          releaseDraft: true
-          prerelease: false
-          args: --target ${{ matrix.target }}
+          tauriScript: pnpm dlx @tauri-apps/cli@${{ env.TAURI_CLI_VERSION }}
+          releaseId: ${{ needs.create-release.outputs.release-id }}
+          # latest.json is assembled once after all builds; per-job read-modify-write merges race.
+          uploadUpdaterJson: false
+          args: --target ${{ matrix.target }} --config ${{ env.TAURI_RELEASE_OVERRIDE }}
+
+  # Built in one place from the uploaded .sig assets so concurrent build jobs cannot clobber each
+  # other's platforms (tauri-action's own latest.json merge is read-modify-write).
+  assemble-updater-manifest:
+    name: Assemble latest.json
+    needs: [create-release, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # Draft releases are only visible to, and writable by, tokens with push access.
+      contents: write
+    steps:
+      - name: Build, validate and upload latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release-id }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+          PRODUCT_NAME: ${{ needs.create-release.outputs.product-name }}
+        run: |
+          set -euo pipefail
+          work_dir="${RUNNER_TEMP}/updater"
+          mkdir -p "${work_dir}"
+          assets="${work_dir}/assets.json"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" > "${assets}"
+
+          # Asset names as produced by tauri-action at the pinned SHA (default releaseAssetNamePattern):
+          # macOS .app.tar.gz is renamed to <product>_<version>_<arch>, Linux keeps the CLI file name.
+          base="${PRODUCT_NAME}_${VERSION}"
+          mac_bundle="${base}_universal.app.tar.gz"
+
+          # Prints "<asset id>" for an exact asset name (tauri-action also sets label = original name).
+          asset_id() {
+            jq -er --arg n "$1" 'map(select(.name == $n or .label == $n)) | first | .id' "${assets}"
+          }
+
+          # Prints a platform entry: {signature, url} from the bundle's uploaded .sig asset.
+          platform_entry() {
+            local bundle="$1" sig_id signature
+            asset_id "${bundle}" > /dev/null || { echo "::error::Missing release asset ${bundle}" >&2; return 1; }
+            sig_id="$(asset_id "${bundle}.sig")" || { echo "::error::Missing release asset ${bundle}.sig" >&2; return 1; }
+            signature="$(gh api -H "Accept: application/octet-stream" "repos/${GITHUB_REPOSITORY}/releases/assets/${sig_id}")"
+            if [ -z "${signature}" ]; then
+              echo "::error::Empty signature in ${bundle}.sig" >&2
+              return 1
+            fi
+            # Public download URL; it resolves once the draft is published under its tag.
+            jq -n --arg signature "${signature}" \
+              --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${bundle}" \
+              '{signature: $signature, url: $url}'
+          }
+
+          platforms='{}'
+          add_platform() {
+            local key="$1" entry="$2"
+            platforms="$(jq --arg k "${key}" --argjson e "${entry}" '. + {($k): $e}' <<< "${platforms}")"
+          }
+
+          missing=0
+          if mac="$(platform_entry "${mac_bundle}")"; then
+            for key in darwin-aarch64 darwin-x86_64 darwin-aarch64-app darwin-x86_64-app; do
+              add_platform "${key}" "${mac}"
+            done
+          else
+            missing=1
+          fi
+          for pair in "x86_64:amd64" "aarch64:aarch64"; do
+            arch="${pair%%:*}"
+            file_arch="${pair##*:}"
+            if appimage="$(platform_entry "${base}_${file_arch}.AppImage")"; then
+              add_platform "linux-${arch}" "${appimage}"
+              add_platform "linux-${arch}-appimage" "${appimage}"
+            else
+              missing=1
+            fi
+          done
+          if [ "${missing}" -ne 0 ]; then
+            echo "::error title=Incomplete updater manifest::Required updater bundles are missing; re-run the failed build job, then this job."
+            exit 1
+          fi
+
+          # .deb installs look up linux-<arch>-deb first; without it they would be offered the AppImage.
+          for pair in "x86_64:amd64" "aarch64:arm64"; do
+            arch="${pair%%:*}"
+            deb_arch="${pair##*:}"
+            if deb="$(platform_entry "${base}_${deb_arch}.deb" 2> /dev/null)"; then
+              add_platform "linux-${arch}-deb" "${deb}"
+            else
+              echo "::warning title=No deb updater entry::${base}_${deb_arch}.deb or its .sig is missing; .deb installs will not auto-update."
+            fi
+          done
+
+          notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.body // ""')"
+          manifest="${work_dir}/latest.json"
+          jq -n --arg version "${VERSION}" --arg notes "${notes}" \
+            --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson platforms "${platforms}" \
+            '{version: $version, notes: $notes, pub_date: $pub_date, platforms: $platforms}' > "${manifest}"
+
+          for key in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64; do
+            jq -e --arg k "${key}" '.platforms[$k] | (.signature | length > 0) and (.url | length > 0)' "${manifest}" > /dev/null \
+              || { echo "::error title=Invalid latest.json::platform ${key} is missing or incomplete"; exit 1; }
+          done
+
+          existing_id="$(jq -r 'map(select(.name == "latest.json")) | first | .id // empty' "${assets}")"
+          if [ -n "${existing_id}" ]; then
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${existing_id}"
+          fi
+          gh api -X POST -H "Content-Type: application/json" --input "${manifest}" \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=latest.json" \
+            --jq '"Uploaded \(.name) (\(.size) bytes)"'
+          jq '{version, pub_date, platforms: (.platforms | keys)}' "${manifest}"

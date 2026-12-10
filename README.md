@@ -49,19 +49,67 @@ The daemon prints a one-time login URL (Jupyter-style). Open it to authenticate 
 Lost it? Run `node packages/cli/dist/index.js login-url` on the daemon host. You can also bind to a
 Tailscale address with `--bind 100.x.y.z:3210`; every API and terminal request still requires the token.
 
-## Native Desktop Apps (macOS, Linux — Tauri v2)
+## Native Desktop Apps (macOS + Linux — Tauri v2)
 
-Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the compiled daemon as a sidecar, adds a native system tray, OS notifications, and GitHub Releases auto-updating (`latest.json`):
+Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the compiled daemon as a sidecar, adds a native system tray, OS notifications, and signed auto-updates from GitHub Releases (`latest.json`).
 
-- **Automated Multi-OS Releases**: Push a version tag (`git tag v0.1.0 && git push origin v0.1.0`) or trigger **Actions → Release Multi-OS Desktop Apps (Tauri v2)** to build:
-  - **macOS**: `.dmg` & `.app` (Apple Silicon)
-  - **Linux**: `.AppImage` & `.deb`
-- **Local Desktop Dev** (requires Rust + Bun + Tauri CLI):
-  ```bash
-  pnpm build
-  bun build --compile packages/daemon/dist/index.js --outfile src-tauri/binaries/jidoka-daemon-$(rustc -vV | awk '/host:/{print $2}')
-  pnpm tauri:dev
-  ```
+Desktop releases cover:
+
+- **macOS 12+**: universal `.dmg` / `.app` (Apple Silicon + Intel).
+- **Linux x86_64 and aarch64**: `.AppImage` and `.deb`. These are built in CI but **not yet smoke-tested on real hardware**.
+
+Windows is not supported: terminals and agent sessions run on tmux (>= 3.2, control mode), which Windows lacks, and there is no ConPTY path.
+
+**Linux install notes**
+
+- `.deb`: `sudo apt install ./Jidoka_<version>_amd64.deb` (or `_arm64.deb`). It declares `tmux (>= 3.2)` as a dependency, so apt pulls it in.
+- `.AppImage`: `chmod +x Jidoka_<version>_*.AppImage && ./Jidoka_<version>_*.AppImage`. It needs FUSE 2: install `libfuse2t64` on Ubuntu 24.04+ (`libfuse2` on older releases), or run it with `--appimage-extract-and-run`. Install `tmux` 3.2 or newer yourself (`tmux -V`), because the AppImage cannot pull in system packages. In-app updates apply to the AppImage.
+- Both need the WebKitGTK 4.1 runtime (`libwebkit2gtk-4.1-0`), which ships with current GNOME/KDE desktops.
+
+### Release configuration
+
+| Name | Kind | Required | Purpose |
+| --- | --- | --- | --- |
+| `TAURI_UPDATER_PUBKEY` | Actions **variable** | Yes | Updater public key (contents of the `.pub` file), injected into `plugins.updater.pubkey` at build time |
+| `TAURI_SIGNING_PRIVATE_KEY` | Actions **secret** | Yes | Updater private key used to sign the update bundle |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Actions secret | If the key has a password | Password for the private key |
+| `APPLE_CERTIFICATE` | Actions secret | No | Base64 of the Developer ID Application `.p12` |
+| `APPLE_CERTIFICATE_PASSWORD` | Actions secret | With `APPLE_CERTIFICATE` | `.p12` export password |
+| `APPLE_SIGNING_IDENTITY` | Actions secret | No | e.g. `Developer ID Application: <Name> (<TEAMID>)` |
+| `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` | Actions secrets | No (all three together) | Notarization (Apple ID, app-specific password, team ID) |
+
+The release workflow fails fast if the updater variable or secret is missing. Apple signing is optional: **unsigned or un-notarized builds are blocked by Gatekeeper** on first launch (right-click → Open, or `xattr -dr com.apple.quarantine /Applications/Jidoka.app`).
+
+Generate the updater key pair once and keep the private key out of the repo:
+
+```bash
+pnpm dlx @tauri-apps/cli@2.13.0 signer generate -w ~/.tauri/jidoka.key
+# (equivalent to `pnpm tauri signer generate -w ~/.tauri/jidoka.key` once @tauri-apps/cli is a devDependency)
+gh variable set TAURI_UPDATER_PUBKEY < ~/.tauri/jidoka.key.pub
+gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/jidoka.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # only if you set a password
+```
+
+Losing the private key means existing installs can no longer auto-update; back it up in your password manager.
+
+### Cutting a release
+
+1. Bump `version` in `src-tauri/tauri.conf.json` (and `src-tauri/Cargo.toml`) and merge to `main`.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0` (the tag must equal `v` + the app version), or run **Actions → Release Desktop Apps (macOS + Linux, Tauri v2)** manually.
+3. The workflow creates **one draft** release. Each build job (macOS universal, Linux x86_64, Linux aarch64) uploads its bundles and `.sig` updater signatures to it. A final job then builds `latest.json` once from those signatures. It requires `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64` and `linux-aarch64`, plus `linux-*-deb` entries when the `.deb` signatures exist, and fails if any required platform is missing. If it fails, re-run the failed build job, then the assemble job.
+4. Review the draft and publish it. Installed apps only see the update once the release is published.
+
+### Local desktop dev
+
+Requires Rust, Bun and the Tauri CLI (on Linux, also the WebKitGTK 4.1 / appindicator dev packages listed in `.github/workflows/release.yml`). The committed config has an empty updater `pubkey`, so local builds start fine but update checks fail verification by design.
+
+```bash
+pnpm build
+bun build --compile packages/daemon/dist/index.js --outfile src-tauri/binaries/jidoka-daemon-$(rustc -vV | awk '/host:/{print $2}')
+pnpm tauri:dev
+# Local `tauri build` without the updater private key: skip updater artifacts
+pnpm tauri:build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
 
 ## Inter-Agent CLI
 

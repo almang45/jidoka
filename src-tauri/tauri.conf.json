@@ -31,7 +31,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["app", "dmg", "appimage", "deb"],
+    "createUpdaterArtifacts": true,
     "externalBin": [
       "binaries/jidoka-daemon"
     ],
@@ -39,25 +40,21 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.icns",
-      "icons/icon.ico"
+      "icons/icon.icns"
     ],
     "macOS": {
       "minimumSystemVersion": "12.0"
     },
-    "windows": {
-      "nsis": {
-        "installMode": "currentUser"
-      }
-    },
     "linux": {
       "deb": {
-        "depends": []
+        "depends": ["tmux (>= 3.2)"]
       }
     }
   },
   "plugins": {
     "updater": {
+      "pubkey": "",
+      "requireSignedVersion": true,
       "endpoints": [
         "https://github.com/almang45/jidoka/releases/latest/download/latest.json"
       ]
