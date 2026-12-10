@@ -353,6 +353,8 @@ export interface RollbackResult {
   /** Snapshot of the state just before the rollback, so the rollback itself can be undone. */
   preRollback: Checkpoint;
   deletedFiles: number;
+  /** Paths left as they were because restoring them would destroy data outside the snapshot (nested repos, ignored files). */
+  skippedPaths?: string[];
 }
 
 export interface WorkspaceRemovalResult {

@@ -5,7 +5,7 @@ import type { StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jido
 import { resolveCliSocketPath } from "@jidoka/shared/paths";
 import { runHook } from "./hook.js";
 import { formatTreeLines, runReport, runWait } from "./hierarchyCommands.js";
-import { GIT_COMMANDS, reportRemoval, reportWorktree, runGitCommand } from "./gitCommands.js";
+import { GIT_COMMANDS, reportRemoval, reportWorktree, requestTimeoutMs, runGitCommand } from "./gitCommands.js";
 
 // Same resolver as the daemon's DataStore, so both agree on JIDOKA_DATA and the XDG rules.
 const SOCKET_PATH = resolveCliSocketPath();
@@ -30,7 +30,7 @@ function callSocket(
     };
 
     // `send --wait` blocks for a whole agent turn, so only bounded commands get a timeout.
-    const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    const timeoutMs = opts.timeoutMs ?? requestTimeoutMs(cmd, REQUEST_TIMEOUT_MS);
     const timer = opts.wait
       ? null
       : setTimeout(() => {

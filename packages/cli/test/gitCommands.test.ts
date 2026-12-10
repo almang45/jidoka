@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Checkpoint, RollbackResult, Workspace } from "@jidoka/shared";
-import { GIT_COMMANDS, formatCheckpoint, reportRemoval, reportWorktree, runGitCommand } from "../src/gitCommands.js";
+import {
+  GIT_COMMANDS,
+  GIT_REQUEST_TIMEOUT_MS,
+  formatCheckpoint,
+  reportRemoval,
+  reportWorktree,
+  requestTimeoutMs,
+  runGitCommand,
+} from "../src/gitCommands.js";
 
 const cp = (id: number, label: string): Checkpoint => ({
   id,
@@ -62,6 +70,26 @@ describe("jidoka checkpoint / checkpoints / rollback", () => {
     expect(out.log.mock.calls[0][0]).toBe(
       "Restored checkpoint #2 (good); deleted 3 file(s) added since. Undo with: jidoka rollback ws-1 5"
     );
+  });
+
+  it("rollback warns about every path it left untouched", async () => {
+    const result: RollbackResult = {
+      restored: cp(2, "good"),
+      preRollback: cp(5, "pre-rollback"),
+      deletedFiles: 0,
+      skippedPaths: ["sub (kept: nested repository)"],
+    };
+    const { call, out } = harness(result);
+    await runGitCommand(["rollback", "ws-1", "2"], call, out);
+    expect(out.error).toHaveBeenCalledWith("warning: left untouched: sub (kept: nested repository)");
+  });
+
+  it("gives git-backed commands a socket timeout above the daemon's 120s git timeout", () => {
+    expect(GIT_REQUEST_TIMEOUT_MS).toBeGreaterThan(120_000);
+    for (const cmd of ["checkpoint", "checkpoints", "rollback", "new", "kill"]) {
+      expect(requestTimeoutMs(cmd, 60_000)).toBe(GIT_REQUEST_TIMEOUT_MS);
+    }
+    expect(requestTimeoutMs("list", 60_000)).toBe(60_000);
   });
 
   it("rejects commands it does not own", async () => {

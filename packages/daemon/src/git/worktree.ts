@@ -3,7 +3,8 @@ import path from "node:path";
 import type { WorkspaceWorktree } from "@jidoka/shared";
 import { ValidationError } from "../runtime/engines.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
-import { runGit, tryGit } from "./gitExec.js";
+import { GitCommandError, runGit, tryGit } from "./gitExec.js";
+import { serialized } from "./repoLock.js";
 
 export const JIDOKA_DIR = ".jidoka";
 const WORKTREES_SUBDIR = "worktrees";
@@ -87,8 +88,30 @@ async function branchExists(topLevel: string, branch: string): Promise<boolean> 
 }
 
 /**
- * Create <repo>/.jidoka/worktrees/<slug> on a new branch jidoka/<slug> from HEAD.
- * Returns the worktree plus the agent cwd (the same sub-directory of the repo the caller asked for).
+ * The repository's main worktree. Creating under a linked worktree (e.g. a Jidoka one) would nest the
+ * new worktree inside it and `git worktree remove` of the parent would wipe it. Bare repos keep `top`.
+ */
+export async function mainWorktreeOf(top: string): Promise<string> {
+  const listing = await runGit(["worktree", "list", "--porcelain"], { cwd: top });
+  const firstBlock = listing.split("\n\n")[0]?.split("\n") ?? [];
+  const head = firstBlock[0] ?? "";
+  if (!head.startsWith("worktree ") || firstBlock.includes("bare")) return top;
+  try {
+    return await fs.realpath(head.slice("worktree ".length));
+  } catch (err) {
+    if (errorCode(err) !== "ENOENT") throw err;
+    logEvent("warn", "git", "main_worktree_missing", { repo: top, listed: head });
+    return top;
+  }
+}
+
+function isAlreadyExistsError(err: unknown): boolean {
+  return err instanceof GitCommandError && err.stderr.includes("already exists");
+}
+
+/**
+ * Create <main-repo>/.jidoka/worktrees/<slug> on a new branch jidoka/<slug> from the caller's HEAD.
+ * Returns the worktree plus the agent cwd (the same sub-directory of the checkout the caller asked for).
  */
 export async function createJidokaWorktree(opts: {
   cwd: string;
@@ -99,32 +122,43 @@ export async function createJidokaWorktree(opts: {
   const head = await tryGit(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { cwd: top });
   if (!head) throw new ValidationError(`Repository has no commits yet, so there is no HEAD to branch from: ${top}`);
   const baseCommit = head.trim();
+  const repoRoot = await mainWorktreeOf(top);
 
-  await ensureJidokaExcluded(top);
-  const root = path.join(top, JIDOKA_DIR, WORKTREES_SUBDIR);
+  // Slug/branch selection is check-then-create: serialize it per repository within the daemon.
+  const worktree = await serialized(`worktree:${repoRoot}`, () => addWorktree(repoRoot, baseCommit, opts));
+  logEvent("info", "git", "worktree_created", { repo: repoRoot, from: top, path: worktree.path, branch: worktree.branch, baseCommit });
+  return { worktree, agentCwd: await agentCwdIn(worktree, opts.cwd) };
+}
+
+async function addWorktree(
+  repoRoot: string,
+  baseCommit: string,
+  opts: { name: string; fallbackSlug: string }
+): Promise<WorkspaceWorktree> {
+  await ensureJidokaExcluded(repoRoot);
+  const root = path.join(repoRoot, JIDOKA_DIR, WORKTREES_SUBDIR);
   await fs.mkdir(root, { recursive: true });
 
   const base = slugify(opts.name, opts.fallbackSlug);
-  let slug = "";
   for (let i = 1; i <= MAX_COLLISION_SUFFIX; i++) {
-    const candidate = i === 1 ? base : `${base}-${i}`;
-    if (!(await pathExists(path.join(root, candidate))) && !(await branchExists(top, `${BRANCH_PREFIX}${candidate}`))) {
-      slug = candidate;
-      break;
+    const slug = i === 1 ? base : `${base}-${i}`;
+    const branch = `${BRANCH_PREFIX}${slug}`;
+    const wtPath = path.join(root, slug);
+    if ((await pathExists(wtPath)) || (await branchExists(repoRoot, branch))) continue;
+    try {
+      await runGit(["worktree", "add", "-b", branch, "--", wtPath, baseCommit], {
+        cwd: repoRoot,
+        timeoutMs: WORKTREE_ADD_TIMEOUT_MS,
+      });
+    } catch (err) {
+      // Another process (a second daemon, the user's shell) took this name between the check and the add.
+      if (!isAlreadyExistsError(err)) throw err;
+      logEvent("info", "git", "worktree_name_taken", { repo: repoRoot, branch, path: wtPath });
+      continue;
     }
+    return { repoRoot, path: wtPath, branch, baseCommit };
   }
-  if (!slug) throw new ValidationError(`Too many worktrees named "${base}" in ${top}; remove some first`);
-
-  const branch = `${BRANCH_PREFIX}${slug}`;
-  const wtPath = path.join(root, slug);
-  await runGit(["worktree", "add", "-b", branch, "--", wtPath, baseCommit], {
-    cwd: top,
-    timeoutMs: WORKTREE_ADD_TIMEOUT_MS,
-  });
-
-  const worktree: WorkspaceWorktree = { repoRoot: top, path: wtPath, branch, baseCommit };
-  logEvent("info", "git", "worktree_created", { repo: top, path: wtPath, branch, baseCommit });
-  return { worktree, agentCwd: await agentCwdIn(worktree, opts.cwd) };
+  throw new ValidationError(`Too many worktrees named "${base}" in ${repoRoot}; remove some first`);
 }
 
 /** The caller's sub-directory inside the worktree, so `--cwd repo/packages/x` lands in the same place. */
@@ -135,7 +169,9 @@ export async function agentCwdIn(wt: WorkspaceWorktree, cwd: string): Promise<st
   } catch (err) {
     if (errorCode(err) !== "ENOENT") throw err;
   }
-  const rel = path.relative(wt.repoRoot, real);
+  // Relative to the caller's own checkout, which may be a linked worktree rather than wt.repoRoot.
+  const sourceTop = (await gitTopLevel(real)) ?? wt.repoRoot;
+  const rel = path.relative(sourceTop, real);
   const sub = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? path.join(wt.path, rel) : wt.path;
   return (await pathExists(sub)) ? sub : wt.path;
 }

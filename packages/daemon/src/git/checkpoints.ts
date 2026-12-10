@@ -1,10 +1,13 @@
+import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { Checkpoint } from "@jidoka/shared";
+import type { Checkpoint, RollbackResult } from "@jidoka/shared";
 import { ValidationError } from "../runtime/engines.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 import { GitCommandError, runGit, tryGit } from "./gitExec.js";
+import { serialized } from "./repoLock.js";
+import { SSH_AUTH_SOCK_ENV } from "./sshAuthSock.js";
 import { ensureJidokaExcluded, requireGitTopLevel } from "./worktree.js";
 
 const REF_ROOT = "refs/jidoka/checkpoints";
@@ -45,24 +48,6 @@ function refPrefix(workspaceKey: string): string {
   return `${REF_ROOT}/${workspaceKey}`;
 }
 
-const locks = new Map<string, Promise<unknown>>();
-
-/** Serialize snapshot/restore per work tree: two concurrent add -A / checkout-index runs would interleave. */
-function serialized<T>(top: string, fn: () => Promise<T>): Promise<T> {
-  const prev = locks.get(top) ?? Promise.resolve();
-  const run = prev.then(fn, fn);
-  // The caller gets `run` (and its rejection); the chain only needs to know when it settled.
-  const tail = run.then(
-    () => undefined,
-    () => undefined
-  );
-  locks.set(top, tail);
-  void tail.then(() => {
-    if (locks.get(top) === tail) locks.delete(top);
-  });
-  return run;
-}
-
 /** Runs `fn` with a throwaway index so the user's index, stash and HEAD are never touched. */
 async function withTempIndex<T>(fn: (indexFile: string) => Promise<T>): Promise<T> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-index-"));
@@ -80,19 +65,53 @@ async function headCommit(top: string): Promise<string | null> {
   return out ? out.trim() : null;
 }
 
-/** Tree of the work tree as `git add -A` sees it (tracked + untracked, minus ignored). */
-async function snapshotTree(top: string): Promise<string> {
+/** Untracked embedded repositories: `git ls-files -o` lists each as one `dir/` entry. */
+async function untrackedEmbeddedRepos(top: string, env: Record<string, string>): Promise<string[]> {
+  const out = await runGit(["ls-files", "-z", "--others", "--exclude-standard"], { cwd: top, env, timeoutMs: TREE_WALK_TIMEOUT_MS });
+  return out.split("\0").filter((p) => p.endsWith("/"));
+}
+
+function pathspecList(paths: readonly string[]): string {
+  return paths.map((p) => `${p}\0`).join("");
+}
+
+/**
+ * Tree of the work tree as `git add -A` sees it (tracked + untracked, minus ignored), plus `forcePaths`
+ * even when ignored. Untracked embedded repos are left out: git cannot snapshot one without a commit,
+ * and a gitlink would not capture its files anyway.
+ */
+async function snapshotTree(top: string, forcePaths: readonly string[] = []): Promise<string> {
   return withTempIndex(async (indexFile) => {
     const env = { GIT_INDEX_FILE: indexFile };
     // Seeding from a copy of the real index keeps tracked-but-ignored files and reuses its stat cache.
     const realIndex = path.resolve(top, (await runGit(["rev-parse", "--git-path", "index"], { cwd: top })).trim());
     try {
+      const { atime, mtime } = await fs.stat(realIndex);
       await fs.copyFile(realIndex, indexFile);
+      // Keep the index mtime: git's racy-clean check compares it with entry mtimes, and a fresh copy's newer
+      // mtime would let a same-size edit made in the index's last tick pass as unchanged.
+      await fs.utimes(indexFile, atime, mtime);
     } catch (err) {
       if (errorCode(err) !== "ENOENT") throw err;
       if (await headCommit(top)) await runGit(["read-tree", "HEAD"], { cwd: top, env });
     }
-    await runGit(["add", "-A", "--", "."], { cwd: top, env, timeoutMs: TREE_WALK_TIMEOUT_MS });
+    const embedded = await untrackedEmbeddedRepos(top, env);
+    if (embedded.length > 0) logEvent("warn", "git", "checkpoint_skipped_embedded_repos", { repo: top, paths: embedded });
+    const specs = [".", ...embedded.map((p) => `:(exclude,literal)${p.slice(0, -1)}`)];
+    await runGit(["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+      cwd: top,
+      env,
+      input: pathspecList(specs),
+      timeoutMs: TREE_WALK_TIMEOUT_MS,
+    });
+    if (forcePaths.length > 0) {
+      await runGit(["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+        cwd: top,
+        env,
+        input: pathspecList(forcePaths.map((p) => `:(literal)${p}`)),
+        timeoutMs: TREE_WALK_TIMEOUT_MS,
+      });
+    }
     return (await runGit(["write-tree"], { cwd: top, env })).trim();
   });
 }
@@ -126,11 +145,17 @@ export async function createCheckpoint(dir: string, workspaceKey: string, label:
   return serialized(top, () => createAt(top, prefix, workspaceKey, subject));
 }
 
-async function createAt(top: string, prefix: string, workspaceKey: string, label: string): Promise<Checkpoint> {
+async function createAt(
+  top: string,
+  prefix: string,
+  workspaceKey: string,
+  label: string,
+  opts: { prune?: boolean; forcePaths?: readonly string[] } = {}
+): Promise<Checkpoint> {
   // Nested Jidoka worktrees would otherwise be snapshotted as embedded repositories.
   await ensureJidokaExcluded(top);
 
-  const tree = await snapshotTree(top);
+  const tree = await snapshotTree(top, opts.forcePaths);
   const parent = await headCommit(top);
   const message = `${label}\n\nJidoka-Workspace: ${workspaceKey}\n`;
   const commit = await commitSnapshot(top, workspaceKey, tree, parent, message);
@@ -144,7 +169,7 @@ async function createAt(top: string, prefix: string, workspaceKey: string, label
   const created = (await listAt(top, prefix)).find((c) => c.id === id);
   if (!created) throw new Error(`Checkpoint ${ref} vanished right after it was written`);
   logEvent("info", "git", "checkpoint_created", { workspaceId: workspaceKey, id, commit, label });
-  await pruneAt(top, prefix, maxCheckpointsPerWorkspace());
+  if (opts.prune !== false) await pruneAt(top, prefix, maxCheckpointsPerWorkspace());
   return created;
 }
 
@@ -173,16 +198,18 @@ async function commitSnapshot(
     const detail = err instanceof GitCommandError ? err.stderr.trim() || err.message : errorMessage(err);
     const hint =
       sign.length > 0
-        ? " Checkpoints are signed per your git config (commit.gpgsign); the daemon needs access to your signing agent (e.g. SSH_AUTH_SOCK or gpg-agent)."
+        ? ` Checkpoints are signed per your git config (commit.gpgsign); the daemon needs access to your signing agent (gpg-agent, or an SSH agent via SSH_AUTH_SOCK; set ${SSH_AUTH_SOCK_ENV} to point the daemon's git at e.g. 1Password's agent socket).`
         : "";
     logEvent("error", "git", "checkpoint_commit_failed", { workspaceId: workspaceKey, repo: top, signed: sign.length > 0, error: detail });
     throw new CheckpointError(`Checkpoint failed: could not write the snapshot commit: ${detail}.${hint}`);
   }
 }
 
-async function pruneAt(top: string, prefix: string, keep: number): Promise<number> {
+/** Delete the oldest checkpoints until at most `keep` remain; `protect`ed ids survive even past the limit. */
+async function pruneAt(top: string, prefix: string, keep: number, protect: ReadonlySet<number> = new Set()): Promise<number> {
   const list = await listAt(top, prefix);
-  const stale = list.slice(0, Math.max(0, list.length - keep));
+  const excess = Math.max(0, list.length - keep);
+  const stale = list.filter((c) => !protect.has(c.id)).slice(0, excess);
   for (const cp of stale) {
     await runGit(["update-ref", "-d", cp.ref, cp.commit], { cwd: top });
   }
@@ -224,59 +251,189 @@ async function pruneEmptyParents(top: string, file: string): Promise<void> {
   }
 }
 
+const GITLINK_MODE = "160000";
+// Bounded parallelism for per-path lstat checks over large trees.
+const LSTAT_BATCH = 256;
+// Errors that mean "this path cannot be removed as a file", not a broken rollback.
+const UNREMOVABLE_CODES = new Set(["EISDIR", "EPERM", "EACCES", "EBUSY"]);
+
+interface TreeEntry {
+  mode: string;
+  path: string;
+}
+
+/** Every blob/gitlink of `tree` with its mode (`ls-tree -r -z`: "<mode> <type> <oid>\t<path>"). */
+async function treeEntries(top: string, tree: string): Promise<TreeEntry[]> {
+  const out = await runGit(["ls-tree", "-r", "-z", "--full-tree", tree], { cwd: top, timeoutMs: TREE_WALK_TIMEOUT_MS });
+  const entries: TreeEntry[] = [];
+  for (const record of out.split("\0")) {
+    const tab = record.indexOf("\t");
+    if (tab < 0) continue;
+    entries.push({ mode: record.slice(0, record.indexOf(" ")), path: record.slice(tab + 1) });
+  }
+  return entries;
+}
+
+/** Paths in `to` but not in `from`, with their mode (raw `diff-tree -z`: ":<old> <new> <oid> <oid> A\0<path>\0"). */
+async function addedEntries(top: string, from: string, to: string): Promise<TreeEntry[]> {
+  const out = await runGit(["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=A", from, to], { cwd: top });
+  const records = out.split("\0");
+  const entries: TreeEntry[] = [];
+  for (let i = 0; i + 1 < records.length; i++) {
+    const meta = records[i];
+    if (!meta.startsWith(":")) continue;
+    entries.push({ mode: meta.slice(1).split(" ")[1] ?? "", path: records[i + 1] });
+    i++;
+  }
+  return entries;
+}
+
+async function lstatOrNull(abs: string): Promise<Stats | null> {
+  try {
+    return await fs.lstat(abs);
+  } catch (err) {
+    if (errorCode(err) === "ENOENT" || errorCode(err) === "ENOTDIR") return null;
+    throw err;
+  }
+}
+
+async function inBatches<T, R>(items: readonly T[], fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += LSTAT_BATCH) {
+    results.push(...(await Promise.all(items.slice(i, i + LSTAT_BATCH).map(fn))));
+  }
+  return results;
+}
+
+/**
+ * Target paths git would overwrite although they are ignored (so outside a normal snapshot) and exist
+ * on disk: the pre-rollback checkpoint force-includes them so the rollback can be undone without loss.
+ */
+async function ignoredPresentPaths(top: string, entries: readonly TreeEntry[]): Promise<string[]> {
+  const files = entries.filter((e) => e.mode !== GITLINK_MODE).map((e) => e.path);
+  if (files.length === 0) return [];
+  let out: string;
+  try {
+    // check-ignore skips paths tracked in the real index; those are in every snapshot anyway.
+    out = await runGit(["check-ignore", "-z", "--stdin"], { cwd: top, input: pathspecList(files), timeoutMs: TREE_WALK_TIMEOUT_MS });
+  } catch (err) {
+    // Exit 1 is check-ignore's "none of these paths is ignored".
+    if (err instanceof GitCommandError && err.exitCode === 1) return [];
+    throw err;
+  }
+  const ignored = out.split("\0").filter(Boolean);
+  const present = await inBatches(ignored, async (rel) => {
+    const st = await lstatOrNull(insideTop(top, rel));
+    return st && !st.isDirectory() ? rel : null;
+  });
+  return present.filter((p): p is string => p !== null);
+}
+
+type RemoveOutcome = { kind: "deleted" } | { kind: "missing" } | { kind: "skipped"; reason: string };
+
+/** Delete one file added since the checkpoint; directories (nested repos, ignored content) are never recursed into. */
+async function removeAddedPath(top: string, entry: TreeEntry): Promise<RemoveOutcome> {
+  if (entry.mode === GITLINK_MODE) return { kind: "skipped", reason: "nested repository" };
+  const abs = insideTop(top, entry.path);
+  const st = await lstatOrNull(abs);
+  if (!st) return { kind: "missing" };
+  if (st.isDirectory()) return { kind: "skipped", reason: "now a directory" };
+  try {
+    await fs.unlink(abs);
+  } catch (err) {
+    const code = errorCode(err);
+    if (code === "ENOENT") return { kind: "missing" };
+    if (code && UNREMOVABLE_CODES.has(code)) return { kind: "skipped", reason: code };
+    throw err;
+  }
+  await pruneEmptyParents(top, abs);
+  return { kind: "deleted" };
+}
+
+/**
+ * Why checkout-index must not write `rel`, or null when it may. Anything still in the way after the
+ * deletions is outside the pre-rollback snapshot (ignored, nested repo), and `checkout-index -f` would
+ * delete it, directories recursively.
+ */
+async function restoreBlocker(top: string, rel: string, dirCache: Map<string, string | null>): Promise<string | null> {
+  const parts = rel.split("/");
+  for (let i = 1; i < parts.length; i++) {
+    const dir = parts.slice(0, i).join("/");
+    let blocker = dirCache.get(dir);
+    if (blocker === undefined) {
+      const st = await lstatOrNull(insideTop(top, dir));
+      blocker = st && !st.isDirectory() ? `${dir} is not a directory` : null;
+      dirCache.set(dir, blocker);
+    }
+    if (blocker) return blocker;
+  }
+  const st = await lstatOrNull(insideTop(top, rel));
+  return st?.isDirectory() ? "a directory is in the way" : null;
+}
+
 /**
  * Restore the work tree to checkpoint `id` after snapshotting the current state as "pre-rollback".
  * Files added since the checkpoint are deleted; ignored files, HEAD, the branch and the index are left alone.
+ * Paths that cannot be restored without destroying unsnapshotted data are skipped and reported.
  */
-export async function restoreCheckpoint(
-  dir: string,
-  workspaceKey: string,
-  id: number
-): Promise<{ restored: Checkpoint; preRollback: Checkpoint; deletedFiles: number }> {
+export async function restoreCheckpoint(dir: string, workspaceKey: string, id: number): Promise<RollbackResult> {
   const top = await requireGitTopLevel(dir);
   const prefix = refPrefix(workspaceKey);
   return serialized(top, () => restoreAt(top, prefix, workspaceKey, id));
 }
 
-async function restoreAt(
-  top: string,
-  prefix: string,
-  workspaceKey: string,
-  id: number
-): Promise<{ restored: Checkpoint; preRollback: Checkpoint; deletedFiles: number }> {
+async function restoreAt(top: string, prefix: string, workspaceKey: string, id: number): Promise<RollbackResult> {
   const target = (await listAt(top, prefix)).find((c) => c.id === id);
   if (!target) throw new ValidationError(`Checkpoint ${id} not found for workspace ${workspaceKey}`);
 
-  const preRollback = await createAt(top, prefix, workspaceKey, `pre-rollback (before restoring #${id})`);
-
-  const added = (
-    await runGit(["diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", target.tree, preRollback.tree], {
-      cwd: top,
-    })
-  )
-    .split("\0")
-    .filter(Boolean);
-  for (const rel of added) {
-    const abs = insideTop(top, rel);
-    try {
-      await fs.unlink(abs);
-    } catch (err) {
-      if (errorCode(err) !== "ENOENT") throw err;
-    }
-    await pruneEmptyParents(top, abs);
-  }
-
-  await withTempIndex(async (indexFile) => {
-    const env = { GIT_INDEX_FILE: indexFile };
-    await runGit(["read-tree", target.tree], { cwd: top, env });
-    await runGit(["checkout-index", "-a", "-f"], { cwd: top, env, timeoutMs: TREE_WALK_TIMEOUT_MS });
+  const targetEntries = await treeEntries(top, target.tree);
+  const forcePaths = await ignoredPresentPaths(top, targetEntries);
+  // No pruning here: with N checkpoints already, pruning would delete the very checkpoint being restored.
+  const preRollback = await createAt(top, prefix, workspaceKey, `pre-rollback (before restoring #${id})`, {
+    prune: false,
+    forcePaths,
   });
 
-  logEvent("info", "git", "checkpoint_restored", {
+  const skippedPaths: string[] = [];
+  let deletedFiles = 0;
+  for (const entry of await addedEntries(top, target.tree, preRollback.tree)) {
+    const outcome = await removeAddedPath(top, entry);
+    if (outcome.kind === "deleted") deletedFiles++;
+    else if (outcome.kind === "skipped") skippedPaths.push(`${entry.path} (kept: ${outcome.reason})`);
+  }
+
+  const dirCache = new Map<string, string | null>();
+  // A gitlink has no content to check out; never touch the nested repository.
+  const files = targetEntries.filter((e) => e.mode !== GITLINK_MODE);
+  const checks = await inBatches(files, async (e) => ({ path: e.path, blocker: await restoreBlocker(top, e.path, dirCache) }));
+  const restorable: string[] = [];
+  for (const { path: rel, blocker } of checks) {
+    if (blocker) skippedPaths.push(`${rel} (not restored: ${blocker})`);
+    else restorable.push(rel);
+  }
+
+  if (restorable.length > 0) {
+    await withTempIndex(async (indexFile) => {
+      const env = { GIT_INDEX_FILE: indexFile };
+      await runGit(["read-tree", target.tree], { cwd: top, env });
+      await runGit(["checkout-index", "-f", "-z", "--stdin"], {
+        cwd: top,
+        env,
+        input: pathspecList(restorable),
+        timeoutMs: TREE_WALK_TIMEOUT_MS,
+      });
+    });
+  }
+
+  await pruneAt(top, prefix, maxCheckpointsPerWorkspace(), new Set([target.id, preRollback.id]));
+
+  logEvent(skippedPaths.length > 0 ? "warn" : "info", "git", "checkpoint_restored", {
     workspaceId: workspaceKey,
     id,
     preRollbackId: preRollback.id,
-    deletedFiles: added.length,
+    deletedFiles,
+    forcedIntoPreRollback: forcePaths.length,
+    skippedPaths,
   });
-  return { restored: target, preRollback, deletedFiles: added.length };
+  return { restored: target, preRollback, deletedFiles, skippedPaths };
 }

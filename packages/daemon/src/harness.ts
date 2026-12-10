@@ -49,6 +49,11 @@ const STATUS_POLL_MS = 3_000;
 
 const DEFAULT_MAX_MESSAGES = 500;
 
+function skippedNote(result: RollbackResult): string {
+  const skipped = result.skippedPaths ?? [];
+  return skipped.length > 0 ? ` Left untouched: ${skipped.join(", ")}.` : "";
+}
+
 function tmuxSessionNameFor(workspaceId: string): string {
   return `jd-${workspaceId.slice(-6)}`;
 }
@@ -755,7 +760,7 @@ export class JidokaHarness {
     this.appendMessage(ws, {
       id: crypto.randomUUID(),
       role: "system",
-      content: `Rolled back files to checkpoint #${result.restored.id} (${result.restored.label}); previous state saved as #${result.preRollback.id}.`,
+      content: `Rolled back files to checkpoint #${result.restored.id} (${result.restored.label}); previous state saved as #${result.preRollback.id}.${skippedNote(result)}`,
       timestamp: Date.now(),
     });
     ws.updatedAt = Date.now();

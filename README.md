@@ -227,23 +227,42 @@ shows **Allow / Always / Deny** with the tool name and an input summary on the w
 - **Worktree mode** (`jidoka new --worktree`, `job add --worktree`, the "Isolated git worktree" checkbox in
   the launch and job dialogs): the working directory must be inside a git repo with at least one commit.
   Jidoka runs `git worktree add -b jidoka/<slug> <repo>/.jidoka/worktrees/<slug> HEAD` (slug from the
-  workspace name; `-2`, `-3`… on collision) and starts the agent there. `.jidoka/` is added to the repo's
-  `.git/info/exclude`; tracked `.gitignore` files are never edited.
+  workspace name; `-2`, `-3`… on collision) and starts the agent there. `<repo>` is always the main
+  worktree, even when launched from inside a linked worktree (the new branch still starts from that
+  worktree's HEAD), so removing one Jidoka worktree never deletes another nested in it. `.jidoka/` is added
+  to the repo's `.git/info/exclude`; tracked `.gitignore` files are never edited.
 - **Checkpoints** (`jidoka checkpoint <target> [label]`, Checkpoints button in the workspace header, and
   automatically when a crew job starts) snapshot the work tree — tracked and untracked files, ignored files
   excluded — through a temporary `GIT_INDEX_FILE` + `write-tree` + `commit-tree`, stored as
   `refs/jidoka/checkpoints/<workspace-id>/<n>`. HEAD, the branch, the index and the stash are never touched.
-  Only the newest `JIDOKA_MAX_CHECKPOINTS` (default 20) per workspace are kept.
+  Only the newest `JIDOKA_MAX_CHECKPOINTS` (default 20) per workspace are kept. Untracked nested git
+  repositories are left out of the snapshot (logged as a warning).
 - **Signing**: checkpoint commits follow the repo's own git config — `user.name`/`user.email` and, when
   `commit.gpgsign` is true, signing via `gpg.format` and `user.signingkey`. The daemon therefore needs access to
   your signing agent (e.g. `SSH_AUTH_SOCK` for SSH or 1Password signing, a running `gpg-agent` for GPG) in the
   environment it was started from. If signing fails, the checkpoint fails and no ref is written; Jidoka never
   falls back to an unsigned commit. A manual checkpoint or the pre-rollback checkpoint failing aborts that
   operation; a failed job-start checkpoint does not block the job but shows a warning.
+- **`JIDOKA_SSH_AUTH_SOCK`**: a daemon started by launchd or the desktop app inherits the system SSH agent,
+  not e.g. 1Password's, so SSH-signed checkpoints fail. Set `JIDOKA_SSH_AUTH_SOCK` to the agent socket and
+  the daemon's own git commands (only those) run with `SSH_AUTH_SOCK` pointing at it; agents keep the
+  `SSH_AUTH_SOCK` they inherit. It must be an absolute path to an existing unix socket, checked at startup;
+  an invalid value is logged (`ssh_auth_sock_ignored`) and ignored. 1Password examples:
+
+  ```bash
+  # macOS (launchd / desktop app): run once per login session, then restart the daemon
+  launchctl setenv JIDOKA_SSH_AUTH_SOCK "$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+  # Linux (systemd user unit: Environment=JIDOKA_SSH_AUTH_SOCK=%h/.1password/agent.sock)
+  export JIDOKA_SSH_AUTH_SOCK="$HOME/.1password/agent.sock"
+  ```
 - **Rollback** (`jidoka rollback <target> <n> [--force]`, or the UI with a confirmation dialog) refuses while
   the agent is working unless forced (then it interrupts the agent first), saves the current state as a
   `pre-rollback` checkpoint, deletes files added since checkpoint `n` and restores its files. HEAD and the
-  branch stay where they are; undo by rolling back to the pre-rollback checkpoint.
+  branch stay where they are; undo by rolling back to the pre-rollback checkpoint. Files of checkpoint `n`
+  that are ignored now but exist on disk are force-included in the pre-rollback checkpoint before they are
+  overwritten. Nested repositories, and paths where a directory or ignored file outside the snapshot is in the
+  way, are never deleted or overwritten; they are left as they are and listed in the result. The pre-rollback
+  checkpoint and checkpoint `n` are never pruned by the rollback itself.
 - **Retries**: retrying a worktree job reuses the job's previous worktree (and its work in progress) while git
   still lists it; only if it is gone is a new one created.
 - **Cleanup**: removing a workspace removes its worktree only when `git status` is clean (the `jidoka/<slug>`

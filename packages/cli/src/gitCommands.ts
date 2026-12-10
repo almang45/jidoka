@@ -9,6 +9,16 @@ export interface CliOutput {
 
 export const GIT_COMMANDS: ReadonlySet<string> = new Set(["checkpoint", "checkpoints", "rollback"]);
 
+// The daemon gives one git step up to 120s and a rollback or worktree launch chains several.
+export const GIT_REQUEST_TIMEOUT_MS = 600_000;
+// Commands that may run git in the daemon: checkpoints, rollback, worktree create (new) and remove (kill).
+const GIT_BACKED_COMMANDS: ReadonlySet<string> = new Set([...GIT_COMMANDS, "new", "kill"]);
+
+/** Socket timeout for `cmd`: git-backed commands outlast the daemon's own git timeouts. */
+export function requestTimeoutMs(cmd: string, defaultMs: number): number {
+  return GIT_BACKED_COMMANDS.has(cmd) ? Math.max(defaultMs, GIT_REQUEST_TIMEOUT_MS) : defaultMs;
+}
+
 function requireTarget(argv: readonly string[]): string {
   const target = argv[1];
   if (!target) throw new Error("Missing <target>");
@@ -44,6 +54,7 @@ export async function runGitCommand(argv: readonly string[], call: SocketCall, o
       `Restored checkpoint #${res.restored.id} (${res.restored.label}); deleted ${res.deletedFiles} file(s) added since. ` +
         `Undo with: jidoka rollback ${target} ${res.preRollback.id}`
     );
+    for (const skipped of res.skippedPaths ?? []) out.error(`warning: left untouched: ${skipped}`);
     return;
   }
   throw new Error(`Not a git command: ${cmd}`);
