@@ -113,7 +113,10 @@ const SESSION_ENV_KEYS = [
 
 /** Env vars agents must not inherit, so subscription CLIs never silently bill the API key. */
 export function strippedEnvVars(): string[] {
-  return process.env.JIDOKA_USE_API_KEY ? [] : [...API_KEY_ENV_VARS];
+  const stripped: string[] = process.env.JIDOKA_USE_API_KEY ? [] : [...API_KEY_ENV_VARS];
+  // The daemon's git signing socket is its own; agents keep their inherited SSH_AUTH_SOCK.
+  if (process.env.JIDOKA_SSH_AUTH_SOCK !== undefined) stripped.push("JIDOKA_SSH_AUTH_SOCK");
+  return stripped;
 }
 
 /** The subset of an agent env that tmux sessions need explicitly set. */

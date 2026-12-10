@@ -31,7 +31,7 @@ jidoka/
 │   │       ├── runtime/         # engines.ts, tmux.ts, tmuxControl.ts + controlProtocol.ts, chatRunner.ts
 │   │       ├── agentStatus/     # Claude hooks (settings file, payload validation, status mapping), screen rules, approvals
 │   │       ├── ops/             # index.ts (Account Guard, Infra, Andon, Worktrees, BgJobs), bots.ts (launchd/systemd), skills.ts
-│   │       ├── git/             # gitExec.ts (execFile wrapper), worktree.ts (.jidoka/worktrees), checkpoints.ts (refs/jidoka/checkpoints, rollback), workspaceGit.ts
+│   │       ├── git/             # gitExec.ts (execFile wrapper), worktree.ts (.jidoka/worktrees), checkpoints.ts (refs/jidoka/checkpoints, rollback), workspaceGit.ts, repoLock.ts (per-repo mutex), sshAuthSock.ts (JIDOKA_SSH_AUTH_SOCK)
 │   │       ├── harness.ts       # Core state machine & event emitter
 │   │       ├── scheduler.ts     # 5-field cron prompt scheduler
 │   │       ├── server.ts        # REST API, static web app, /ws/events, /ws/terminal/:id, Unix socket
@@ -99,6 +99,7 @@ Child agents additionally get `JIDOKA_PARENT`. The parent/child tree lives in `p
   - `JIDOKA_BOT_PREFIXES`: comma-separated launchd label (macOS) or systemd user unit (Linux) prefixes
   - `JIDOKA_MAX_CHECKPOINTS`: checkpoint refs kept per workspace (default 20)
   - Checkpoint commits honour the repo's `commit.gpgsign`/signing config; run the daemon with the signing agent reachable (e.g. `SSH_AUTH_SOCK`). Signing failures fail the checkpoint, never fall back to unsigned.
+  - `JIDOKA_SSH_AUTH_SOCK`: absolute path to an SSH agent unix socket (e.g. 1Password's) that only the daemon's git commands use as `SSH_AUTH_SOCK` (`git/sshAuthSock.ts`, read once at startup; invalid values are logged and ignored, never fatal). It is stripped from agent envs; agents keep their inherited `SSH_AUTH_SOCK`.
   - `JIDOKA_TMUX_SOCKET`: dedicated tmux socket name (default `jidoka`)
   - `JIDOKA_TOKEN`: pin the HTTP/WS bearer token instead of `$JIDOKA_DATA/token` (32-256 chars of `[A-Za-z0-9._~-]`)
   - `JIDOKA_ALLOWED_ORIGINS`: comma-separated extra browser origins allowed for CORS and WebSocket upgrades

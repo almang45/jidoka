@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { errorMessage } from "../log.js";
+import { errorMessage, logEvent } from "../log.js";
 import { whichBin } from "../runtime/engines.js";
+import { gitSshAuthSockOverride } from "./sshAuthSock.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
@@ -22,6 +23,8 @@ export interface GitRunOptions {
   cwd: string;
   env?: Record<string, string>;
   timeoutMs?: number;
+  /** Written to git's stdin, for --stdin / --pathspec-from-file=- lists too long for argv. */
+  input?: string;
 }
 
 function gitEnv(extra: Record<string, string> | undefined): NodeJS.ProcessEnv {
@@ -30,6 +33,9 @@ function gitEnv(extra: Record<string, string> | undefined): NodeJS.ProcessEnv {
   // A daemon has no TTY: never block on a credential or editor prompt.
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_EDITOR = "true";
+  // Only git sees the override; agents keep the SSH_AUTH_SOCK they inherited.
+  const sshAuthSock = gitSshAuthSockOverride();
+  if (sshAuthSock) env.SSH_AUTH_SOCK = sshAuthSock;
   return { ...env, ...extra };
 }
 
@@ -51,7 +57,7 @@ export function resolveGitBin(): Promise<string> {
 export async function runGit(args: readonly string[], opts: GitRunOptions): Promise<string> {
   const bin = await resolveGitBin();
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       bin,
       [...args],
       {
@@ -70,6 +76,13 @@ export async function runGit(args: readonly string[], opts: GitRunOptions): Prom
         resolve(stdout);
       }
     );
+    if (opts.input !== undefined) {
+      // git exiting early closes the pipe; its exit status is what reports the failure.
+      child.stdin?.on("error", (err) => {
+        logEvent("debug", "git", "stdin_write_failed", { args: args.slice(0, 2), error: errorMessage(err) });
+      });
+      child.stdin?.end(opts.input);
+    }
   });
 }
 

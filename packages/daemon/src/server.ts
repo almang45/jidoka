@@ -16,6 +16,7 @@ import { ValidationError, parseBackend, parseEngine } from "./runtime/engines.js
 import { discoverSkills } from "./ops/skills.js";
 import { WaitAbortedError, parseWaitMode, parseWaitTimeout } from "./hierarchy.js";
 import { CheckpointError, normalizeLabel, parseCheckpointId } from "./git/checkpoints.js";
+import { configureGitSshAuthSock } from "./git/sshAuthSock.js";
 import {
   Authenticator,
   WS_SUBPROTOCOL,
@@ -192,6 +193,8 @@ export async function startServer(options: {
   if (await isControlSocketLive(socketPath)) {
     throw new Error(`Jidoka daemon already running (control socket ${socketPath} is accepting connections)`);
   }
+  // Before init: restored workspaces may run git (worktree checks) right away.
+  await configureGitSshAuthSock();
   await harness.init();
 
   const token = harness.store.getToken();
