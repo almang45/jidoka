@@ -671,14 +671,17 @@ export class JidokaHarness {
     const cwd = await existingDirOrHome(ws.cwd);
 
     const sessionName = ws.externalRef || tmuxSessionNameFor(ws.id);
-    // Rebuilt every time: a recreated session should see the current memory and role.
-    const contextFile = await this.contextFiles.write(ws.id, await this.buildAgentContext(ws));
-    const created = await this.tmux.ensureSession({
-      sessionName,
-      cwd,
-      command: this.agentCommand(ws, contextFile),
-      sessionEnv: sessionEnv(agentEnv),
-    });
+    let created = false;
+    // A live session already read its context; only a (re)created one needs it rebuilt from current memory.
+    if (!(await this.tmux.hasSession(sessionName))) {
+      const contextFile = await this.contextFiles.write(ws.id, await this.buildAgentContext(ws));
+      created = await this.tmux.ensureSession({
+        sessionName,
+        cwd,
+        command: this.agentCommand(ws, contextFile),
+        sessionEnv: sessionEnv(agentEnv),
+      });
+    }
     if (created || ws.externalRef !== sessionName) {
       logEvent("info", "harness", "terminal_session_created", { workspaceId: ws.id, session: sessionName });
       ws.externalRef = sessionName;

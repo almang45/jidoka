@@ -24,6 +24,7 @@ const { JidokaHarness } = await import("../src/harness.js");
 const { CronValidationError } = await import("../src/scheduler.js");
 const { ChatBusyError } = await import("../src/runtime/chatRunner.js");
 const { ValidationError } = await import("../src/runtime/engines.js");
+const { ContextFiles } = await import("../src/agentContext.js");
 
 type Harness = InstanceType<typeof JidokaHarness>;
 
@@ -427,7 +428,30 @@ describe("JidokaHarness", () => {
       expect(eventsOf("workspace_updated")).toHaveLength(1);
     });
 
-    it("leaves a live tmux session alone and falls back to home for a missing cwd", async () => {
+    it("leaves a live tmux session alone without rebuilding its context file", async () => {
+      const ws = await harness.createWorkspace({ engine: "shell", cwd: dir });
+      vi.mocked(harness.tmux.hasSession).mockResolvedValue(true);
+      const writeSpy = vi.spyOn(ContextFiles.prototype, "write");
+      events = [];
+
+      await expect(harness.ensureTerminalSession(ws)).resolves.toEqual({ sessionName: ws.externalRef, created: false });
+      expect(harness.tmux.ensureSession).not.toHaveBeenCalled();
+      expect(writeSpy).not.toHaveBeenCalled();
+      expect(eventsOf("workspace_updated")).toEqual([]);
+    });
+
+    it("rebuilds the context file only when the session is (re)created", async () => {
+      const ws = await harness.createWorkspace({ engine: "shell", cwd: dir });
+      vi.mocked(harness.tmux.ensureSession).mockResolvedValue(true);
+      const writeSpy = vi.spyOn(ContextFiles.prototype, "write");
+      await harness.ensureTerminalSession(ws);
+      expect(writeSpy).toHaveBeenCalledTimes(1);
+      expect(writeSpy.mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(harness.tmux.ensureSession).mock.invocationCallOrder[0]
+      );
+    });
+
+    it("falls back to home for a missing cwd", async () => {
       const ws = await harness.createWorkspace({ engine: "shell", cwd: path.join(dir, "gone") });
       vi.mocked(harness.tmux.ensureSession).mockResolvedValue(false);
       const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
