@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   AgentEngine,
   CrewJob,
@@ -62,6 +62,8 @@ function UnauthorizedScreen() {
 export function App() {
   const unauthorized = useAuthState() === "unauthorized";
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  // Sidebar rendering and Alt+Up/Down must walk the same pre-order tree, not the daemon's flat order.
+  const treeRows = useMemo(() => flattenWorkspaceTree(workspaces), [workspaces]);
   const [crew, setCrew] = useState<CrewMember[]>([]);
   const [jobs, setJobs] = useState<CrewJob[]>([]);
   const [schedules, setSchedules] = useState<ScheduledPrompt[]>([]);
@@ -173,10 +175,10 @@ export function App() {
         }
       } else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         e.preventDefault();
-        if (workspaces.length === 0) return;
-        const idx = workspaces.findIndex((w) => w.id === activeId);
+        if (treeRows.length === 0) return;
+        const idx = treeRows.findIndex((r) => r.workspace.id === activeId);
         const delta = e.key === "ArrowUp" ? -1 : 1;
-        const next = workspaces[(idx + delta + workspaces.length) % workspaces.length];
+        const next = treeRows[(idx + delta + treeRows.length) % treeRows.length]?.workspace;
         if (next) {
           setActiveId(next.id);
           setNav("workspace");
@@ -185,7 +187,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [workspaces, activeId]);
+  }, [workspaces, treeRows, activeId]);
 
   const handleSelectWorkspace = (w: Workspace, asSecondary = false) => {
     setNav("workspace");
@@ -351,7 +353,7 @@ export function App() {
               No active workspaces. Click <span className="text-indigo-400">+</span> to spawn one.
             </div>
           ) : (
-            flattenWorkspaceTree(workspaces).map(({ workspace: w, depth, children }) => {
+            treeRows.map(({ workspace: w, depth, children }) => {
               const isSelected = nav === "workspace" && activeWs?.id === w.id;
               const isSecond = nav === "workspace" && splitMode && secondaryWs?.id === w.id;
               return (
