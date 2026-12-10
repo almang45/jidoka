@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { errorMessage } from "../log.js";
+import { whichBin } from "../runtime/engines.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
@@ -32,11 +33,26 @@ function gitEnv(extra: Record<string, string> | undefined): NodeJS.ProcessEnv {
   return { ...env, ...extra };
 }
 
+let gitBin: Promise<string> | null = null;
+
+/** Absolute path of git, resolved once: never let a writable PATH entry decide which binary runs. */
+export function resolveGitBin(): Promise<string> {
+  gitBin ??= whichBin("git").then((bin) => {
+    if (!bin) {
+      gitBin = null;
+      throw new Error("git executable not found; install git to use worktrees and checkpoints");
+    }
+    return bin;
+  });
+  return gitBin;
+}
+
 /** Run git with an argument array (never a shell); rejects with GitCommandError carrying stderr. */
-export function runGit(args: readonly string[], opts: GitRunOptions): Promise<string> {
+export async function runGit(args: readonly string[], opts: GitRunOptions): Promise<string> {
+  const bin = await resolveGitBin();
   return new Promise((resolve, reject) => {
     execFile(
-      "git",
+      bin,
       [...args],
       {
         cwd: opts.cwd,

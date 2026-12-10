@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import net from "node:net";
 import path from "node:path";
-import type { Checkpoint, RollbackResult, StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
+import type { StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
 import { resolveCliSocketPath } from "@jidoka/shared/paths";
 import { runHook } from "./hook.js";
 import { formatTreeLines, runReport, runWait } from "./hierarchyCommands.js";
+import { GIT_COMMANDS, reportRemoval, reportWorktree, runGitCommand } from "./gitCommands.js";
 
 // Same resolver as the daemon's DataStore, so both agree on JIDOKA_DATA and the XDG rules.
 const SOCKET_PATH = resolveCliSocketPath();
@@ -168,7 +169,7 @@ async function main(): Promise<void> {
     })) as Workspace;
     const parentNote = ws.parentId ? ` child of ${ws.parentId}` : "";
     console.log(`Created ${ws.id} (${ws.name}) [${ws.engine} / ${ws.backend}]${parentNote}`);
-    if (ws.worktree) console.log(`Worktree ${ws.worktree.path} on branch ${ws.worktree.branch}`);
+    reportWorktree(ws, console);
     return;
   }
 
@@ -265,43 +266,12 @@ async function main(): Promise<void> {
   if (cmd === "kill") {
     const res = (await callSocket("kill", { target: argv[1] })) as WorkspaceRemovalResult;
     console.log(`Removed ${argv[1]}`);
-    if (res.warning) console.error(`warning: ${res.warning}`);
+    reportRemoval(res, console);
     return;
   }
 
-  if (cmd === "checkpoint") {
-    const target = argv[1];
-    if (!target) throw new Error("Missing <target>");
-    const label = argv.slice(2).join(" ").trim() || undefined;
-    const cp = (await callSocket("checkpoint", { target, label })) as Checkpoint;
-    console.log(`Checkpoint #${cp.id} ${cp.commit.slice(0, 10)} ${cp.label}`);
-    return;
-  }
-
-  if (cmd === "checkpoints") {
-    const target = argv[1];
-    if (!target) throw new Error("Missing <target>");
-    const list = (await callSocket("checkpoints", { target })) as Checkpoint[];
-    if (list.length === 0) {
-      console.log("No checkpoints.");
-      return;
-    }
-    for (const cp of list) {
-      console.log(`#${String(cp.id).padEnd(4)} ${new Date(cp.createdAt).toISOString()} ${cp.commit.slice(0, 10)} ${cp.label}`);
-    }
-    return;
-  }
-
-  if (cmd === "rollback") {
-    const target = argv[1];
-    const checkpoint = argv[2];
-    if (!target || !checkpoint) throw new Error("Usage: jidoka rollback <target> <checkpoint-id> [--force]");
-    const force = argv.slice(3).includes("--force");
-    const res = (await callSocket("rollback", { target, checkpoint, force })) as RollbackResult;
-    console.log(
-      `Restored checkpoint #${res.restored.id} (${res.restored.label}); deleted ${res.deletedFiles} file(s) added since. ` +
-        `Undo with: jidoka rollback ${target} ${res.preRollback.id}`
-    );
+  if (GIT_COMMANDS.has(cmd)) {
+    await runGitCommand(argv, (c, args) => callSocket(c, args), console);
     return;
   }
 

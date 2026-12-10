@@ -12,7 +12,10 @@ import {
   pruneCheckpoints,
   restoreCheckpoint,
 } from "../src/git/checkpoints.js";
-import { createJidokaWorktree, removeJidokaWorktree, slugify } from "../src/git/worktree.js";
+import { createJidokaWorktree, ensureJidokaExcluded, gitTopLevel, removeJidokaWorktree, slugify } from "../src/git/worktree.js";
+import { GitCommandError, resolveGitBin, runGit, tryGit } from "../src/git/gitExec.js";
+import { autoCheckpoint, jidokaWorktreeRepos, releaseWorkspaceGit } from "../src/git/workspaceGit.js";
+import type { Workspace } from "@jidoka/shared";
 import { ValidationError } from "../src/runtime/engines.js";
 
 // Isolate from the developer's git config (signing, hooks, templates) so tests behave the same everywhere.
@@ -134,6 +137,50 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
       expect(res.warning).toMatch(/uncommitted change/);
       expect(await exists(path.join(worktree.path, "untracked.txt"))).toBe(true);
     });
+
+    it("refuses a repository without commits", async () => {
+      const fresh = path.join(tmp, "empty-repo");
+      await fs.mkdir(fresh);
+      git(fresh, "init", "-q");
+      await expect(createJidokaWorktree({ cwd: fresh, name: "x", fallbackSlug: "x" })).rejects.toThrow(/no commits yet/);
+    });
+
+    it("gitTopLevel answers null for missing paths, files and plain directories", async () => {
+      expect(await gitTopLevel(path.join(tmp, "missing"))).toBeNull();
+      expect(await gitTopLevel(path.join(repo, "README.md"))).toBeNull();
+      expect(await gitTopLevel(tmp)).toBeNull();
+      expect(await gitTopLevel(path.join(repo, "src"))).toBe(repo);
+    });
+
+    it("adds the exclude entry once, even when called repeatedly", async () => {
+      await ensureJidokaExcluded(repo);
+      await ensureJidokaExcluded(repo);
+      const exclude = await fs.readFile(path.join(repo, ".git", "info", "exclude"), "utf8");
+      expect(exclude.match(/^\.jidoka\/$/gm)).toHaveLength(1);
+    });
+
+    it("prunes git's bookkeeping for a worktree deleted by hand", async () => {
+      const { worktree } = await createJidokaWorktree({ cwd: repo, name: "gone", fallbackSlug: "x" });
+      await fs.rm(worktree.path, { recursive: true, force: true });
+      expect(await removeJidokaWorktree(worktree)).toEqual({ removed: true, branchDeleted: true });
+      expect(git(repo, "worktree", "list", "--porcelain")).not.toContain("gone");
+    });
+
+    it("keeps a locked worktree and reports git's refusal", async () => {
+      const { worktree } = await createJidokaWorktree({ cwd: repo, name: "locked", fallbackSlug: "x" });
+      git(repo, "worktree", "lock", worktree.path);
+      const res = await removeJidokaWorktree(worktree);
+      expect(res.removed).toBe(false);
+      expect(res.warning).toMatch(/Kept worktree .*locked/);
+    });
+
+    it("keeps a worktree whose status cannot be read", async () => {
+      const plain = path.join(tmp, "not-a-worktree");
+      await fs.mkdir(plain);
+      const res = await removeJidokaWorktree({ repoRoot: repo, path: plain, branch: "jidoka/x", baseCommit: "HEAD" });
+      expect(res.removed).toBe(false);
+      expect(res.warning).toMatch(/cannot read its status/);
+    });
   });
 
   describe("checkpoints", () => {
@@ -254,6 +301,30 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
       expect(await exists(path.join(repo, "README.md"))).toBe(false);
     });
 
+
+    it("snapshots committed files when the repository has no index file yet", async () => {
+      await fs.rm(path.join(repo, ".git", "index"));
+      const cp = await createCheckpoint(repo, "ws-test", "no index");
+      expect(git(repo, "ls-tree", "-r", "--name-only", cp.tree)).toContain("src/a.txt");
+    });
+
+    it("ignores foreign refs under the checkpoint prefix", async () => {
+      const cp = await createCheckpoint(repo, "ws-test", "real");
+      git(repo, "update-ref", "refs/jidoka/checkpoints/ws-test/not-a-number", cp.commit);
+      expect((await listCheckpoints(repo, "ws-test")).map((c) => c.id)).toEqual([1]);
+    });
+
+    it("rollback stops pruning directories that still hold ignored files", async () => {
+      await write(path.join(repo, ".gitignore"), "node_modules/\n*.log\n");
+      const cp = await createCheckpoint(repo, "ws-test", "before logs");
+      await write(path.join(repo, "logs", "new.txt"), "added\n");
+      await write(path.join(repo, "logs", "debug.log"), "ignored\n");
+      const res = await restoreCheckpoint(repo, "ws-test", cp.id);
+      expect(res.deletedFiles).toBe(1);
+      expect(await exists(path.join(repo, "logs", "new.txt"))).toBe(false);
+      expect(await exists(path.join(repo, "logs", "debug.log"))).toBe(true);
+    });
+
     it("rejects an unknown checkpoint id", async () => {
       await expect(restoreCheckpoint(repo, "ws-test", 42)).rejects.toThrow(/Checkpoint 42 not found/);
     });
@@ -268,6 +339,60 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
       expect(git(worktree.path, "ls-tree", "-r", "--name-only", wt.tree)).toContain("agent.txt");
       // Refs are shared through the common dir, so the main checkout can list them too.
       expect((await listCheckpoints(repo, "ws-agent")).map((c) => c.id)).toEqual([1]);
+    });
+  });
+
+
+  describe("git runner", () => {
+    it("resolves git to an absolute path", async () => {
+      expect(path.isAbsolute(await resolveGitBin())).toBe(true);
+    });
+
+    it("surfaces stderr in GitCommandError and treats a non-zero exit as a probe's no", async () => {
+      await expect(runGit(["rev-parse", "--verify", "no-such-ref"], { cwd: repo })).rejects.toBeInstanceOf(GitCommandError);
+      expect(await tryGit(["rev-parse", "--verify", "--quiet", "no-such-ref"], { cwd: repo })).toBeNull();
+    });
+
+    it("rethrows spawn failures from tryGit instead of hiding them", async () => {
+      await expect(tryGit(["status"], { cwd: path.join(tmp, "missing-dir") })).rejects.toThrow(GitCommandError);
+    });
+  });
+
+  describe("workspace helpers", () => {
+    const ws = (patch: Partial<Workspace>): Workspace => ({
+      id: "ws-helper",
+      name: "helper",
+      engine: "shell",
+      backend: "tmux",
+      cwd: repo,
+      status: "idle",
+      activity: "",
+      unread: 0,
+      needsAttention: false,
+      createdAt: 0,
+      updatedAt: 0,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      messages: [],
+      ...patch,
+    });
+
+    it("autoCheckpoint skips non-repos and never throws", async () => {
+      expect(await autoCheckpoint(ws({ cwd: tmp }), "x")).toBeNull();
+      expect(await autoCheckpoint(ws({ id: "../bad" }), "x")).toBeNull();
+      expect(await autoCheckpoint(ws({}), "ok")).toMatchObject({ id: 1, label: "ok" });
+    });
+
+    it("releaseWorkspaceGit turns git failures into a warning", async () => {
+      const warning = await releaseWorkspaceGit(
+        ws({ worktree: { repoRoot: path.join(tmp, "vanished"), path: path.join(tmp, "vanished", "wt"), branch: "jidoka/x", baseCommit: "HEAD" } })
+      );
+      expect(warning).toMatch(/Git cleanup for helper failed/);
+      expect(await releaseWorkspaceGit(ws({ cwd: tmp }))).toBeUndefined();
+    });
+
+    it("lists the repos hosting workspace worktrees", () => {
+      const wt = { repoRoot: repo, path: path.join(repo, ".jidoka", "worktrees", "a"), branch: "jidoka/a", baseCommit: "x" };
+      expect(jidokaWorktreeRepos([ws({}), ws({ worktree: wt })])).toEqual([repo]);
     });
   });
 

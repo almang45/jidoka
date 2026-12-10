@@ -404,7 +404,7 @@ export class OpsManager {
 
   /** `extraRepos`: repos hosting Jidoka worktrees, listed even when they sit outside the scan roots. */
   async readWorktrees(force = false, extraRepos: readonly string[] = []): Promise<WorktreeRepo[]> {
-    const extraKey = [...new Set(extraRepos)].sort().join("\0");
+    const extraKey = [...new Set(extraRepos)].sort((a, b) => a.localeCompare(b)).join("\0");
     const extraChanged = extraKey !== this.lastExtraRepoKey;
     // Time-based regardless of result: an empty scan is just as expensive to repeat.
     if (

@@ -52,16 +52,23 @@ export async function ensureJidokaExcluded(topLevel: string): Promise<void> {
   logEvent("info", "git", "exclude_added", { excludeFile, pattern: EXCLUDE_PATTERN });
 }
 
+/** Strip leading/trailing '-' without a regex: anchored `-+$` patterns backtrack quadratically. */
+function trimDashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === "-") start++;
+  while (end > start && value[end - 1] === "-") end--;
+  return value.slice(start, end);
+}
+
 /** Lowercase [a-z0-9-] slug usable both as a directory and as a branch component. */
 export function slugify(name: string, fallback: string): string {
-  const slug = name
+  const collapsed = name
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, MAX_SLUG_LENGTH)
-    .replace(/-+$/, "");
+    .replace(/[^a-z0-9]+/g, "-");
+  const slug = trimDashes(trimDashes(collapsed).slice(0, MAX_SLUG_LENGTH));
   return slug || fallback;
 }
 
