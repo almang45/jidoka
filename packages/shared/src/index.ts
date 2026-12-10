@@ -122,11 +122,19 @@ export interface ScheduledPrompt {
   cwd: string;
   enabled: boolean;
   lastRunAt?: number;
-  lastStatus?: "ok" | "error";
+  lastStatus?: ScheduleRunStatus;
+  /** Result excerpt of the last finished run (or the error message when it failed). */
   lastOutput?: string;
   nextRunAt?: number;
   /** Workspace reused by untargeted runs, so each fire does not create a new one. */
   runWorkspaceId?: string;
+  /** Delivery channel ids notified when a run finishes. */
+  deliver?: string[];
+  /** Which outcomes are delivered; defaults to "always". */
+  notifyOn?: ScheduleNotifyOn;
+  lastFinishedAt?: number;
+  lastError?: string;
+  lastDelivery?: ScheduleDeliveryResult;
 }
 
 export interface SkillEntry {
@@ -403,4 +411,36 @@ export interface WorkspaceRemovalResult {
   ok: true;
   /** Set when cleanup left something behind (e.g. a dirty worktree that was kept). */
   warning?: string;
+}
+
+// ---- Scheduled prompt delivery (Telegram / Slack / ntfy / webhook) ----
+
+export type DeliveryChannelType = "telegram" | "slack" | "ntfy" | "webhook";
+
+export type ScheduleNotifyOn = "success" | "failure" | "always";
+
+/** "running" until the run finishes; "timeout" counts as a failure for notifyOn. */
+export type ScheduleRunStatus = "running" | "ok" | "error" | "timeout";
+
+/** Public view of a configured channel: never carries tokens or full webhook URLs. */
+export interface DeliveryChannelInfo {
+  id: string;
+  type: DeliveryChannelType;
+  source: "env" | "file";
+  /** Masked destination, e.g. "chat ••••1234" or "https://hooks.example.com/••••". */
+  target: string;
+}
+
+export interface DeliveryChannelsState {
+  channels: DeliveryChannelInfo[];
+  /** Path of the optional 0600 channels file. */
+  configPath: string;
+  /** Problems found while loading channel config; never contain secret values. */
+  errors: string[];
+}
+
+export interface ScheduleDeliveryResult {
+  at: number;
+  delivered: string[];
+  failed: Array<{ channel: string; error: string }>;
 }

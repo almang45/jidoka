@@ -34,6 +34,8 @@ jidoka/
 │   │       ├── git/             # gitExec.ts (execFile wrapper), worktree.ts (.jidoka/worktrees), checkpoints.ts (refs/jidoka/checkpoints, rollback), workspaceGit.ts, repoLock.ts (per-repo mutex), sshAuthSock.ts (JIDOKA_SSH_AUTH_SOCK)
 │   │       ├── harness.ts       # Core state machine & event emitter
 │   │       ├── scheduler.ts     # 5-field cron prompt scheduler
+│   │       ├── scheduleRuns.ts  # Tracks one in-flight run per schedule until it finishes (chat turn end, tmux quiet, timeout)
+│   │       ├── delivery/        # channels.ts (env + 0600 channels.json), format.ts, transport.ts (retry/backoff), index.ts
 │   │       ├── server.ts        # REST API, static web app, /ws/events, /ws/terminal/:id, Unix socket
 │   │       ├── stateMigration.ts # One-shot removal of legacy herdr state + viewer sessions
 │   │       ├── templates.ts     # Role templates (frontmatter parse/validate, CRUD, default seeds)
@@ -87,6 +89,8 @@ jidoka new --name fixer --worktree        # own git worktree at <repo>/.jidoka/w
 jidoka checkpoint "$JIDOKA_WORKSPACE" "before risky change"
 jidoka checkpoints "$JIDOKA_WORKSPACE"
 jidoka rollback "$JIDOKA_WORKSPACE" 3     # refuses while working unless --force; saves a pre-rollback checkpoint
+jidoka schedule list
+jidoka schedule pause|resume|run <id|name>
 jidoka login-url   # Web UI login URL (contains the API token)
 jidoka new --template reviewer --backend tmux
 jidoka template list | show <slug>
@@ -114,6 +118,8 @@ Every agent Jidoka launches receives a context built by `packages/daemon/src/age
   - `JIDOKA_TMUX_SOCKET`: dedicated tmux socket name (default `jidoka`)
   - `JIDOKA_TOKEN`: pin the HTTP/WS bearer token instead of `$JIDOKA_DATA/token` (32-256 chars of `[A-Za-z0-9._~-]`)
   - `JIDOKA_ALLOWED_ORIGINS`: comma-separated extra browser origins allowed for CORS and WebSocket upgrades
+  - `JIDOKA_TELEGRAM_BOT_TOKEN`/`JIDOKA_TELEGRAM_CHAT_ID`, `JIDOKA_SLACK_WEBHOOK_URL`, `JIDOKA_NTFY_URL`(+`_TOKEN`), `JIDOKA_WEBHOOK_URL`(+`_SECRET`): schedule delivery channels; more in `$JIDOKA_DATA/channels.json` (must be `0600`)
+  - `JIDOKA_SCHEDULE_TIMEOUT_MS`: when a schedule run is reported as `timeout` (default 30 min)
   - `JIDOKA_USE_API_KEY=1`: opt-in to keep `ANTHROPIC_API_KEY` in spawned Claude processes (stripped by default to prevent accidental API billing)
   - `JIDOKA_CLAUDE_HOOKS=0`: disable Claude Code hooks (status falls back to screen rules, no web approvals)
   - `JIDOKA_HOOK_COMMAND`: absolute path to the `jidoka` CLI used by hooks (default: `JIDOKA_CLI_PATH`, then the CLI built next to the daemon, else `jidoka` on PATH)

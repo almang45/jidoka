@@ -25,7 +25,7 @@ Jidoka is **tmux-only**: tmux is its single terminal runtime and it does not she
 - **Crew Mode & Kanban Board**: Hire specialized AI crew members with persistent Markdown memory, dispatch sub-agent jobs, and Approve or Send Back with feedback.
 - **Git Worktrees, Checkpoints & Rollback**: Launch any workspace or crew job in its own `git worktree` (`<repo>/.jidoka/worktrees/<slug>` on branch `jidoka/<slug>`), snapshot its files on job start or on demand, and roll back with an automatic "pre-rollback" checkpoint. See [Worktrees & checkpoints](#worktrees--checkpoints).
 - **Role Templates, Shared Memory & Transcript Search**: Reusable roles in `<data dir>/templates/<slug>.md` (frontmatter: `name`, `description`, `engine`, `skills`, `personality`; body = role instructions; `reviewer`, `implementer` and `researcher` are seeded into an empty dir). `MEMORY.md` (shared facts) and `USER.md` (user profile), 8 KB each, are injected into every agent Jidoka launches together with the role and crew memory. Chat history and tmux scrollback are snapshotted into `<data dir>/transcripts/` and searchable from the **Memory & Search** view or `jidoka search`. See [Role templates, memory & transcripts](#role-templates-memory--transcripts).
-- **Scheduled Prompts & Skills**: 5-field cron scheduled prompts plus unified discovery of installed skills (`~/.config/skillshare/skills`, `~/.agents/skills`, `~/.gemini/config/skills`).
+- **Scheduled Prompts & Skills**: 5-field cron scheduled prompts (pause/resume, run now, last run status) with result delivery to Telegram, Slack, ntfy or a generic webhook, plus unified discovery of installed skills (`~/.config/skillshare/skills`, `~/.agents/skills`, `~/.gemini/config/skills`).
 - **Built-In Factory Floor Ops**:
   - **Andon Bridge**: Atomically mirrors live agent status to `~/.cache/claude-andon/sessions/jidoka-*.json` and drives the top-bar lamp.
   - **Account Guard**: Tracks 5h / 7d usage limits across auto-discovered `~/.claude-*` profiles via `session-migrate` state files.
@@ -110,6 +110,8 @@ node packages/cli/dist/index.js template list            # or: template show rev
 node packages/cli/dist/index.js memory append USER "Prefers terse answers"
 node packages/cli/dist/index.js memory edit-path MEMORY  # e.g. $EDITOR "$(jidoka memory edit-path)"
 node packages/cli/dist/index.js search "flaky integration test" -n 5
+node packages/cli/dist/index.js schedule list
+node packages/cli/dist/index.js schedule pause|resume|run <id|name>
 ```
 
 ### Agent trees
@@ -185,6 +187,45 @@ Optional `~/.config/jidoka/config.json`:
 `JIDOKA_DATA` (or `--data`) overrides the data dir and keeps the socket inside it, so isolated
 instances never share a socket. The CLI resolves the socket the same way, after `JIDOKA_SOCKET`
 (which the daemon sets for every agent it spawns).
+
+### Schedule delivery channels
+
+When a scheduled run finishes, Jidoka can send `<schedule name> — <status>` plus a result excerpt
+(chat: the final assistant reply; tmux: the last 40 screen lines once the pane goes quiet) to the
+channels listed in the schedule's `deliver` array, filtered by `notifyOn` (`success`, `failure` or
+`always`, the default). Runs still going after `JIDOKA_SCHEDULE_TIMEOUT_MS` (default 30 min) are
+reported as `timeout`. A run that is still in progress refuses a second fire (HTTP 409).
+
+Secrets come only from env vars or `<data dir>/channels.json`. They are never written to
+`state.json`, never logged, and the API only returns masked targets.
+
+| Channel id (env) | Variables |
+|---|---|
+| `telegram` | `JIDOKA_TELEGRAM_BOT_TOKEN`, `JIDOKA_TELEGRAM_CHAT_ID` (Bot API `sendMessage`, MarkdownV2) |
+| `slack` | `JIDOKA_SLACK_WEBHOOK_URL` (incoming webhook) |
+| `ntfy` | `JIDOKA_NTFY_URL` (topic URL), optional `JIDOKA_NTFY_TOKEN` |
+| `webhook` | `JIDOKA_WEBHOOK_URL`, optional `JIDOKA_WEBHOOK_SECRET` (HMAC-SHA256 in `X-Jidoka-Signature: sha256=<hex>`) |
+
+For more (or named) channels, create `channels.json` with mode `0600`. The daemon refuses to load it
+if it is group/world-accessible, a symlink, or owned by another user. Env channels win on an id clash.
+
+```json
+{
+  "channels": [
+    { "id": "ops-tg", "type": "telegram", "botToken": "<token>", "chatId": "-1001234567890" },
+    { "id": "team", "type": "slack", "webhookUrl": "https://hooks.slack.com/services/..." },
+    { "id": "phone", "type": "ntfy", "topicUrl": "https://ntfy.sh/<topic>", "token": "<optional>" },
+    { "id": "ci", "type": "webhook", "url": "https://hooks.example.com/jidoka", "secret": "<optional>" }
+  ]
+}
+```
+
+URLs must be https; plain http is allowed only for ntfy/webhook on localhost. Each send times out after
+10 s and is retried up to 3 times with jittered exponential backoff on network errors, 408, 429
+(honouring `Retry-After`) and 5xx. Messages are truncated to each platform's limit. The Schedules view
+has a Channels panel (reload + test-send) and deliver checkboxes. The API offers `GET /api/channels[?reload=1]`,
+`POST /api/channels/:id/test`, `PATCH /api/schedules/:id` (`deliver`, `notifyOn`), and
+`POST /api/schedules/:id/{pause,resume,run}`.
 
 ### Terminals (tmux control mode)
 

@@ -12,6 +12,7 @@ import type {
   NotificationToast,
   OpsSnapshot,
   RuntimeBackend,
+  ScheduleNotifyOn,
   ScheduledPrompt,
   RollbackResult,
   ServerEvent,
@@ -51,6 +52,14 @@ import {
   withContextFile,
 } from "./agentContext.js";
 import { TranscriptStore, chatTranscriptText, searchDocuments, type TranscriptDoc } from "./transcripts.js";
+import { ChannelRegistry, ScheduleDelivery } from "./delivery/index.js";
+import {
+  ScheduleBusyError,
+  ScheduleRunTracker,
+  reconcileInterruptedRuns,
+  type RunOutcome,
+  type ScheduleRunHandle,
+} from "./scheduleRuns.js";
 
 export type EventListener = (event: ServerEvent) => void;
 
@@ -94,6 +103,8 @@ export class JidokaHarness {
   readonly agentStatus: AgentStatusService;
   readonly hierarchy: AgentHierarchy;
   private scheduler: PromptScheduler;
+  readonly delivery: ScheduleDelivery;
+  private readonly scheduleRuns: ScheduleRunTracker;
   private listeners = new Set<EventListener>();
   private opsCache: OpsSnapshot | null = null;
   private opsTimer: NodeJS.Timeout | null = null;
@@ -142,6 +153,12 @@ export class JidokaHarness {
       },
     });
     this.subscribe((event) => this.hierarchy.onEvent(event));
+    this.delivery = new ScheduleDelivery(new ChannelRegistry(this.store.dataDir));
+    this.scheduleRuns = new ScheduleRunTracker({
+      getWorkspace: (id) => this.store.getState().workspaces.find((w) => w.id === id),
+      captureScreen: (ref, lines) => this.tmux.captureScreen(ref, lines),
+      onFinish: (scheduleId, outcome) => this.finishScheduleRun(scheduleId, outcome),
+    });
   }
 
   async init(): Promise<void> {
@@ -222,6 +239,7 @@ export class JidokaHarness {
         changed = true;
       }
     }
+    if (reconcileInterruptedRuns(state.schedules)) changed = true;
     if (changed) this.store.scheduleSave();
   }
 
@@ -229,6 +247,7 @@ export class JidokaHarness {
     this.stopped = true;
     this.scheduler.stop();
     this.hierarchy.stop();
+    this.scheduleRuns.stopAll();
     if (this.opsTimer) clearTimeout(this.opsTimer);
     if (this.statusTimer) clearTimeout(this.statusTimer);
     this.agentStatus.stop();
@@ -482,7 +501,7 @@ export class JidokaHarness {
   async sendMessage(
     idOrName: string,
     text: string,
-    opts?: { fromWorkspace?: string; wait?: boolean; preamble?: string }
+    opts?: { fromWorkspace?: string; wait?: boolean; preamble?: string; onTurnEnd?: (outcome: RunOutcome) => void }
   ): Promise<{ workspace: Workspace; reply?: string }> {
     const ws = this.findWorkspace(idOrName);
     if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
@@ -558,6 +577,7 @@ export class JidokaHarness {
               ws.id
             );
             this.checkJobCompletion(ws, finalText);
+            opts?.onTurnEnd?.({ status: "ok", text: finalText });
             resolve(finalText);
           },
           onInterrupted: (partialText) => {
@@ -565,6 +585,7 @@ export class JidokaHarness {
             this.emit({ type: "workspace_updated", workspace: ws });
             this.store.scheduleSave();
             this.failJob(ws, "Interrupted before completion.");
+            opts?.onTurnEnd?.({ status: "error", text: `Interrupted before completion.\n${partialText}` });
             resolve(partialText ? `${partialText}\n[interrupted]` : "[interrupted]");
           },
           onError: (err) => {
@@ -578,6 +599,7 @@ export class JidokaHarness {
             this.emit({ type: "workspace_updated", workspace: ws });
             this.store.scheduleSave();
             this.failJob(ws, `Error: ${err}`);
+            opts?.onTurnEnd?.({ status: "error", text: `Error: ${err}` });
             resolve(`Error: ${err}`);
           },
         }
@@ -721,6 +743,7 @@ export class JidokaHarness {
     await this.contextFiles.remove(ws.id).catch((err: unknown) => {
       logEvent("warn", "harness", "context_file_remove_failed", { workspaceId: ws.id, error: errorMessage(err) });
     });
+    this.scheduleRuns.workspaceRemoved(ws.id);
     const state = this.store.getState();
     state.workspaces = state.workspaces.filter((w) => w.id !== ws.id);
     this.store.scheduleSave();
@@ -1079,6 +1102,8 @@ export class JidokaHarness {
     cwd?: string;
     targetWorkspaceId?: string;
     targetCrewId?: string;
+    deliver?: string[];
+    notifyOn?: ScheduleNotifyOn;
   }): ScheduledPrompt {
     // Throws CronValidationError so a schedule that could never fire is not persisted.
     const parsed = validateCron(opts.cron);
@@ -1093,64 +1118,125 @@ export class JidokaHarness {
       targetCrewId: opts.targetCrewId,
       enabled: true,
       nextRunAt: nextCronRun(parsed),
+      deliver: opts.deliver?.length ? opts.deliver : undefined,
+      notifyOn: opts.notifyOn,
     };
     this.store.getState().schedules.push(sched);
-    this.store.scheduleSave();
-    this.emit({ type: "schedules_updated", schedules: this.store.getState().schedules });
+    this.emitSchedules();
     return sched;
   }
 
-  toggleSchedule(id: string, enabled: boolean): ScheduledPrompt | undefined {
-    const sched = this.store.getState().schedules.find((s) => s.id === id);
+  findSchedule(idOrName: string): ScheduledPrompt | undefined {
+    const list = this.store.getState().schedules;
+    return list.find((s) => s.id === idOrName) || list.find((s) => s.name.toLowerCase() === idOrName.toLowerCase());
+  }
+
+  private emitSchedules(): void {
+    this.store.scheduleSave();
+    this.emit({ type: "schedules_updated", schedules: this.store.getState().schedules });
+  }
+
+  /** Pause/resume: a paused schedule keeps its config and can still be run on demand. */
+  toggleSchedule(idOrName: string, enabled: boolean): ScheduledPrompt | undefined {
+    const sched = this.findSchedule(idOrName);
     if (!sched) return undefined;
     sched.enabled = enabled;
     sched.nextRunAt = enabled ? nextCronRun(sched.cron) : undefined;
-    this.store.scheduleSave();
-    this.emit({ type: "schedules_updated", schedules: this.store.getState().schedules });
+    this.emitSchedules();
+    return sched;
+  }
+
+  updateScheduleDelivery(
+    idOrName: string,
+    patch: { deliver?: string[]; notifyOn?: ScheduleNotifyOn }
+  ): ScheduledPrompt | undefined {
+    const sched = this.findSchedule(idOrName);
+    if (!sched) return undefined;
+    if (patch.deliver !== undefined) sched.deliver = patch.deliver.length ? patch.deliver : undefined;
+    if (patch.notifyOn !== undefined) sched.notifyOn = patch.notifyOn;
+    this.emitSchedules();
     return sched;
   }
 
   removeSchedule(id: string): void {
     const s = this.store.getState();
     s.schedules = s.schedules.filter((x) => x.id !== id);
-    this.store.scheduleSave();
-    this.emit({ type: "schedules_updated", schedules: s.schedules });
+    this.emitSchedules();
   }
 
-  async triggerSchedule(id: string): Promise<void> {
-    const sched = this.store.getState().schedules.find((s) => s.id === id);
-    if (!sched) throw new Error(`Schedule not found: ${id}`);
-    sched.lastRunAt = Date.now();
-    sched.nextRunAt = nextCronRun(sched.cron);
-
-    try {
-      if (sched.targetWorkspaceId && this.findWorkspace(sched.targetWorkspaceId)) {
-        await this.sendMessage(sched.targetWorkspaceId, `[scheduled: ${sched.name}] ${sched.prompt}`);
-      } else {
-        const reused = sched.runWorkspaceId
-          ? this.store.getState().workspaces.find((w) => w.id === sched.runWorkspaceId)
-          : undefined;
-        if (reused) {
-          // A still-running previous fire makes this throw busy, which skips the overlap.
-          await this.sendMessage(reused.id, sched.prompt);
-        } else {
-          const ws = await this.createWorkspace({
-            name: `cron:${sched.name}`,
-            engine: sched.engine,
-            backend: "chat",
-            cwd: sched.cwd,
-            crewId: sched.targetCrewId,
-          });
-          sched.runWorkspaceId = ws.id;
-          await this.sendMessage(ws.id, sched.prompt);
-        }
-      }
-      sched.lastStatus = "ok";
-    } catch (err) {
-      sched.lastStatus = "error";
-      sched.lastOutput = err instanceof Error ? err.message : String(err);
+  /**
+   * Dispatches one run and returns as soon as the prompt is sent; completion (and delivery) is
+   * reported later through the run tracker. Overlapping runs of one schedule are refused.
+   */
+  async triggerSchedule(idOrName: string): Promise<ScheduledPrompt> {
+    const sched = this.findSchedule(idOrName);
+    if (!sched) throw new Error(`Schedule not found: ${idOrName}`);
+    if (this.scheduleRuns.isActive(sched.id)) {
+      logEvent("warn", "schedule", "overlap_skipped", { scheduleId: sched.id, scheduleName: sched.name });
+      throw new ScheduleBusyError(sched.name);
     }
-    this.store.scheduleSave();
-    this.emit({ type: "schedules_updated", schedules: this.store.getState().schedules });
+    sched.lastRunAt = Date.now();
+    sched.nextRunAt = sched.enabled ? nextCronRun(sched.cron) : undefined;
+    sched.lastStatus = "running";
+    sched.lastError = undefined;
+    sched.lastFinishedAt = undefined;
+    this.emitSchedules();
+
+    let run: ScheduleRunHandle | undefined;
+    try {
+      const { workspace, text } = await this.resolveScheduleTarget(sched);
+      run = this.scheduleRuns.begin(sched.id, workspace.id);
+      const handle = run;
+      await this.sendMessage(workspace.id, text, { onTurnEnd: (outcome) => handle.finish(outcome) });
+      run.dispatched();
+    } catch (err) {
+      const failure: RunOutcome = { status: "error", text: errorMessage(err) };
+      if (run) run.finish(failure);
+      else this.finishScheduleRun(sched.id, failure);
+    }
+    return sched;
+  }
+
+  private async resolveScheduleTarget(sched: ScheduledPrompt): Promise<{ workspace: Workspace; text: string }> {
+    const target = sched.targetWorkspaceId ? this.findWorkspace(sched.targetWorkspaceId) : undefined;
+    if (target) return { workspace: target, text: `[scheduled: ${sched.name}] ${sched.prompt}` };
+    const reused = sched.runWorkspaceId
+      ? this.store.getState().workspaces.find((w) => w.id === sched.runWorkspaceId)
+      : undefined;
+    if (reused) return { workspace: reused, text: sched.prompt };
+    const ws = await this.createWorkspace({
+      name: `cron:${sched.name}`,
+      engine: sched.engine,
+      backend: "chat",
+      cwd: sched.cwd,
+      crewId: sched.targetCrewId,
+    });
+    sched.runWorkspaceId = ws.id;
+    return { workspace: ws, text: sched.prompt };
+  }
+
+  private finishScheduleRun(scheduleId: string, outcome: RunOutcome): void {
+    const sched = this.store.getState().schedules.find((s) => s.id === scheduleId);
+    if (!sched) return;
+    sched.lastStatus = outcome.status;
+    sched.lastFinishedAt = Date.now();
+    sched.lastOutput = outcome.text;
+    sched.lastError = outcome.status === "ok" ? undefined : outcome.text.split("\n")[0] || outcome.status;
+    logEvent(outcome.status === "ok" ? "info" : "warn", "schedule", "run_finished", {
+      scheduleId: sched.id,
+      scheduleName: sched.name,
+      status: outcome.status,
+    });
+    this.emitSchedules();
+    this.delivery
+      .deliverRun(sched, outcome, sched.lastFinishedAt)
+      .then((result) => {
+        if (!result) return;
+        sched.lastDelivery = result;
+        this.emitSchedules();
+      })
+      .catch((err: unknown) => {
+        logEvent("error", "delivery", "deliver_run_failed", { scheduleId: sched.id, error: errorMessage(err) });
+      });
   }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import net from "node:net";
 import path from "node:path";
-import type { StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
+import type { ScheduledPrompt, StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
 import { runKnowledgeCommand } from "./knowledge.js";
 import { resolveCliSocketPath } from "@jidoka/shared/paths";
 import { runHook } from "./hook.js";
@@ -100,6 +100,8 @@ Usage:
   jidoka checkpoint <target> [label]     snapshot the workspace's files (HEAD/index/stash untouched)
   jidoka checkpoints <target>            list checkpoints
   jidoka rollback <target> <id> [--force]  restore files to a checkpoint (saves a pre-rollback one first)
+  jidoka schedule list
+  jidoka schedule pause|resume|run <id|name>
   jidoka ops
   jidoka template list | show <slug>
   jidoka memory show [MEMORY|USER] | edit-path [MEMORY|USER] | append <MEMORY|USER> <text>
@@ -107,6 +109,35 @@ Usage:
   jidoka login-url          print the Web UI login URL (contains the API token)
   jidoka hook <event>       internal: Claude Code hook entry point (reads hook JSON on stdin)
 `);
+}
+
+function formatTime(ms: number | undefined): string {
+  return ms ? new Date(ms).toLocaleString() : "-";
+}
+
+function printSchedule(s: ScheduledPrompt): void {
+  const state = s.enabled ? "active" : "paused";
+  const last = s.lastStatus ? `${s.lastStatus} @ ${formatTime(s.lastFinishedAt ?? s.lastRunAt)}` : "never run";
+  const deliver = s.deliver?.length ? ` -> ${s.deliver.join(",")} (${s.notifyOn ?? "always"})` : "";
+  console.log(`${s.id.padEnd(16)} ${state.padEnd(7)} ${s.cron.padEnd(16)} ${s.name}${deliver}`);
+  console.log(`${"".padEnd(16)} last: ${last}; next: ${formatTime(s.nextRunAt)}`);
+  if (s.lastError) console.log(`${"".padEnd(16)} error: ${s.lastError}`);
+}
+
+async function scheduleCommand(sub: string | undefined, target: string | undefined): Promise<void> {
+  if (sub === "list" || sub === "ls" || sub === undefined) {
+    const list = (await callSocket("schedule.list")) as ScheduledPrompt[];
+    if (list.length === 0) console.log("No schedules.");
+    for (const s of list) printSchedule(s);
+    return;
+  }
+  if (sub !== "pause" && sub !== "resume" && sub !== "run") {
+    throw new Error(`Unknown schedule subcommand: ${sub} (expected list, pause, resume or run)`);
+  }
+  if (!target) throw new Error(`Missing <id|name> for schedule ${sub}`);
+  const sched = (await callSocket(`schedule.${sub}`, { target })) as ScheduledPrompt;
+  const verb = { pause: "Paused", resume: "Resumed", run: "Started run of" }[sub];
+  console.log(`${verb} ${sched.id} (${sched.name})`);
 }
 
 async function main(): Promise<void> {
@@ -317,6 +348,10 @@ async function main(): Promise<void> {
   }
 
   if (await runKnowledgeCommand(argv, callSocket)) return;
+  if (cmd === "schedule") {
+    await scheduleCommand(argv[1], argv[2]);
+    return;
+  }
 
   if (cmd === "login-url") {
     const { url } = (await callSocket("login-url")) as { url: string };

@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -155,6 +156,130 @@ describe("server error mapping", () => {
     await vi.waitFor(() => expect(server.harness.hierarchy.pendingWaiterCount()).toBe(1));
     conn.destroy();
     await vi.waitFor(() => expect(server.harness.hierarchy.pendingWaiterCount()).toBe(0));
+  });
+
+  describe("schedule delivery endpoints", () => {
+    let receiver: http.Server;
+    let receiverUrl: string;
+    let received: Array<{ path: string; body: string }>;
+    let replyStatus: number;
+
+    beforeEach(async () => {
+      received = [];
+      replyStatus = 200;
+      receiver = http.createServer((req, res) => {
+        let body = "";
+        req.on("data", (c: Buffer) => (body += c.toString("utf8")));
+        req.on("end", () => {
+          received.push({ path: req.url ?? "", body });
+          res.writeHead(replyStatus).end(replyStatus === 200 ? "ok" : "rejected");
+        });
+      });
+      await new Promise<void>((resolve) => receiver.listen(0, "127.0.0.1", resolve));
+      receiverUrl = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/hook-secret-path`;
+      vi.stubEnv("JIDOKA_WEBHOOK_URL", receiverUrl);
+    });
+
+    afterEach(async () => {
+      await new Promise<void>((resolve) => receiver.close(() => resolve()));
+    });
+
+    const schedule = async (extra: Record<string, unknown> = {}): Promise<{ id: string }> => {
+      const res = await api("/api/schedules", {
+        method: "POST",
+        body: JSON.stringify({ name: "nightly", cron: "0 3 * * *", prompt: "p", ...extra }),
+      });
+      expect(res.status).toBe(201);
+      return (await res.json()) as { id: string };
+    };
+
+    it("GET /api/channels returns masked channels only", async () => {
+      const res = await api("/api/channels?reload=1");
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(JSON.parse(text)).toMatchObject({
+        channels: [{ id: "webhook", type: "webhook", source: "env", target: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/••••$/) }],
+        errors: [],
+      });
+      expect(text).not.toContain("hook-secret-path");
+    });
+
+    it("POST /api/channels/:id/test sends, maps failures to 502 and unknown ids to 400", async () => {
+      expect((await api("/api/channels/webhook/test", { method: "POST" })).status).toBe(200);
+      expect(JSON.parse(received[0].body)).toMatchObject({ status: "ok", text: expect.stringMatching(/Jidoka test/) });
+
+      replyStatus = 400;
+      const failed = await api("/api/channels/webhook/test", { method: "POST" });
+      expect(failed.status).toBe(502);
+      expect(((await failed.json()) as { error: string }).error).toBe("Test delivery failed: HTTP 400: rejected");
+
+      expect((await api("/api/channels/nope/test", { method: "POST" })).status).toBe(400);
+    });
+
+    it("POST /api/schedules validates deliver and notifyOn", async () => {
+      const bad = await api("/api/schedules", {
+        method: "POST",
+        body: JSON.stringify({ name: "n", cron: "0 3 * * *", prompt: "p", deliver: ["Not Valid"] }),
+      });
+      expect(bad.status).toBe(400);
+      const badNotify = await api("/api/schedules", {
+        method: "POST",
+        body: JSON.stringify({ name: "n", cron: "0 3 * * *", prompt: "p", notifyOn: "sometimes" }),
+      });
+      expect(badNotify.status).toBe(400);
+      const created = await schedule({ deliver: ["webhook"], notifyOn: "failure" });
+      expect(server.harness.findSchedule(created.id)).toMatchObject({ deliver: ["webhook"], notifyOn: "failure" });
+    });
+
+    it("PATCH updates delivery settings", async () => {
+      const { id } = await schedule();
+      const res = await api(`/api/schedules/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ deliver: ["webhook"], notifyOn: "always" }),
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ deliver: ["webhook"], notifyOn: "always" });
+    });
+
+    it("pause / resume / run answer 404 for unknown schedules and 409 for overlapping runs", async () => {
+      for (const action of ["pause", "resume", "run", "toggle"]) {
+        expect((await api(`/api/schedules/sched-nope/${action}`, { method: "POST" })).status).toBe(404);
+      }
+      const { id } = await schedule();
+      expect(await (await api(`/api/schedules/${id}/pause`, { method: "POST" })).json()).toMatchObject({ enabled: false });
+      const run = await api(`/api/schedules/${id}/run`, { method: "POST" });
+      expect(run.status).toBe(200);
+      expect(await run.json()).toMatchObject({ lastStatus: "running", enabled: false });
+      const overlap = await api(`/api/schedules/${id}/run`, { method: "POST" });
+      expect(overlap.status).toBe(409);
+      expect(await overlap.json()).toMatchObject({ code: "schedule_busy" });
+      expect(await (await api(`/api/schedules/${id}/resume`, { method: "POST" })).json()).toMatchObject({ enabled: true });
+    });
+
+    it("control socket lists, pauses, resumes and runs schedules", async () => {
+      const { id } = await schedule();
+      const sock = server.harness.store.socketPath;
+      expect(await socketCommand(sock, { cmd: "schedule.list", args: {} })).toMatchObject({
+        ok: true,
+        data: [expect.objectContaining({ id })],
+      });
+      expect(await socketCommand(sock, { cmd: "schedule.pause", args: { target: "nightly" } })).toMatchObject({
+        ok: true,
+        data: { enabled: false },
+      });
+      expect(await socketCommand(sock, { cmd: "schedule.resume", args: { target: id } })).toMatchObject({
+        ok: true,
+        data: { enabled: true },
+      });
+      expect(await socketCommand(sock, { cmd: "schedule.run", args: { target: id } })).toMatchObject({
+        ok: true,
+        data: { lastStatus: "running" },
+      });
+      expect(await socketCommand(sock, { cmd: "schedule.pause", args: { target: "ghost" } })).toEqual({
+        ok: false,
+        error: "Schedule not found: ghost",
+      });
+    });
   });
 
   it("close() flushes state even with a debounced save pending", async () => {
