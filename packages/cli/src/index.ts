@@ -264,7 +264,7 @@ async function main(): Promise<void> {
     if (!message) throw new Error("Missing <message>");
     if (!fromWorkspace) throw new Error("jidoka report must run inside a Jidoka workspace (JIDOKA_WORKSPACE is unset)");
     const res = (await callSocket("report", { message, fromWorkspace })) as ReportResult;
-    console.log(res.queued ? `Queued for ${res.parentId} (parent is mid-turn)` : `Reported to ${res.parentId}`);
+    console.log(res.queued ? `Queued for ${res.parentId} (parent is mid-turn or was interrupted)` : `Reported to ${res.parentId}`);
     return;
   }
 
@@ -280,7 +280,10 @@ async function main(): Promise<void> {
       else target = a;
     }
     if (children !== "any" && children !== "all") throw new Error("Usage: jidoka wait --children any|all [--timeout SEC] [target]");
-    if (timeout !== undefined && !(timeout > 0)) throw new Error("--timeout must be a positive number of seconds");
+    // Infinity/NaN serialize to null in JSON, which the daemon reads as "no timeout": reject them here.
+    if (timeout !== undefined && !(Number.isFinite(timeout) && timeout > 0)) {
+      throw new Error("Usage: jidoka wait --children any|all [--timeout SEC] [target] (--timeout must be a finite positive number of seconds)");
+    }
     const res = (await callSocket(
       "wait",
       { children, timeout, target, fromWorkspace },
