@@ -4,12 +4,16 @@ import type {
   Checkpoint,
   CrewJob,
   CrewMember,
+  MemoryFile,
+  MemoryKind,
   OpsSnapshot,
+  RoleTemplate,
   RollbackResult,
   RuntimeBackend,
   ScheduledPrompt,
   SkillEntry,
   StatusExplanation,
+  TranscriptSearchHit,
   Workspace,
   WorkspaceRemovalResult,
 } from "@jidoka/shared";
@@ -58,12 +62,13 @@ export const api = {
 
   createWorkspace: (payload: {
     name?: string;
-    engine: AgentEngine;
+    engine?: AgentEngine;
     backend?: RuntimeBackend;
     cwd?: string;
     prompt?: string;
     crewId?: string;
     worktree?: boolean;
+    templateSlug?: string;
   }) =>
     req<Workspace>("/api/workspaces", {
       method: "POST",
@@ -123,8 +128,9 @@ export const api = {
 
   hireCrew: (payload: {
     name: string;
-    role: string;
-    engine: AgentEngine;
+    role?: string;
+    engine?: AgentEngine;
+    templateSlug?: string;
     defaultCwd?: string;
     avatarColor?: string;
     personality?: Record<string, number>;
@@ -133,6 +139,25 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  unarchiveCrew: (id: string, engine?: AgentEngine) =>
+    req<CrewMember>(`/api/crew/${encodeURIComponent(id)}/unarchive`, {
+      method: "POST",
+      body: JSON.stringify({ engine }),
+    }),
+
+  listTemplates: () => req<RoleTemplate[]>("/api/templates"),
+
+  getMemory: () => req<{ memory: MemoryFile; user: MemoryFile }>("/api/memory"),
+
+  saveMemory: (kind: MemoryKind, content: string) =>
+    req<MemoryFile>(`/api/memory/${kind}`, {
+      method: "PUT",
+      body: JSON.stringify({ content }),
+    }),
+
+  searchTranscripts: (query: string, n = 20) =>
+    req<TranscriptSearchHit[]>(`/api/search?q=${encodeURIComponent(query)}&n=${n}`),
 
   getCrewMemory: (id: string) =>
     req<{ path: string; content: string }>(

@@ -2,6 +2,7 @@
 import net from "node:net";
 import path from "node:path";
 import type { StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
+import { runKnowledgeCommand } from "./knowledge.js";
 import { resolveCliSocketPath } from "@jidoka/shared/paths";
 import { runHook } from "./hook.js";
 import { formatTreeLines, runReport, runWait } from "./hierarchyCommands.js";
@@ -82,7 +83,7 @@ function usage(): void {
 
 Usage:
   jidoka list
-  jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR] [--worktree]
+  jidoka new [--name NAME] [--template SLUG] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR] [--worktree]
              [--parent TARGET | --no-parent] [--no-notify] [--outlive-parent] [prompt]
                             inside a workspace the new agent is its child unless --no-parent
   jidoka report <message>   send a message to this workspace's parent, tagged [from <name>]
@@ -100,6 +101,9 @@ Usage:
   jidoka checkpoints <target>            list checkpoints
   jidoka rollback <target> <id> [--force]  restore files to a checkpoint (saves a pre-rollback one first)
   jidoka ops
+  jidoka template list | show <slug>
+  jidoka memory show [MEMORY|USER] | edit-path [MEMORY|USER] | append <MEMORY|USER> <text>
+  jidoka search <query> [-n N]
   jidoka login-url          print the Web UI login URL (contains the API token)
   jidoka hook <event>       internal: Claude Code hook entry point (reads hook JSON on stdin)
 `);
@@ -127,7 +131,9 @@ async function main(): Promise<void> {
 
   if (cmd === "new") {
     let name: string | undefined;
-    let engine = "claude";
+    // Unset lets the daemon use the template's engine, falling back to claude.
+    let engine: string | undefined;
+    let templateSlug: string | undefined;
     let backend: string | undefined;
     let cwd = process.cwd();
     let parent: string | undefined;
@@ -141,6 +147,7 @@ async function main(): Promise<void> {
       const a = argv[i];
       if (a === "--name" && argv[i + 1]) name = argv[++i];
       else if (a === "--engine" && argv[i + 1]) engine = argv[++i];
+      else if (a === "--template" && argv[i + 1]) templateSlug = argv[++i];
       else if (a === "--backend" && argv[i + 1]) backend = argv[++i];
       else if (a === "--terminal") backend = "tmux";
       else if (a === "--cwd" && argv[i + 1]) cwd = path.resolve(argv[++i]);
@@ -166,6 +173,7 @@ async function main(): Promise<void> {
       notify,
       outliveParent,
       worktree,
+      templateSlug,
     })) as Workspace;
     const parentNote = ws.parentId ? ` child of ${ws.parentId}` : "";
     console.log(`Created ${ws.id} (${ws.name}) [${ws.engine} / ${ws.backend}]${parentNote}`);
@@ -307,6 +315,8 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(job, null, 2));
     return;
   }
+
+  if (await runKnowledgeCommand(argv, callSocket)) return;
 
   if (cmd === "login-url") {
     const { url } = (await callSocket("login-url")) as { url: string };

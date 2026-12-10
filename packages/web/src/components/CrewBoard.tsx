@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
-import type { AgentEngine, CrewJob, CrewMember } from "@jidoka/shared";
+import { useEffect, useRef, useState } from "react";
+import type { AgentEngine, CrewJob, CrewMember, RoleTemplate } from "@jidoka/shared";
 import {
+  ArchiveRestore,
   CheckCircle2,
   FileText,
   Plus,
@@ -34,6 +35,16 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
   const [hireRole, setHireRole] = useState("");
   const [hireEngine, setHireEngine] = useState<AgentEngine>("claude");
   const [hireCwd, setHireCwd] = useState("");
+  const [hireTemplate, setHireTemplate] = useState("");
+  const [templates, setTemplates] = useState<RoleTemplate[]>([]);
+  const [crewError, setCrewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showHire) return;
+    api.listTemplates().then(setTemplates, (err: unknown) => {
+      setCrewError(`Could not load role templates: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  }, [showHire]);
 
   // Job form
   const [jobTitle, setJobTitle] = useState("");
@@ -95,15 +106,33 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
 
   const handleHire = async () => {
     if (!hireName.trim()) return;
-    await api.hireCrew({
-      name: hireName.trim(),
-      role: hireRole.trim() || "Software Engineer",
-      engine: hireEngine,
-      defaultCwd: hireCwd.trim() || undefined,
-    });
+    setCrewError(null);
+    try {
+      await api.hireCrew({
+        name: hireName.trim(),
+        // Empty lets the daemon take the template's description as the role.
+        role: hireRole.trim() || (hireTemplate ? undefined : "Software Engineer"),
+        engine: hireEngine,
+        defaultCwd: hireCwd.trim() || undefined,
+        templateSlug: hireTemplate || undefined,
+      });
+    } catch (err) {
+      setCrewError(err instanceof Error ? err.message : String(err));
+      return;
+    }
     setHireName("");
     setHireRole("");
+    setHireTemplate("");
     setShowHire(false);
+  };
+
+  const handleUnarchive = async (m: CrewMember) => {
+    setCrewError(null);
+    try {
+      await api.unarchiveCrew(m.id);
+    } catch (err) {
+      setCrewError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleAddJob = async () => {
@@ -181,10 +210,29 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
                   {m.name.slice(0, 1).toUpperCase()}
                 </span>
                 <div>
-                  <div className="text-xs font-semibold text-slate-100">{m.name}</div>
-                  <div className="text-[10px] font-mono text-indigo-300">{m.engine}</div>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                    {m.name}
+                    {m.archived && (
+                      <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1 text-[9px] font-medium uppercase text-amber-300">
+                        archived
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] font-mono text-indigo-300">
+                    {m.engine}
+                    {m.templateSlug && <span className="text-slate-500"> · {m.templateSlug}</span>}
+                  </div>
                 </div>
               </div>
+              {m.archived && (
+                <button
+                  onClick={() => void handleUnarchive(m)}
+                  title="Re-enable this crew member on its current engine"
+                  className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200 hover:bg-amber-500/20 flex items-center gap-1"
+                >
+                  <ArchiveRestore className="h-3 w-3" /> Un-archive
+                </button>
+              )}
               <button
                 onClick={() => openMemory(m)}
                 title="Edit Crew Memory"
@@ -194,9 +242,27 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
               </button>
             </div>
             <p className="mt-2 text-[11px] text-slate-400 line-clamp-2">{m.role}</p>
+            {m.skills && m.skills.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {m.skills.map((skill) => (
+                  <span key={skill} className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-300">
+                    {skill}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         ))}
       </div>
+
+      {crewError && (
+        <div role="alert" className="mb-3 flex items-center justify-between rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <span>{crewError}</span>
+          <button onClick={() => setCrewError(null)} className="text-rose-300" title="Dismiss">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {jobError && (
         <div role="alert" className="mb-3 flex items-center justify-between rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
@@ -326,10 +392,30 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
               placeholder="Name (e.g. Budi, Sari, Forge)"
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             />
+            <select
+              value={hireTemplate}
+              onChange={(e) => {
+                setHireTemplate(e.target.value);
+                const t = templates.find((x) => x.slug === e.target.value);
+                if (t) setHireEngine(t.engine);
+              }}
+              className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
+            >
+              <option value="">No role template</option>
+              {templates.map((t) => (
+                <option key={t.slug} value={t.slug}>
+                  From template: {t.name}
+                </option>
+              ))}
+            </select>
             <textarea
               value={hireRole}
               onChange={(e) => setHireRole(e.target.value)}
-              placeholder="Role & specialty (e.g. Careful backend & security reviewer)"
+              placeholder={
+                hireTemplate
+                  ? "Role (optional; defaults to the template's description)"
+                  : "Role & specialty (e.g. Careful backend & security reviewer)"
+              }
               rows={3}
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             />
@@ -340,6 +426,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
             >
               <option value="claude">Claude CLI</option>
               <option value="agy">Antigravity CLI (agy)</option>
+              <option value="shell">Shell command</option>
             </select>
             <input
               value={hireCwd}
