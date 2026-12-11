@@ -18,7 +18,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PNPM_VERSION: "10.34.9"
   NODE_VERSION: "22"
   BUN_VERSION: "1.4.5"
   TAURI_CLI_VERSION: "2.13.0"
@@ -185,9 +184,8 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
             libxdo-dev libssl-dev build-essential file
 
+      # The pnpm version comes from package.json "packageManager"; a second one here fails the action.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: ${{ env.PNPM_VERSION }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
