@@ -12,7 +12,7 @@ import {
   truncateUtf8,
 } from "../src/memory.js";
 import {
-  CREW_MEMORY_INJECT_BYTES,
+  MEMBER_MEMORY_INJECT_BYTES,
   ContextFiles,
   MAX_CONTEXT_BYTES,
   assembleAgentContext,
@@ -119,27 +119,27 @@ describe("agent context assembly", () => {
     sharedMemory: "# Shared\n- repo uses pnpm",
     userProfile: "# User\n- prefers Go",
   };
-  const crew = {
+  const member = {
     name: "Rina",
     role: "Reviewer",
     personality: { verbosity: 2, formality: 3, warmth: 4, directness: 5, humor: 1 },
     skills: ["security-review"],
   };
 
-  it("orders identity, role, skills, crew, memory and user profile", () => {
+  it("orders identity, role, skills, team member, memory and user profile", () => {
     const ctx = assembleAgentContext({
       ...base,
       template: { name: "Reviewer", body: "Review carefully.", skills: ["code-review", "security-review"] },
-      crew,
-      crewMemory: "- learned X",
+      member,
+      memberMemory: "- learned X",
     });
     const order = [
       'workspace "alpha", id "ws-1"',
       "jidoka memory append MEMORY",
       "## Role: Reviewer\n\nReview carefully.",
       "Skills relevant to this role: code-review, security-review.",
-      "You are crew member Rina. Role: Reviewer.",
-      "<crew-memory>\n- learned X\n</crew-memory>",
+      "You are team member Rina. Role: Reviewer.",
+      "<member-memory>\n- learned X\n</member-memory>",
       "<shared-memory>\n# Shared\n- repo uses pnpm\n</shared-memory>",
       "<user-profile>\n# User\n- prefers Go\n</user-profile>",
     ].map((needle) => ctx.indexOf(needle));
@@ -155,15 +155,15 @@ describe("agent context assembly", () => {
     expect(ctx).not.toContain("Skills relevant");
   });
 
-  it("caps crew memory, memory files and the whole context", () => {
+  it("caps team member memory, memory files and the whole context", () => {
     const ctx = assembleAgentContext({
       ...base,
       sharedMemory: "m".repeat(MEMORY_LIMIT_BYTES * 3),
-      crew,
-      crewMemory: "c".repeat(CREW_MEMORY_INJECT_BYTES * 3),
+      member,
+      memberMemory: "c".repeat(MEMBER_MEMORY_INJECT_BYTES * 3),
       template: { name: "Big", body: "b".repeat(64 * 1024), skills: [] },
     });
-    expect(ctx).not.toContain("c".repeat(CREW_MEMORY_INJECT_BYTES + 1));
+    expect(ctx).not.toContain("c".repeat(MEMBER_MEMORY_INJECT_BYTES + 1));
     expect(Buffer.byteLength(ctx)).toBeLessThanOrEqual(MAX_CONTEXT_BYTES);
   });
 

@@ -2,8 +2,8 @@ import type {
   AgentEngine,
   ApprovalDecision,
   Checkpoint,
-  CrewJob,
-  CrewMember,
+  TeamJob,
+  TeamMember,
   DeliveryChannelsState,
   HerdrTerminalList,
   JidokaSettings,
@@ -96,7 +96,7 @@ export const api = {
     backend?: RuntimeBackend;
     cwd?: string;
     prompt?: string;
-    crewId?: string;
+    memberId?: string;
     worktree?: boolean;
     templateSlug?: string;
     /** Space id; omitted for "No space". */
@@ -158,7 +158,7 @@ export const api = {
       body: JSON.stringify({ direction }),
     }),
 
-  hireCrew: (payload: {
+  addTeamMember: (payload: {
     name: string;
     role?: string;
     engine?: AgentEngine;
@@ -167,7 +167,7 @@ export const api = {
     avatarColor?: string;
     personality?: Record<string, number>;
   }) =>
-    req<CrewMember>("/api/crew", {
+    req<TeamMember>("/api/team", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -185,13 +185,13 @@ export const api = {
   searchTranscripts: (query: string, n = 20) =>
     req<TranscriptSearchHit[]>(`/api/search?q=${encodeURIComponent(query)}&n=${n}`),
 
-  getCrewMemory: (id: string) =>
+  getMemberMemory: (id: string) =>
     req<{ path: string; content: string }>(
-      `/api/crew/${encodeURIComponent(id)}/memory`
+      `/api/team/${encodeURIComponent(id)}/memory`
     ),
 
-  saveCrewMemory: (id: string, content: string) =>
-    req<{ ok: boolean }>(`/api/crew/${encodeURIComponent(id)}/memory`, {
+  saveMemberMemory: (id: string, content: string) =>
+    req<{ ok: boolean }>(`/api/team/${encodeURIComponent(id)}/memory`, {
       method: "POST",
       body: JSON.stringify({ content }),
     }),
@@ -199,22 +199,22 @@ export const api = {
   addJob: (payload: {
     title: string;
     instructions: string;
-    crewId: string;
+    memberId: string;
     cwd?: string;
     worktree?: boolean;
   }) =>
-    req<CrewJob>("/api/jobs", {
+    req<TeamJob>("/api/jobs", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 
   startJob: (id: string) =>
-    req<CrewJob>(`/api/jobs/${encodeURIComponent(id)}/start`, {
+    req<TeamJob>(`/api/jobs/${encodeURIComponent(id)}/start`, {
       method: "POST",
     }),
 
   reviewJob: (id: string, decision: "approve" | "send_back", feedback?: string) =>
-    req<CrewJob>(`/api/jobs/${encodeURIComponent(id)}/review`, {
+    req<TeamJob>(`/api/jobs/${encodeURIComponent(id)}/review`, {
       method: "POST",
       body: JSON.stringify({ decision, feedback }),
     }),

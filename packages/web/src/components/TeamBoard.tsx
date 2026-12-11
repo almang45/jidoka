@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentEngine, CrewJob, CrewMember, RoleTemplate } from "@jidoka/shared";
+import type { AgentEngine, TeamJob, TeamMember, RoleTemplate } from "@jidoka/shared";
 import {
   CheckCircle2,
   FileText,
@@ -12,18 +12,18 @@ import { api } from "../api";
 import { EngineSelect, engineLabel } from "./EngineSelect";
 
 interface Props {
-  crew: CrewMember[];
-  jobs: CrewJob[];
+  members: TeamMember[];
+  jobs: TeamJob[];
   onOpenWorkspace: (workspaceId: string) => void;
   /** Claude profiles the daemon discovered; each becomes a "Claude (<name>)" engine choice. */
   accounts: string[];
   defaultAccount: string | null;
 }
 
-export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccount }: Props) {
+export function TeamBoard({ members, jobs, onOpenWorkspace, accounts, defaultAccount }: Props) {
   const [showHire, setShowHire] = useState(false);
   const [showNewJob, setShowNewJob] = useState(false);
-  const [memoryCrew, setMemoryCrew] = useState<CrewMember | null>(null);
+  const [memoryMember, setMemoryMember] = useState<TeamMember | null>(null);
   const [memoryText, setMemoryText] = useState("");
   const [memoryLoading, setMemoryLoading] = useState(false);
   // Load failures block Save (we would overwrite unseen content); save failures allow a retry.
@@ -40,12 +40,12 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
   const [hireCwd, setHireCwd] = useState("");
   const [hireTemplate, setHireTemplate] = useState("");
   const [templates, setTemplates] = useState<RoleTemplate[]>([]);
-  const [crewError, setCrewError] = useState<string | null>(null);
+  const [memberError, setMemberError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!showHire) return;
     api.listTemplates().then(setTemplates, (err: unknown) => {
-      setCrewError(`Could not load role templates: ${err instanceof Error ? err.message : String(err)}`);
+      setMemberError(`Could not load role templates: ${err instanceof Error ? err.message : String(err)}`);
     });
   }, [showHire]);
 
@@ -54,21 +54,21 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
   const [jobInstructions, setJobInstructions] = useState("");
   const [jobWorktree, setJobWorktree] = useState(false);
   const [jobFormError, setJobFormError] = useState<string | null>(null);
-  const [jobCrewId, setJobCrewId] = useState(crew[0]?.id ?? "");
+  const [jobMemberId, setJobMemberId] = useState(members[0]?.id ?? "");
 
   // Feedback state
   const [feedbackFor, setFeedbackFor] = useState<string | null>(null);
   const [feedbackText, setFeedbackText] = useState("");
 
-  const openMemory = async (m: CrewMember) => {
+  const openMemory = async (m: TeamMember) => {
     const requestId = ++memoryRequest.current;
-    setMemoryCrew(m);
+    setMemoryMember(m);
     setMemoryText("");
     setMemoryError(null);
     setMemorySaveError(null);
     setMemoryLoading(true);
     try {
-      const res = await api.getCrewMemory(m.id);
+      const res = await api.getMemberMemory(m.id);
       if (memoryRequest.current === requestId) setMemoryText(res.content);
     } catch (err) {
       if (memoryRequest.current === requestId) {
@@ -81,15 +81,15 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
 
   const closeMemory = () => {
     memoryRequest.current++;
-    setMemoryCrew(null);
+    setMemoryMember(null);
     setMemoryLoading(false);
   };
 
   const saveMemory = async () => {
-    if (!memoryCrew || memoryLoading || memoryError) return;
+    if (!memoryMember || memoryLoading || memoryError) return;
     setMemorySaveError(null);
     try {
-      await api.saveCrewMemory(memoryCrew.id, memoryText);
+      await api.saveMemberMemory(memoryMember.id, memoryText);
       closeMemory();
     } catch (err) {
       setMemorySaveError(err instanceof Error ? err.message : String(err));
@@ -109,9 +109,9 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
 
   const handleHire = async () => {
     if (!hireName.trim()) return;
-    setCrewError(null);
+    setMemberError(null);
     try {
-      await api.hireCrew({
+      await api.addTeamMember({
         name: hireName.trim(),
         // Empty lets the daemon take the template's description as the role.
         role: hireRole.trim() || (hireTemplate ? undefined : "Software Engineer"),
@@ -120,7 +120,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
         templateSlug: hireTemplate || undefined,
       });
     } catch (err) {
-      setCrewError(err instanceof Error ? err.message : String(err));
+      setMemberError(err instanceof Error ? err.message : String(err));
       return;
     }
     setHireName("");
@@ -130,13 +130,13 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
   };
 
   const handleAddJob = async () => {
-    if (!jobTitle.trim() || !(jobCrewId || crew[0]?.id)) return;
+    if (!jobTitle.trim() || !(jobMemberId || members[0]?.id)) return;
     setJobFormError(null);
     try {
       await api.addJob({
         title: jobTitle.trim(),
         instructions: jobInstructions.trim(),
-        crewId: jobCrewId || crew[0].id,
+        memberId: jobMemberId || members[0].id,
         worktree: jobWorktree || undefined,
       });
     } catch (err) {
@@ -150,7 +150,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
     setShowNewJob(false);
   };
 
-  const columns: Array<{ key: CrewJob["status"]; label: string; accent: string }> = [
+  const columns: Array<{ key: TeamJob["status"]; label: string; accent: string }> = [
     { key: "todo", label: "Queued", accent: "border-slate-700" },
     { key: "in_progress", label: "In Progress", accent: "border-amber-500/50" },
     { key: "review", label: "Waiting Review", accent: "border-orange-500/70" },
@@ -163,10 +163,10 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
       <div className="flex items-center justify-between mb-5">
         <div>
           <h1 className="text-lg font-semibold text-slate-100 flex items-center gap-2">
-            <Users className="h-5 w-5 text-indigo-400" /> Crew & Team Kanban Board
+            <Users className="h-5 w-5 text-indigo-400" /> Team & Kanban Board
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Hire AI crew members across Claude & Antigravity, assign jobs, and review results.
+            Add AI team members across Claude & Antigravity, assign jobs, and review results.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -174,11 +174,11 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
             onClick={() => setShowHire(true)}
             className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
           >
-            <Plus className="h-3.5 w-3.5" /> Hire Crew
+            <Plus className="h-3.5 w-3.5" /> Add Member
           </button>
           <button
             onClick={() => {
-              setJobCrewId(crew[0]?.id ?? "");
+              setJobMemberId(members[0]?.id ?? "");
               setShowNewJob(true);
             }}
             className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
@@ -188,9 +188,9 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
         </div>
       </div>
 
-      {/* Crew Roster Strip */}
+      {/* Team roster strip */}
       <div className="flex gap-3 overflow-x-auto pb-3 mb-4 shrink-0">
-        {crew.map((m) => (
+        {members.map((m) => (
           <div
             key={m.id}
             className="w-64 shrink-0 rounded-xl border border-slate-800 bg-[#101521] p-3"
@@ -215,7 +215,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
               </div>
               <button
                 onClick={() => openMemory(m)}
-                title="Edit Crew Memory"
+                title="Edit Member Memory"
                 className="rounded border border-slate-700 bg-slate-800/80 px-2 py-1 text-[10px] text-slate-300 hover:bg-slate-700 flex items-center gap-1"
               >
                 <FileText className="h-3 w-3" /> Memory
@@ -235,10 +235,10 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
         ))}
       </div>
 
-      {crewError && (
+      {memberError && (
         <div role="alert" className="mb-3 flex items-center justify-between rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-          <span>{crewError}</span>
-          <button onClick={() => setCrewError(null)} className="text-rose-300" title="Dismiss">
+          <span>{memberError}</span>
+          <button onClick={() => setMemberError(null)} className="text-rose-300" title="Dismiss">
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -270,7 +270,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
               </div>
               <div className="flex-1 space-y-2.5 overflow-y-auto">
                 {items.map((job) => {
-                  const owner = crew.find((c) => c.id === job.crewId);
+                  const owner = members.find((c) => c.id === job.memberId);
                   return (
                     <div
                       key={job.id}
@@ -281,7 +281,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
                         {job.resultSummary || job.instructions}
                       </p>
                       <div className="flex items-center justify-between text-[10px] text-slate-500">
-                        <span>{owner?.name ?? "Crew"}</span>
+                        <span>{owner?.name ?? "Member"}</span>
                         {job.workspaceId && (
                           <button
                             onClick={() => onOpenWorkspace(job.workspaceId!)}
@@ -361,7 +361,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#111622] p-5 space-y-3 text-xs">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-100">Hire Crew Member</h2>
+              <h2 className="text-sm font-semibold text-slate-100">Add Team Member</h2>
               <button onClick={() => setShowHire(false)} className="text-slate-400">
                 <X className="h-4 w-4" />
               </button>
@@ -377,7 +377,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
               onChange={(e) => {
                 setHireTemplate(e.target.value);
                 const t = templates.find((x) => x.slug === e.target.value);
-                // Shell templates are for workspaces; crew job text must never run as a script.
+                // Shell templates are for workspaces; team job text must never run as a script.
                 if (t && t.engine !== "shell") setHireEngine(t.engine);
               }}
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
@@ -418,7 +418,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
               onClick={handleHire}
               className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-500"
             >
-              Hire Crew Member
+              Add Team Member
             </button>
           </div>
         </div>
@@ -429,7 +429,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#111622] p-5 space-y-3 text-xs">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-100">Assign Crew Job</h2>
+              <h2 className="text-sm font-semibold text-slate-100">Assign Job</h2>
               <button onClick={() => setShowNewJob(false)} className="text-slate-400">
                 <X className="h-4 w-4" />
               </button>
@@ -448,11 +448,11 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             />
             <select
-              value={jobCrewId}
-              onChange={(e) => setJobCrewId(e.target.value)}
+              value={jobMemberId}
+              onChange={(e) => setJobMemberId(e.target.value)}
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             >
-              {crew.map((c) => (
+              {members.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} ({engineLabel(c.engine)})
                 </option>
@@ -468,7 +468,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
               <span>
                 Run in its own git worktree
                 <span className="block text-[10px] text-slate-500">
-                  Branch jidoka/&lt;job&gt; from HEAD of the crew member&apos;s repo; a checkpoint is taken at start
+                  Branch jidoka/&lt;job&gt; from HEAD of the team member&apos;s repo; a checkpoint is taken at start
                 </span>
               </span>
             </label>
@@ -485,13 +485,13 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
         </div>
       )}
 
-      {/* Crew Memory Editor Modal */}
-      {memoryCrew && (
+      {/* Member memory editor modal */}
+      {memoryMember && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-2xl rounded-xl border border-slate-700 bg-[#111622] p-5 space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-100">
-                {memoryCrew.name} — Persistent Memory
+                {memoryMember.name} — Persistent Memory
               </h2>
               <button onClick={closeMemory} className="text-slate-400">
                 <X className="h-4 w-4" />

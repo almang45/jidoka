@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockChatRunner, MockTmuxBackend } from "./runtimeMocks.js";
 
-// Templates, memory injection, transcripts and crew engine rules, wired through the harness and the server.
+// Templates, memory injection, transcripts and team member engine rules, wired through the harness and the server.
 vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/runtime/tmux.js")>()),
   TmuxBackend: (await import("./runtimeMocks.js")).MockTmuxBackend,
@@ -127,8 +127,8 @@ describe("role templates, memory and transcripts", () => {
       expect(harness().store.getState().workspaces).toEqual([]);
     });
 
-    it("hires crew from a template and injects its role and skills into jobs", async () => {
-      const member = await harness().hireCrew({ name: "Sam", templateSlug: "reviewer" });
+    it("adds team members from a template and injects its role and skills into jobs", async () => {
+      const member = await harness().addTeamMember({ name: "Sam", templateSlug: "reviewer" });
       expect(member).toMatchObject({
         templateSlug: "reviewer",
         engine: "claude",
@@ -136,12 +136,12 @@ describe("role templates, memory and transcripts", () => {
         personality: { directness: 5, verbosity: 2 },
       });
       expect(member.role).toMatch(/Careful code reviewer/);
-      await harness().addJob({ title: "Review", instructions: "PR 1", crewId: member.id });
+      await harness().addJob({ title: "Review", instructions: "PR 1", memberId: member.id });
       await vi.waitFor(() => expect(chat().turns).toHaveLength(1));
       const prompt = chat().turns[0].opts.systemPrompt!;
       expect(prompt).toContain("## Role: Reviewer");
-      expect(prompt).toContain("You are crew member Sam");
-      expect(prompt).toContain("<crew-memory>");
+      expect(prompt).toContain("You are team member Sam");
+      expect(prompt).toContain("<member-memory>");
     });
   });
 
@@ -180,32 +180,32 @@ describe("role templates, memory and transcripts", () => {
     });
   });
 
-  describe("crew engines", () => {
-    it("refuses to hire crew on the shell engine, directly or through a template", async () => {
-      const res = await api("/api/crew", { method: "POST", body: JSON.stringify({ name: "Ops", engine: "shell" }) });
+  describe("team member engines", () => {
+    it("refuses to add team members on the shell engine, directly or through a template", async () => {
+      const res = await api("/api/team", { method: "POST", body: JSON.stringify({ name: "Ops", engine: "shell" }) });
       expect(res.status).toBe(400);
-      expect(((await res.json()) as { error: string }).error).toMatch(/crew engine must be one of claude/);
+      expect(((await res.json()) as { error: string }).error).toMatch(/team member engine must be one of claude/);
 
       await harness().templates.save(
         "ops",
         { name: "Ops", description: "ops", engine: "shell", body: "Run it" },
         { create: true }
       );
-      await expect(harness().hireCrew({ name: "Ops", templateSlug: "ops" })).rejects.toThrow(/shell is for workspaces only/);
-      expect(harness().store.getState().crew.some((c) => c.name === "Ops")).toBe(false);
+      await expect(harness().addTeamMember({ name: "Ops", templateSlug: "ops" })).rejects.toThrow(/shell is for workspaces only/);
+      expect(harness().store.getState().team.some((c) => c.name === "Ops")).toBe(false);
     });
 
-    it("will not start a job for shell crew persisted before the check", async () => {
-      const member = await harness().hireCrew({ name: "Legacy", role: "ops", engine: "agy" });
+    it("will not start a job for shell members persisted before the check", async () => {
+      const member = await harness().addTeamMember({ name: "Legacy", role: "ops", engine: "agy" });
       member.engine = "shell";
-      const job = await harness().addJob({ title: "T", instructions: "rm -rf /", crewId: member.id, autoStart: false });
-      await expect(harness().startJob(job.id)).rejects.toThrow(/crew engine must be one of/);
+      const job = await harness().addJob({ title: "T", instructions: "rm -rf /", memberId: member.id, autoStart: false });
+      await expect(harness().startJob(job.id)).rejects.toThrow(/team member engine must be one of/);
       expect(job.status).toBe("todo");
     });
 
     it("no longer exposes an un-archive endpoint", async () => {
-      const member = await harness().hireCrew({ name: "Any", role: "x", engine: "agy" });
-      expect((await api(`/api/crew/${member.id}/unarchive`, { method: "POST" })).status).toBe(404);
+      const member = await harness().addTeamMember({ name: "Any", role: "x", engine: "agy" });
+      expect((await api(`/api/team/${member.id}/unarchive`, { method: "POST" })).status).toBe(404);
     });
   });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import type { CrewJob, CrewMember, ScheduledPrompt, Workspace } from "@jidoka/shared";
+import type { TeamJob, TeamMember, ScheduledPrompt, Workspace } from "@jidoka/shared";
 import {
   killLegacyHerdrViewerSessions,
   migrateLegacyState,
@@ -27,13 +27,13 @@ function workspace(id: string, engine: string, backend: string): Workspace {
   };
 }
 
-function crew(id: string, engine: string): CrewMember {
+function member(id: string, engine: string): TeamMember {
   return {
     id,
     name: id,
     role: "r",
     avatarColor: "#000",
-    engine: engine as CrewMember["engine"],
+    engine: engine as TeamMember["engine"],
     defaultCwd: "/tmp",
     personality: { verbosity: 3, formality: 3, warmth: 3, directness: 3, humor: 3 },
     memoryPath: `/tmp/${id}.md`,
@@ -42,8 +42,8 @@ function crew(id: string, engine: string): CrewMember {
   };
 }
 
-function job(id: string, crewId: string): CrewJob {
-  return { id, title: `title-${id}`, instructions: "i", crewId, cwd: "/tmp", status: "todo", createdAt: 1, updatedAt: 1, usage };
+function job(id: string, memberId: string): TeamJob {
+  return { id, title: `title-${id}`, instructions: "i", memberId, cwd: "/tmp", status: "todo", createdAt: 1, updatedAt: 1, usage };
 }
 
 function schedule(id: string, engine: string): ScheduledPrompt {
@@ -67,7 +67,7 @@ describe("migrateLegacyState", () => {
   it("leaves current state untouched and logs nothing", () => {
     const state: LegacyStateInput = {
       workspaces: [workspace("w1", "claude", "chat"), workspace("w2", "shell", "tmux")],
-      crew: [crew("c1", "agy")],
+      team: [member("c1", "agy")],
       jobs: [job("j1", "c1")],
       schedules: [schedule("s1", "claude:work")],
     };
@@ -81,13 +81,13 @@ describe("migrateLegacyState", () => {
   it("drops herdr workspaces and logs them once", () => {
     const state: LegacyStateInput = {
       workspaces: [workspace("hc-a1", "claude", "herdr"), workspace("hc-a2", "shell", "herdr"), workspace("w1", "shell", "tmux")],
-      crew: [crew("c1", "agy")],
+      team: [member("c1", "agy")],
       jobs: [job("j1", "c1")],
       schedules: [schedule("s1", "agy")],
     };
     const report = migrateLegacyState(state);
     expect(state.workspaces.map((w) => w.id)).toEqual(["w1"]);
-    expect(state.crew).toHaveLength(1);
+    expect(state.team).toHaveLength(1);
     expect(state.jobs).toHaveLength(1);
     expect(state.schedules).toHaveLength(1);
     expect(migrationChanged(report)).toBe(true);

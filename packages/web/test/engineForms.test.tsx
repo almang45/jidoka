@@ -5,7 +5,7 @@ import type { ScheduledPrompt } from "@jidoka/shared";
 vi.mock("../src/api", () => ({
   api: {
     listTemplates: vi.fn(async () => []),
-    hireCrew: vi.fn(async () => ({})),
+    addTeamMember: vi.fn(async () => ({})),
     getSkills: vi.fn(async () => []),
     getSkillManager: vi.fn(async () => ({ skillshare: false, jidokaSkillsDir: "/data/skills" })),
     getChannels: vi.fn(async () => ({ channels: [], configPath: "/x/channels.json", errors: [] })),
@@ -15,7 +15,7 @@ vi.mock("../src/api", () => ({
 }));
 
 const { api } = await import("../src/api");
-const { CrewBoard } = await import("../src/components/CrewBoard");
+const { TeamBoard } = await import("../src/components/TeamBoard");
 const { SchedulesSkillsView } = await import("../src/components/SchedulesSkillsView");
 const { ScheduleEditor } = await import("../src/components/ScheduleEditor");
 
@@ -33,9 +33,9 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
 
 describe("account choices in engine forms", () => {
-  it("Hire Crew offers each profile and hires on the picked one", async () => {
-    render(<CrewBoard crew={[]} jobs={[]} onOpenWorkspace={vi.fn()} accounts={["personal", "work"]} defaultAccount={null} />);
-    fireEvent.click(screen.getByRole("button", { name: /Hire Crew/ }));
+  it("Add Member offers each profile and adds on the picked one", async () => {
+    render(<TeamBoard members={[]} jobs={[]} onOpenWorkspace={vi.fn()} accounts={["personal", "work"]} defaultAccount={null} />);
+    fireEvent.click(screen.getByRole("button", { name: /Add Member/ }));
     const engine = screen.getByLabelText("Engine");
     expect([...engine.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual([
       "claude",
@@ -45,8 +45,8 @@ describe("account choices in engine forms", () => {
     ]);
     fireEvent.change(engine, { target: { value: "claude:work" } });
     fireEvent.change(screen.getByPlaceholderText(/Name/), { target: { value: "Budi" } });
-    fireEvent.click(screen.getByRole("button", { name: "Hire Crew Member" }));
-    await waitFor(() => expect(api.hireCrew).toHaveBeenCalledWith(expect.objectContaining({ name: "Budi", engine: "claude:work" })));
+    fireEvent.click(screen.getByRole("button", { name: "Add Team Member" }));
+    await waitFor(() => expect(api.addTeamMember).toHaveBeenCalledWith(expect.objectContaining({ name: "Budi", engine: "claude:work" })));
   });
 
   it("the schedule form adds on the picked profile", async () => {

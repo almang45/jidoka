@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CrewJob, ServerEvent, Workspace } from "@jidoka/shared";
+import type { TeamJob, ServerEvent, Workspace } from "@jidoka/shared";
 import type { ChatTurnCallbacks } from "../src/runtime/chatRunner.js";
 import type { PersistedState } from "../src/store.js";
 import type { MockChatRunner } from "./runtimeMocks.js";
@@ -98,7 +98,7 @@ describe("JidokaHarness", () => {
     it("idles chat workspaces and fails chat-backed jobs left running by a dead daemon", async () => {
       const chatWs = await harness.createWorkspace({ engine: "claude", name: "chat" });
       const tmuxWs = await harness.createWorkspace({ engine: "shell", name: "term" });
-      const jobs: Array<Partial<CrewJob>> = [
+      const jobs: Array<Partial<TeamJob>> = [
         { id: "job-chat", status: "in_progress", workspaceId: chatWs.id },
         { id: "job-orphan", status: "in_progress", workspaceId: "ws-gone" },
         { id: "job-tmux", status: "in_progress", workspaceId: tmuxWs.id },
@@ -106,7 +106,7 @@ describe("JidokaHarness", () => {
       ];
       await restart((s) => {
         s.workspaces.find((w) => w.id === chatWs.id)!.status = "working";
-        s.jobs = jobs as CrewJob[];
+        s.jobs = jobs as TeamJob[];
       });
       vi.mocked(harness.tmux.listSessions).mockResolvedValue([
         { name: tmuxWs.externalRef!, currentCommand: "", activity: 0 },
@@ -475,21 +475,21 @@ describe("JidokaHarness", () => {
 
   });
 
-  describe("crew jobs", () => {
-    it("hires crew with a unique memory file and default personality", async () => {
-      const member = await harness.hireCrew({ name: "Dév Bot!", role: "builder", engine: "agy" });
+  describe("team jobs", () => {
+    it("adds team members with a unique memory file and default personality", async () => {
+      const member = await harness.addTeamMember({ name: "Dév Bot!", role: "builder", engine: "agy" });
       expect(member.memoryPath).toBe(path.join(harness.store.memoryDir, `dev-bot-${member.id}.md`));
       await expect(fs.readFile(member.memoryPath, "utf8")).resolves.toContain("Role: builder");
       expect(member.personality).toEqual({ verbosity: 3, formality: 3, warmth: 3, directness: 4, humor: 2 });
-      expect(eventsOf("crew_updated").at(-1)?.crew).toContain(member);
+      expect(eventsOf("team_updated").at(-1)?.team).toContain(member);
 
-      const twin = await harness.hireCrew({ name: "Dév Bot!", role: "other", engine: "agy" });
+      const twin = await harness.addTeamMember({ name: "Dév Bot!", role: "other", engine: "agy" });
       expect(twin.memoryPath).not.toBe(member.memoryPath);
       await expect(fs.readFile(member.memoryPath, "utf8")).resolves.toContain("Role: builder");
     });
 
     it("names memory files by id alone for non-Latin names", async () => {
-      const member = await harness.hireCrew({ name: "リナ", role: "lead", engine: "claude" });
+      const member = await harness.addTeamMember({ name: "リナ", role: "lead", engine: "claude" });
       expect(path.basename(member.memoryPath)).toBe(`${member.id}.md`);
     });
 
@@ -497,7 +497,7 @@ describe("JidokaHarness", () => {
       const job = await harness.addJob({
         title: "Fix bug",
         instructions: "repro then fix",
-        crewId: "crew-concierge",
+        memberId: "member-lead",
         autoStart: false,
       });
       expect(job.status).toBe("todo");
@@ -506,9 +506,9 @@ describe("JidokaHarness", () => {
       await harness.startJob(job.id);
       expect(job.status).toBe("in_progress");
       const ws = harness.findWorkspace(job.workspaceId!);
-      expect(ws).toMatchObject({ crewId: "crew-concierge", jobId: job.id, backend: "chat", status: "working" });
+      expect(ws).toMatchObject({ memberId: "member-lead", jobId: job.id, backend: "chat", status: "working" });
       expect(lastTurn().prompt).toContain("Job: Fix bug");
-      expect(lastTurn().opts.systemPrompt).toContain("You are crew member Rina");
+      expect(lastTurn().opts.systemPrompt).toContain("You are team member Rina");
       expect(lastTurn().opts.systemPrompt).toContain("Jidoka Lead Memory");
 
       ws!.usage = { inputTokens: 10, outputTokens: 5, costUsd: 0.01 };
@@ -525,7 +525,7 @@ describe("JidokaHarness", () => {
       ["errors", (cb: ChatTurnCallbacks) => cb.onError("exit 2"), "Error: exit 2"],
       ["is interrupted", (cb: ChatTurnCallbacks) => cb.onInterrupted("partial"), "Interrupted before completion."],
     ])("fails the job when its turn %s, and allows a restart", async (_label, end, summary) => {
-      const job = await harness.addJob({ title: "T", instructions: "I", crewId: "crew-concierge" });
+      const job = await harness.addJob({ title: "T", instructions: "I", memberId: "member-lead" });
       end(lastTurn().cb);
       expect(job).toMatchObject({ status: "failed", resultSummary: summary });
       expect(eventsOf("toast").some((e) => e.toast.title === "Job failed: T")).toBe(true);
@@ -536,20 +536,20 @@ describe("JidokaHarness", () => {
     });
 
     it("refuses to start a job that is already in progress", async () => {
-      const job = await harness.addJob({ title: "T", instructions: "I", crewId: "crew-concierge" });
+      const job = await harness.addJob({ title: "T", instructions: "I", memberId: "member-lead" });
       await expect(harness.startJob(job.id)).rejects.toBeInstanceOf(ValidationError);
     });
 
     it("marks the job failed when its workspace cannot be created", async () => {
-      const member = await harness.hireCrew({ name: "Ops", role: "ops", engine: "agy" });
-      const job = await harness.addJob({ title: "T", instructions: "I", crewId: member.id, autoStart: false });
+      const member = await harness.addTeamMember({ name: "Ops", role: "ops", engine: "agy" });
+      const job = await harness.addJob({ title: "T", instructions: "I", memberId: member.id, autoStart: false });
       vi.spyOn(harness, "createWorkspace").mockRejectedValue(new Error("spawn EACCES"));
       await expect(harness.startJob(job.id)).rejects.toThrow("spawn EACCES");
       expect(job).toMatchObject({ status: "failed", resultSummary: "Could not start: spawn EACCES" });
     });
 
     it("send_back returns the job to in_progress and forwards trimmed feedback", async () => {
-      const job = await harness.addJob({ title: "T", instructions: "I", crewId: "crew-concierge" });
+      const job = await harness.addJob({ title: "T", instructions: "I", memberId: "member-lead" });
       lastTurn().cb.onComplete("first try");
       expect(job.status).toBe("review");
 
@@ -560,7 +560,7 @@ describe("JidokaHarness", () => {
     });
 
     it("send_back requires feedback and a live workspace", async () => {
-      const job = await harness.addJob({ title: "T", instructions: "I", crewId: "crew-concierge" });
+      const job = await harness.addJob({ title: "T", instructions: "I", memberId: "member-lead" });
       lastTurn().cb.onComplete("done");
       await expect(harness.reviewJob(job.id, "send_back")).rejects.toThrow("feedback is required");
       await expect(harness.reviewJob(job.id, "send_back", "   ")).rejects.toBeInstanceOf(ValidationError);
@@ -571,7 +571,7 @@ describe("JidokaHarness", () => {
     });
 
     it("leaves the job in review when the feedback cannot be delivered", async () => {
-      const job = await harness.addJob({ title: "T", instructions: "I", crewId: "crew-concierge" });
+      const job = await harness.addJob({ title: "T", instructions: "I", memberId: "member-lead" });
       lastTurn().cb.onComplete("done");
       // Another turn is already running on the job's workspace.
       await harness.sendMessage(job.workspaceId!, "side question");
@@ -581,22 +581,22 @@ describe("JidokaHarness", () => {
     });
 
     it("does not re-review a job that is no longer in progress", async () => {
-      const job = await harness.addJob({ title: "T", instructions: "I", crewId: "crew-concierge" });
+      const job = await harness.addJob({ title: "T", instructions: "I", memberId: "member-lead" });
       await harness.reviewJob(job.id, "approve");
       lastTurn().cb.onComplete("late result");
       expect(job.status).toBe("done");
     });
 
-    it("rejects unknown crew and jobs", async () => {
+    it("rejects unknown members and jobs", async () => {
       await expect(
-        harness.addJob({ title: "T", instructions: "I", crewId: "crew-missing" })
-      ).rejects.toThrow("Crew member not found: crew-missing");
+        harness.addJob({ title: "T", instructions: "I", memberId: "member-missing" })
+      ).rejects.toThrow("Team member not found: member-missing");
       await expect(harness.startJob("job-missing")).rejects.toThrow("Job not found");
       await expect(harness.reviewJob("job-missing", "approve")).rejects.toThrow("Job not found");
 
-      const job = await harness.addJob({ title: "T", instructions: "I", crewId: "crew-concierge", autoStart: false });
-      job.crewId = "crew-gone";
-      await expect(harness.startJob(job.id)).rejects.toThrow("Crew not found: crew-gone");
+      const job = await harness.addJob({ title: "T", instructions: "I", memberId: "member-lead", autoStart: false });
+      job.memberId = "member-gone";
+      await expect(harness.startJob(job.id)).rejects.toThrow("Team member not found: member-gone");
     });
   });
 

@@ -32,7 +32,7 @@ describe("DataStore", () => {
     expect(new DataStore().dataDir).toBe(dir);
   });
 
-  it("seeds a default crew member and persists it on first run", async () => {
+  it("seeds a default team member and persists it on first run", async () => {
     const store = new DataStore(dir);
     await store.init();
 
@@ -40,10 +40,10 @@ describe("DataStore", () => {
     expect(state.workspaces).toEqual([]);
     expect(state.jobs).toEqual([]);
     expect(state.schedules).toEqual([]);
-    expect(state.crew).toHaveLength(1);
-    expect(state.crew[0]).toMatchObject({ id: "crew-concierge", engine: "claude" });
-    await expect(fs.readFile(state.crew[0].memoryPath, "utf8")).resolves.toContain("Jidoka Lead Memory");
-    expect((await readState()).crew[0].id).toBe("crew-concierge");
+    expect(state.team).toHaveLength(1);
+    expect(state.team[0]).toMatchObject({ id: "member-lead", engine: "claude" });
+    await expect(fs.readFile(state.team[0].memoryPath, "utf8")).resolves.toContain("Jidoka Lead Memory");
+    expect((await readState()).team[0].id).toBe("member-lead");
   });
 
   describe("token", () => {
@@ -113,7 +113,7 @@ describe("DataStore", () => {
     expect(store.getState()).toEqual({
       workspaces: [],
       spaces: [],
-      crew: [],
+      team: [],
       jobs: [{ id: "job-1" }],
       schedules: [],
       settings: { defaultClaudeAccount: null },
@@ -129,7 +129,7 @@ describe("DataStore", () => {
           { id: "hc-a1", name: "t", engine: "claude", backend: "herdr", messages: [] },
           { id: "w1", name: "k", engine: "shell", backend: "tmux", messages: [] },
         ],
-        crew: [],
+        team: [],
         jobs: [],
         schedules: [],
       }),
@@ -281,8 +281,8 @@ describe("DataStore", () => {
       await expect(fs.readFile(path.join(dir, backups[0]), "utf8")).resolves.toBe(corrupt);
 
       // Daemon still boots with a seeded state.
-      expect(store.getState().crew[0].id).toBe("crew-concierge");
-      expect((await readState()).crew[0].id).toBe("crew-concierge");
+      expect(store.getState().team[0].id).toBe("member-lead");
+      expect((await readState()).team[0].id).toBe("member-lead");
 
       const logged = JSON.parse(String(errSpy.mock.calls[0][0]));
       expect(logged).toMatchObject({
@@ -300,7 +300,7 @@ describe("DataStore", () => {
       await store.init();
       const backups = (await fs.readdir(dir)).filter((f) => f.startsWith("state.json.corrupt-"));
       expect(backups).toHaveLength(1);
-      expect(store.getState().crew).toHaveLength(1);
+      expect(store.getState().team).toHaveLength(1);
     });
 
     it("does not reseed or overwrite when state.json exists but is unreadable", async () => {

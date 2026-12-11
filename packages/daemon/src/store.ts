@@ -5,14 +5,14 @@ import crypto from "node:crypto";
 import { resolveJidokaPaths } from "@jidoka/shared/paths";
 import { assertValidToken } from "./auth.js";
 import { logEvent } from "./log.js";
-import { migrateLegacyState, migrationChanged } from "./stateMigration.js";
+import { migrateCrewToTeam, migrateLegacyState, migrationChanged } from "./stateMigration.js";
 import { normalizeHierarchy } from "./hierarchy.js";
 import { writeFileAtomic } from "./safeFs.js";
 import { defaultSettings, normalizeSettings } from "./settings.js";
 import { normalizeSpaces, normalizeWorkspaceSpaces } from "./spaces.js";
 import type {
-  CrewJob,
-  CrewMember,
+  TeamJob,
+  TeamMember,
   JidokaSettings,
   ScheduledPrompt,
   Space,
@@ -22,8 +22,8 @@ import type {
 export interface PersistedState {
   workspaces: Workspace[];
   spaces: Space[];
-  crew: CrewMember[];
-  jobs: CrewJob[];
+  team: TeamMember[];
+  jobs: TeamJob[];
   schedules: ScheduledPrompt[];
   settings: JidokaSettings;
 }
@@ -36,12 +36,14 @@ export class DataStore {
   private state: PersistedState = {
     workspaces: [],
     spaces: [],
-    crew: [],
+    team: [],
     jobs: [],
     schedules: [],
     settings: defaultSettings(),
   };
   private token = "";
+  /** Fields renamed by migrateCrewToTeam while loading; non-zero makes init persist the new names. */
+  private renamedOnLoad = 0;
   private saveTimer: NodeJS.Timeout | null = null;
   private flushChain: Promise<void> = Promise.resolve();
 
@@ -68,19 +70,20 @@ export class DataStore {
       const tree = normalizeHierarchy(this.state.workspaces);
       // After the tree repair, so children follow the root they are attached to now.
       const spacesFixed = normalizeWorkspaceSpaces(this.state.workspaces, this.state.spaces);
-      if (legacyChanged || tree.defaulted > 0 || tree.detached.length > 0 || spacesFixed > 0) await this.flush();
+      const repaired = tree.defaulted > 0 || tree.detached.length > 0 || spacesFixed > 0;
+      if (legacyChanged || repaired || this.renamedOnLoad > 0) await this.flush();
     } else {
-      // Seed default crew member if brand new
-      const defaultCrewId = "crew-concierge";
+      // Seed a default team member if brand new
+      const defaultMemberId = "member-lead";
       const memPath = path.join(this.memoryDir, "jidoka-lead.md");
       await fs.writeFile(
         memPath,
         "# Jidoka Lead Memory\n\n- Coordinates multi-agent tasks across Claude, Antigravity, and shell agents.\n",
         "utf8"
       );
-      this.state.crew = [
+      this.state.team = [
         {
-          id: defaultCrewId,
+          id: defaultMemberId,
           name: "Rina",
           role: "Tech Lead & Code Reviewer — careful, thorough, verifies every change.",
           avatarColor: "#6366f1",
@@ -157,11 +160,12 @@ export class DataStore {
       return null;
     }
 
+    this.renamedOnLoad = migrateCrewToTeam(parsed as Record<string, unknown>);
     const state = parsed as Partial<PersistedState>;
     return {
       workspaces: state.workspaces ?? [],
       spaces: normalizeSpaces(state.spaces),
-      crew: state.crew ?? [],
+      team: state.team ?? [],
       jobs: state.jobs ?? [],
       schedules: state.schedules ?? [],
       settings: normalizeSettings(state.settings),

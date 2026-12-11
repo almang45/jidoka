@@ -252,7 +252,7 @@ export function TopOpsBar({
                 ))}
               </select>
               <span className="mt-1 block text-slate-500">
-                Each new plain Claude workspace is pinned to it when created; crew jobs and schedule runs use the default current at each run.
+                Each new plain Claude workspace is pinned to it when created; team jobs and schedule runs use the default current at each run.
               </span>
               {acctError && <span className="mt-1 block text-rose-400">{acctError}</span>}
             </label>

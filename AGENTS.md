@@ -9,9 +9,11 @@ This file documents the architecture, build commands, conventions, and inter-age
 - **Claude CLI** (`claude` and multi-profile `claude:<profile>` via `CLAUDE_CONFIG_DIR`)
 - **Antigravity CLI** (`agy`)
 - **Tmux** (`tmux -L jidoka` persistent sessions & split panes) — the only terminal runtime
-- **Native orchestration** (cron scheduled prompts, persistent crew memory, skills index)
+- **Native orchestration** (cron scheduled prompts, persistent team member memory, skills index)
 - **Cmux-style UI** (vertical status sidebar, orange notification rings, side-by-side split view, interactive `xterm.js` streamed from tmux control mode over WebSocket)
 - **Ops Telemetry** (Account Guard 5h/7d usage, Infra Chip for `kubectl`/`gcloud` with prod guard, Andon Bridge to `~/.cache/claude-andon/sessions/`, Worktree Board, Background Jobs, Bots via launchd on macOS / systemd user units on Linux)
+
+Team members were called "crew" before 0.3: `/api/crew`, the `crew` socket command, `jidoka crew` and `--crew`, and `crewId`/`targetCrewId` in request bodies are still accepted as aliases. `stateMigration.ts` (`migrateCrewToTeam`) renames the persisted `crew`/`crewId`/`targetCrewId` fields once on load; member ids (e.g. `crew-concierge`) are kept. Use the team names in new code.
 
 Supported platforms: **macOS and Linux only** (Windows is permanently out of scope). Requires **tmux >= 3.2**.
 
@@ -26,7 +28,7 @@ jidoka/
 ├── src-tauri/                   # Tauri v2 native desktop shell (macOS, Linux) + tray + updater
 ├── packages/
 │   ├── shared/                  # @jidoka/shared — TypeScript protocol & domain types
-│   ├── daemon/                  # @jidoka/daemon — HTTP/WS server, Unix control socket, runtimes, ops, crew, scheduler
+│   ├── daemon/                  # @jidoka/daemon — HTTP/WS server, Unix control socket, runtimes, ops, team, scheduler
 │   │   └── src/
 │   │       ├── runtime/         # engines.ts, tmux.ts, tmuxControl.ts + controlProtocol.ts, chatRunner.ts
 │   │       ├── agentStatus/     # Claude hooks (settings file, payload validation, status mapping), screen rules, approvals
@@ -85,8 +87,8 @@ jidoka notify "Build and tests passed"
 jidoka new --name tests "Run the suite"   # inside a workspace: becomes a child (--parent X / --no-parent)
 jidoka report "Suite green"               # child -> parent, tagged [from tests]
 jidoka wait --children all --timeout 600  # daemon-side waiter; exit 124 on timeout
-jidoka crew
-jidoka job add "Fix auth bug" "Verify token refresh flow" --crew crew-concierge
+jidoka team                                # team members and jobs (`crew` still works)
+jidoka job add "Fix auth bug" "Verify token refresh flow" --member member-lead   # `--crew` still works
 jidoka ops
 jidoka new --name fixer --worktree        # own git worktree at <repo>/.jidoka/worktrees/fixer, branch jidoka/fixer
 jidoka checkpoint "$JIDOKA_WORKSPACE" "before risky change"
@@ -105,7 +107,7 @@ jidoka search "<query>" [-n N]
 
 Child agents additionally get `JIDOKA_PARENT`. The parent/child tree lives in `packages/daemon/src/hierarchy.ts` (`AgentHierarchy`): it validates parents (exists, no cycles, `JIDOKA_MAX_TREE_DEPTH` default 4 levels, `JIDOKA_MAX_CHILDREN` default 10), turns `workspace_updated`/`workspace_removed` events into debounced `[from <child>] status: …` notes (opt-out `--no-notify`; never to `shell` parents; held after the parent is interrupted until its next turn ends), owns `wait --children` waiters (aborted on socket disconnect) and the cascade kill (`--outlive-parent` children re-parent to null). It never detects status itself. Persisted `parentId` is normalized on load (absent/dangling/cyclic → `null`).
 
-Every agent Jidoka launches receives a context built by `packages/daemon/src/agentContext.ts`: harness/CLI notes, its role template body (`templates.ts`, `<data dir>/templates/<slug>.md`), skill names, crew persona and crew memory, then `MEMORY.md` and `USER.md` (`memory.ts`, 8 KB each). Record durable facts with `jidoka memory append` rather than editing those files wholesale. Transcripts (`transcripts.ts`) are snapshotted to `<data dir>/transcripts/` and searched with `jidoka search`. REST routes for these live in `knowledgeRoutes.ts`.
+Every agent Jidoka launches receives a context built by `packages/daemon/src/agentContext.ts`: harness/CLI notes, its role template body (`templates.ts`, `<data dir>/templates/<slug>.md`), skill names, team member persona and memory, then `MEMORY.md` and `USER.md` (`memory.ts`, 8 KB each). Record durable facts with `jidoka memory append` rather than editing those files wholesale. Transcripts (`transcripts.ts`) are snapshotted to `<data dir>/transcripts/` and searched with `jidoka search`. REST routes for these live in `knowledgeRoutes.ts`.
 
 `JIDOKA_URL` is the HTTP API; it requires `Authorization: Bearer <token>` (token in `$JIDOKA_DATA/token`). Prefer the CLI/socket for agent coordination.
 

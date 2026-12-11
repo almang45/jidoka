@@ -99,8 +99,8 @@ Usage:
   jidoka interrupt <target>
   jidoka kill <target>
   jidoka notify <message>
-  jidoka crew
-  jidoka job add <title> <instructions> [--crew ID] [--worktree]
+  jidoka team               list team members and their jobs (alias: crew)
+  jidoka job add <title> <instructions> [--member ID] [--worktree]
   jidoka checkpoint <target> [label]     snapshot the workspace's files (HEAD/index/stash untouched)
   jidoka checkpoints <target>            list checkpoints
   jidoka rollback <target> <id> [--force]  restore files to a checkpoint (saves a pre-rollback one first)
@@ -328,8 +328,8 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (cmd === "crew") {
-    const data = await callSocket("crew");
+  if (cmd === "team" || cmd === "crew") {
+    const data = await callSocket("team");
     console.log(JSON.stringify(data, null, 2));
     return;
   }
@@ -337,16 +337,17 @@ async function main(): Promise<void> {
   if (cmd === "job" && argv[1] === "add") {
     const title = argv[2];
     const instructions = argv[3] || "";
-    let crewId: string | undefined;
+    let memberId: string | undefined;
     let worktree = false;
     for (let i = 4; i < argv.length; i++) {
-      if (argv[i] === "--crew" && argv[i + 1]) crewId = argv[++i];
+      // --crew is the pre-0.3 spelling, still accepted.
+      if ((argv[i] === "--member" || argv[i] === "--crew") && argv[i + 1]) memberId = argv[++i];
       else if (argv[i] === "--worktree") worktree = true;
     }
     const job = await callSocket("job.add", {
       title,
       instructions,
-      crewId,
+      memberId,
       cwd: process.cwd(),
       worktree,
     });

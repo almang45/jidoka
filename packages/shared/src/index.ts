@@ -38,7 +38,7 @@ export interface Workspace {
   unread: number;
   needsAttention: boolean;
   pinned?: boolean;
-  crewId?: string;
+  memberId?: string;
   jobId?: string;
   /** tmux session name (e.g. jd-abc123) */
   externalRef?: string;
@@ -92,7 +92,7 @@ export const SPACE_COLORS: readonly string[] = [
   "#a855f7",
 ];
 
-export interface CrewPersonality {
+export interface AgentPersonality {
   verbosity: number; // 1-5
   formality: number; // 1-5
   warmth: number; // 1-5
@@ -100,14 +100,14 @@ export interface CrewPersonality {
   humor: number; // 1-5
 }
 
-export interface CrewMember {
+export interface TeamMember {
   id: string;
   name: string;
   role: string;
   avatarColor: string;
   engine: AgentEngine;
   defaultCwd: string;
-  personality: CrewPersonality;
+  personality: AgentPersonality;
   memoryPath: string;
   /** Role template the member was hired from; its body is injected into every turn. */
   templateSlug?: string;
@@ -119,11 +119,11 @@ export interface CrewMember {
 
 export type JobStatus = "todo" | "in_progress" | "review" | "done" | "failed";
 
-export interface CrewJob {
+export interface TeamJob {
   id: string;
   title: string;
   instructions: string;
-  crewId: string;
+  memberId: string;
   cwd: string;
   status: JobStatus;
   workspaceId?: string;
@@ -144,7 +144,7 @@ export interface ScheduledPrompt {
   cron: string; // 5-field cron expression
   prompt: string;
   targetWorkspaceId?: string;
-  targetCrewId?: string;
+  targetMemberId?: string;
   engine: AgentEngine;
   cwd: string;
   enabled: boolean;
@@ -216,7 +216,7 @@ export interface RoleTemplate {
   description: string;
   engine: AgentEngine;
   skills: string[];
-  personality?: Partial<CrewPersonality>;
+  personality?: Partial<AgentPersonality>;
   /** Role instructions (markdown body after the frontmatter). */
   body: string;
   updatedAt: number;
@@ -383,16 +383,16 @@ export type ServerEvent =
       type: "snapshot";
       workspaces: Workspace[];
       spaces: Space[];
-      crew: CrewMember[];
-      jobs: CrewJob[];
+      team: TeamMember[];
+      jobs: TeamJob[];
       schedules: ScheduledPrompt[];
       ops: OpsSnapshot;
     }
   | { type: "spaces_updated"; spaces: Space[] }
   | { type: "workspace_updated"; workspace: Workspace }
   | { type: "workspace_removed"; id: string }
-  | { type: "crew_updated"; crew: CrewMember[] }
-  | { type: "jobs_updated"; jobs: CrewJob[] }
+  | { type: "team_updated"; team: TeamMember[] }
+  | { type: "jobs_updated"; jobs: TeamJob[] }
   | { type: "schedules_updated"; schedules: ScheduledPrompt[] }
   | { type: "ops_updated"; ops: OpsSnapshot }
   | { type: "toast"; toast: NotificationToast };

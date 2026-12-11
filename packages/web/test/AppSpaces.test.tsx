@@ -28,7 +28,7 @@ vi.mock("../src/osNotify", () => ({
 }));
 vi.mock("../src/components/TopOpsBar", () => ({ TopOpsBar: () => null }));
 vi.mock("../src/components/OpsDrawer", () => ({ OpsDrawer: () => null }));
-vi.mock("../src/components/CrewBoard", () => ({ CrewBoard: () => null }));
+vi.mock("../src/components/TeamBoard", () => ({ TeamBoard: () => null }));
 vi.mock("../src/components/SchedulesSkillsView", () => ({ SchedulesSkillsView: () => null }));
 vi.mock("../src/components/MemoryView", () => ({ MemoryView: () => null }));
 vi.mock("../src/components/HerdrImportDialog", () => ({ HerdrImportDialog: () => null }));
@@ -78,7 +78,7 @@ const ws = (id: string, over: Partial<Workspace> = {}): Workspace =>
   }) as Workspace;
 
 function snapshot(workspaces: Workspace[], spaces: Space[]): ServerEvent {
-  return { type: "snapshot", workspaces, spaces, crew: [], jobs: [], schedules: [], ops: null as never };
+  return { type: "snapshot", workspaces, spaces, team: [], jobs: [], schedules: [], ops: null as never };
 }
 
 const sidebar = () => screen.getByLabelText("Spaces").parentElement as HTMLElement;

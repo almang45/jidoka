@@ -1,13 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { AgentEngine, CrewMember, RoleTemplate } from "@jidoka/shared";
+import type { AgentEngine, TeamMember, RoleTemplate } from "@jidoka/shared";
 import { isClaudeEngine } from "./runtime/engines.js";
 import { MEMORY_LIMIT_BYTES, truncateUtf8 } from "./memory.js";
 import { errorCode } from "./log.js";
 import { writeFileAtomic } from "./safeFs.js";
 
-/** Crew memory files are free-form and unbounded on disk; only their head is injected. */
-export const CREW_MEMORY_INJECT_BYTES = 4 * 1024;
+/** Team member memory files are free-form and unbounded on disk; only their head is injected. */
+export const MEMBER_MEMORY_INJECT_BYTES = 4 * 1024;
 /** Hard ceiling on the whole context, well under argv and tmux message limits once in a file. */
 export const MAX_CONTEXT_BYTES = 48 * 1024;
 
@@ -16,8 +16,8 @@ export interface AgentContextInput {
   sharedMemory: string;
   userProfile: string;
   template?: Pick<RoleTemplate, "name" | "body" | "skills"> | null;
-  crew?: Pick<CrewMember, "name" | "role" | "personality" | "skills"> | null;
-  crewMemory?: string;
+  member?: Pick<TeamMember, "name" | "role" | "personality" | "skills"> | null;
+  memberMemory?: string;
   /** Sub-agent instructions (`jidoka report`, `wait --children`) from the agent hierarchy. */
   hierarchyNote?: string;
 }
@@ -29,14 +29,14 @@ function section(tag: string, content: string): string {
 
 /**
  * Builds the context every Jidoka-launched agent receives: harness identity and CLI, role template,
- * skills, crew persona and memory, then the shared MEMORY.md and USER.md. Memory sections are
+ * skills, team member persona and memory, then the shared MEMORY.md and USER.md. Memory sections are
  * wrapped in tags so agents can tell curated notes apart from instructions.
  */
 export function assembleAgentContext(input: AgentContextInput): string {
   const parts: string[] = [
     `You are running inside Jidoka Harness (workspace "${input.workspace.name}", id "${input.workspace.id}"). ` +
       "You can orchestrate other agents with the `jidoka` CLI: list, new, send (add --wait to block for the reply), " +
-      "read, interrupt, kill, notify, report, wait, crew, job add, ops, search (past transcripts), template list.",
+      "read, interrupt, kill, notify, report, wait, team, job add, ops, search (past transcripts), template list.",
     "Persistent memory: record durable shared facts with `jidoka memory append MEMORY \"<fact>\"` and facts " +
       `about the user with \`jidoka memory append USER "<fact>"\`. Keep entries short; each file is capped at ${MEMORY_LIMIT_BYTES} bytes.`,
   ];
@@ -46,21 +46,21 @@ export function assembleAgentContext(input: AgentContextInput): string {
     parts.push(`## Role: ${input.template.name}\n\n${input.template.body.trim()}`.trimEnd());
   }
 
-  const skills = [...new Set([...(input.template?.skills ?? []), ...(input.crew?.skills ?? [])])];
+  const skills = [...new Set([...(input.template?.skills ?? []), ...(input.member?.skills ?? [])])];
   if (skills.length > 0) {
     parts.push(
       `Skills relevant to this role: ${skills.join(", ")}. Discover and load them yourself when they apply.`
     );
   }
 
-  if (input.crew) {
-    const p = input.crew.personality;
+  if (input.member) {
+    const p = input.member.personality;
     parts.push(
-      `You are crew member ${input.crew.name}. Role: ${input.crew.role}. ` +
+      `You are team member ${input.member.name}. Role: ${input.member.role}. ` +
         `Style sliders (1-5): verbosity=${p.verbosity}, formality=${p.formality}, warmth=${p.warmth}, directness=${p.directness}, humor=${p.humor}.`
     );
-    const mem = section("crew-memory", truncateUtf8(input.crewMemory ?? "", CREW_MEMORY_INJECT_BYTES));
-    if (mem) parts.push(`Your persistent crew memory:\n${mem}`);
+    const mem = section("member-memory", truncateUtf8(input.memberMemory ?? "", MEMBER_MEMORY_INJECT_BYTES));
+    if (mem) parts.push(`Your persistent team member memory:\n${mem}`);
   }
 
   const shared = section("shared-memory", truncateUtf8(input.sharedMemory, MEMORY_LIMIT_BYTES));

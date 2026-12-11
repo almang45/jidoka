@@ -81,10 +81,10 @@ export function parseEngine(value: unknown, fallback: AgentEngine = "claude"): A
   );
 }
 
-/** Crew run job text as an agent prompt; on the shell engine that text would execute as a script. */
-export function assertCrewEngine(engine: AgentEngine): AgentEngine {
+/** Team members run job text as an agent prompt; on the shell engine that text would execute as a script. */
+export function assertMemberEngine(engine: AgentEngine): AgentEngine {
   if (engine === "shell") {
-    throw new ValidationError("crew engine must be one of claude, claude:<profile>, agy (shell is for workspaces only)");
+    throw new ValidationError("team member engine must be one of claude, claude:<profile>, agy (shell is for workspaces only)");
   }
   return engine;
 }

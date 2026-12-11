@@ -1,4 +1,4 @@
-import type { CrewJob, CrewMember, ScheduledPrompt, Workspace } from "@jidoka/shared";
+import type { TeamJob, TeamMember, ScheduledPrompt, Workspace } from "@jidoka/shared";
 import { errorMessage, logEvent } from "./log.js";
 
 // A value Jidoka no longer supports; kept as a plain string because the shared types no longer allow it.
@@ -8,8 +8,8 @@ const LEGACY_HERDR_VIEWER_PREFIX = "jdh-";
 
 export interface LegacyStateInput {
   workspaces: Workspace[];
-  crew: CrewMember[];
-  jobs: CrewJob[];
+  team: TeamMember[];
+  jobs: TeamJob[];
   schedules: ScheduledPrompt[];
 }
 
@@ -49,6 +49,36 @@ export function migrateLegacyState(state: LegacyStateInput): LegacyMigrationRepo
     });
   }
   return report;
+}
+
+type RawRecord = Record<string, unknown>;
+
+function renameKey(record: unknown, from: string, to: string): boolean {
+  if (typeof record !== "object" || record === null || !(from in record)) return false;
+  const r = record as RawRecord;
+  if (!(to in r)) r[to] = r[from];
+  delete r[from];
+  return true;
+}
+
+function renameInList(list: unknown, from: string, to: string): number {
+  return Array.isArray(list) ? list.filter((item) => renameKey(item, from, to)).length : 0;
+}
+
+/**
+ * Renames the pre-0.3 "crew" fields of raw state.json to their "team" names, in place: `crew` ->
+ * `team`, `crewId` -> `memberId` on workspaces and jobs, `targetCrewId` -> `targetMemberId` on
+ * schedules. Ids themselves (e.g. "crew-concierge") are kept, so references stay valid.
+ * Returns how many fields were renamed.
+ */
+export function migrateCrewToTeam(raw: RawRecord): number {
+  const renamed =
+    (renameKey(raw, "crew", "team") ? 1 : 0) +
+    renameInList(raw.workspaces, "crewId", "memberId") +
+    renameInList(raw.jobs, "crewId", "memberId") +
+    renameInList(raw.schedules, "targetCrewId", "targetMemberId");
+  if (renamed > 0) logEvent("info", "store", "crew_renamed_to_team", { fields: renamed });
+  return renamed;
 }
 
 /** The slice of TmuxBackend the viewer sweep needs. */

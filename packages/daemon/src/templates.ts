@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { CrewPersonality, RoleTemplate } from "@jidoka/shared";
+import type { AgentPersonality, RoleTemplate } from "@jidoka/shared";
 import { ValidationError, parseEngine } from "./runtime/engines.js";
 import { errorCode, logEvent } from "./log.js";
 import { readRegularFile, writeFileAtomic } from "./safeFs.js";
@@ -166,17 +166,17 @@ export function validateSkills(value: unknown): string[] {
   return [...new Set(skills as string[])];
 }
 
-export function validatePersonality(value: unknown): Partial<CrewPersonality> | undefined {
+export function validatePersonality(value: unknown): Partial<AgentPersonality> | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "object" || Array.isArray(value)) throw new ValidationError("personality must be a mapping");
-  const out: Partial<CrewPersonality> = {};
+  const out: Partial<AgentPersonality> = {};
   for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
     if (!PERSONALITY_KEYS.has(key)) {
       throw new ValidationError(`unknown personality key "${key}" (allowed: ${[...PERSONALITY_KEYS].join(", ")})`);
     }
     const n = typeof raw === "number" ? raw : Number(raw);
     if (!Number.isInteger(n) || n < 1 || n > 5) throw new ValidationError(`personality.${key} must be an integer 1-5`);
-    out[key as keyof CrewPersonality] = n;
+    out[key as keyof AgentPersonality] = n;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }

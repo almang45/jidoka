@@ -247,7 +247,8 @@ export async function startServer(options: {
 
   const httpServer = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", serverUrl);
-    const pathname = url.pathname;
+    // /api/crew is the pre-0.3 name of /api/team; kept as an alias so older clients and scripts keep working.
+    const pathname = url.pathname.replace(/^\/api\/crew(?=\/|$)/, "/api/team");
     const origin = req.headers.origin;
     const isApi = pathname.startsWith("/api/");
 
@@ -305,7 +306,7 @@ export async function startServer(options: {
           backend: parseBackend(body.backend),
           cwd: typeof body.cwd === "string" ? body.cwd : undefined,
           prompt: typeof body.prompt === "string" ? body.prompt : undefined,
-          crewId: typeof body.crewId === "string" ? body.crewId : undefined,
+          memberId: typeof body.memberId === "string" ? body.memberId : undefined,
           parent: optionalString(body.parent),
           worktree: parseOptionalBool(body.worktree, "worktree"),
           templateSlug: optionalTemplateSlug(body.templateSlug),
@@ -403,16 +404,16 @@ export async function startServer(options: {
         }
       }
 
-      // ---- Crew & Jobs ----
-      if (pathname === "/api/crew" && req.method === "GET") {
-        sendJson(res, 200, harness.store.getState().crew);
+      // ---- Team members & jobs ----
+      if (pathname === "/api/team" && req.method === "GET") {
+        sendJson(res, 200, harness.store.getState().team);
         return;
       }
 
-      if (pathname === "/api/crew" && req.method === "POST") {
+      if (pathname === "/api/team" && req.method === "POST") {
         const body = await readBody(req);
-        const member = await harness.hireCrew({
-          name: String(body.name || "Crew"),
+        const member = await harness.addTeamMember({
+          name: String(body.name || "Member"),
           role: typeof body.role === "string" ? body.role : undefined,
           engine: optionalEngine(body.engine),
           templateSlug: optionalTemplateSlug(body.templateSlug),
@@ -424,12 +425,12 @@ export async function startServer(options: {
         return;
       }
 
-      const crewMemMatch = pathname.match(/^\/api\/crew\/([^/]+)\/memory$/);
-      if (crewMemMatch) {
-        const crewId = decodeURIComponent(crewMemMatch[1]);
-        const member = harness.store.getState().crew.find((c) => c.id === crewId);
+      const memberMemMatch = pathname.match(/^\/api\/team\/([^/]+)\/memory$/);
+      if (memberMemMatch) {
+        const memberId = decodeURIComponent(memberMemMatch[1]);
+        const member = harness.store.getState().team.find((c) => c.id === memberId);
         if (!member) {
-          sendJson(res, 404, { error: "Crew member not found" });
+          sendJson(res, 404, { error: "Team member not found" });
           return;
         }
         if (req.method === "GET") {
@@ -455,7 +456,7 @@ export async function startServer(options: {
         const job = await harness.addJob({
           title: String(body.title || "Untitled Job"),
           instructions: String(body.instructions || ""),
-          crewId: String(body.crewId || harness.store.getState().crew[0]?.id || ""),
+          memberId: String(memberIdOf(body) || harness.store.getState().team[0]?.id || ""),
           cwd: typeof body.cwd === "string" ? body.cwd : undefined,
           autoStart: body.autoStart !== false,
           worktree: parseOptionalBool(body.worktree, "worktree"),
@@ -504,8 +505,7 @@ export async function startServer(options: {
           cwd: typeof body.cwd === "string" ? body.cwd : undefined,
           targetWorkspaceId:
             typeof body.targetWorkspaceId === "string" ? body.targetWorkspaceId : undefined,
-          targetCrewId:
-            typeof body.targetCrewId === "string" ? body.targetCrewId : undefined,
+          targetMemberId: optionalString(body.targetMemberId ?? body.targetCrewId),
           deliver: parseDeliverList(body.deliver),
           notifyOn: parseNotifyOn(body.notifyOn),
         });
@@ -998,6 +998,11 @@ export async function startServer(options: {
 }
 
 
+/** Team member id from a request; `crewId` is its pre-0.3 name, still accepted from older clients. */
+function memberIdOf(body: Record<string, unknown>): unknown {
+  return body.memberId ?? body.crewId;
+}
+
 async function handleSocketCommand(
   harness: JidokaHarness,
   cmd: string,
@@ -1071,16 +1076,17 @@ async function handleSocketCommand(
         typeof args.fromWorkspace === "string" ? args.fromWorkspace : undefined
       );
       return { ok: true };
+    case "team":
     case "crew":
       return {
-        crew: harness.store.getState().crew,
+        team: harness.store.getState().team,
         jobs: harness.store.getState().jobs,
       };
     case "job.add":
       return harness.addJob({
         title: String(args.title || "Untitled Job"),
         instructions: String(args.instructions || ""),
-        crewId: String(args.crewId || harness.store.getState().crew[0]?.id || ""),
+        memberId: String(memberIdOf(args) || harness.store.getState().team[0]?.id || ""),
         cwd: typeof args.cwd === "string" ? args.cwd : undefined,
         worktree: parseOptionalBool(args.worktree, "worktree"),
       });

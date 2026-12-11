@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Checkpoint, CrewJob, RollbackResult, Workspace } from "@jidoka/shared";
+import type { Checkpoint, TeamJob, RollbackResult, Workspace } from "@jidoka/shared";
 import { git, initRepo } from "./gitFixtures.js";
 
 vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
@@ -125,9 +125,9 @@ describe("worktree & checkpoint API", { timeout: 30_000 }, () => {
   });
 
   it("accepts worktree on POST /api/jobs", async () => {
-    const crew = server.harness.store.getState().crew[0];
-    crew.defaultCwd = repo;
-    const res = await post<CrewJob>("/api/jobs", { title: "Job", instructions: "x", crewId: crew.id, worktree: true });
+    const member = server.harness.store.getState().team[0];
+    member.defaultCwd = repo;
+    const res = await post<TeamJob>("/api/jobs", { title: "Job", instructions: "x", memberId: member.id, worktree: true });
     expect(res.status).toBe(201);
     expect(res.body.worktree).toBe(true);
     const ws = server.harness.findWorkspace(res.body.workspaceId ?? "");
@@ -152,8 +152,8 @@ describe("worktree & checkpoint API", { timeout: 30_000 }, () => {
     const killed = await sock("kill", { target: ws.id });
     expect((killed.data as { warning?: string }).warning).toMatch(/Kept worktree/);
 
-    const crew = server.harness.store.getState().crew[0];
-    const job = await sock("job.add", { title: "Sock job", instructions: "x", crewId: crew.id, cwd: repo, worktree: true });
-    expect((job.data as CrewJob).worktree).toBe(true);
+    const member = server.harness.store.getState().team[0];
+    const job = await sock("job.add", { title: "Sock job", instructions: "x", memberId: member.id, cwd: repo, worktree: true });
+    expect((job.data as TeamJob).worktree).toBe(true);
   });
 });

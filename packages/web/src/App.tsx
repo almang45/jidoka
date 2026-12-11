@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type {
   AgentEngine,
-  CrewJob,
-  CrewMember,
+  TeamJob,
+  TeamMember,
   NotificationToast,
   OpsSnapshot,
   RoleTemplate,
@@ -26,7 +26,7 @@ import { UnauthorizedError, getToken, markUnauthorized, useAuthState, wsProtocol
 import { TopOpsBar } from "./components/TopOpsBar";
 import { TerminalPane } from "./components/TerminalPane";
 import { ChatPane } from "./components/ChatPane";
-import { CrewBoard } from "./components/CrewBoard";
+import { TeamBoard } from "./components/TeamBoard";
 import { EngineSelect } from "./components/EngineSelect";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { HerdrImportDialog } from "./components/HerdrImportDialog";
@@ -50,7 +50,7 @@ import { MemoryView } from "./components/MemoryView";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { isDesktop } from "./updater";
 
-type NavMode = "workspace" | "crew" | "schedules" | "memory";
+type NavMode = "workspace" | "team" | "schedules" | "memory";
 
 function UnauthorizedScreen() {
   return (
@@ -84,8 +84,8 @@ export function App() {
   );
   // Sidebar rendering and Alt+Up/Down must walk the same pre-order tree, not the daemon's flat order.
   const treeRows = useMemo(() => flattenWorkspaceTree(visibleWorkspaces), [visibleWorkspaces]);
-  const [crew, setCrew] = useState<CrewMember[]>([]);
-  const [jobs, setJobs] = useState<CrewJob[]>([]);
+  const [team, setTeam] = useState<TeamMember[]>([]);
+  const [jobs, setJobs] = useState<TeamJob[]>([]);
   const [schedules, setSchedules] = useState<ScheduledPrompt[]>([]);
   const [ops, setOps] = useState<OpsSnapshot | null>(null);
   const accounts = useMemo(() => ops?.accountGuard.availableAccounts ?? [], [ops]);
@@ -160,7 +160,7 @@ export function App() {
           setWorkspaces(msg.workspaces);
           setSpaces(msg.spaces);
           setSnapshotLoaded(true);
-          setCrew(msg.crew);
+          setTeam(msg.team);
           setJobs(msg.jobs);
           setSchedules(msg.schedules);
           setOps(msg.ops);
@@ -178,8 +178,8 @@ export function App() {
           setSecondaryId((prev) => (prev === msg.id ? null : prev));
         } else if (msg.type === "spaces_updated") {
           setSpaces(msg.spaces);
-        } else if (msg.type === "crew_updated") {
-          setCrew(msg.crew);
+        } else if (msg.type === "team_updated") {
+          setTeam(msg.team);
         } else if (msg.type === "jobs_updated") {
           setJobs(msg.jobs);
         } else if (msg.type === "schedules_updated") {
@@ -383,15 +383,15 @@ export function App() {
           </button>
 
           <button
-            onClick={() => setNav("crew")}
+            onClick={() => setNav("team")}
             className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 font-medium ${
-              nav === "crew"
+              nav === "team"
                 ? "bg-indigo-600/20 text-indigo-200"
                 : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
             }`}
           >
             <span className="flex items-center gap-2">
-              <Users className="h-3.5 w-3.5" /> Crew & Board
+              <Users className="h-3.5 w-3.5" /> Team & Board
             </span>
             {reviewCount > 0 && (
               <span className="rounded-full bg-orange-500/20 border border-orange-500/40 px-1.5 text-[10px] text-orange-300">
@@ -481,9 +481,9 @@ export function App() {
 
         <div className="flex flex-1 min-h-0 overflow-hidden">
           <main className="flex-1 min-w-0 h-full overflow-hidden">
-            {nav === "crew" ? (
-              <CrewBoard
-                crew={crew}
+            {nav === "team" ? (
+              <TeamBoard
+                members={team}
                 jobs={jobs}
                 accounts={accounts}
                 defaultAccount={defaultAccount}

@@ -47,7 +47,7 @@ export function optionalTemplateSlug(value: unknown): string | undefined {
 }
 
 /**
- * REST routes for role templates, MEMORY.md/USER.md, transcript search and crew un-archiving.
+ * REST routes for role templates, MEMORY.md/USER.md, transcript search and team member un-archiving.
  * Returns null when the path is not one of ours, so server.ts can keep matching.
  * Callers have already passed the bearer/Origin checks.
  */

@@ -7,9 +7,9 @@ import type {
   JidokaSettings,
   ChatMessage,
   Checkpoint,
-  CrewJob,
-  CrewMember,
-  CrewPersonality,
+  TeamJob,
+  TeamMember,
+  AgentPersonality,
   NotificationToast,
   OpsSnapshot,
   RuntimeBackend,
@@ -31,7 +31,7 @@ import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
 import {
   buildAgentEnv,
   ValidationError,
-  assertCrewEngine,
+  assertMemberEngine,
   claudeProfileFromEngine,
   engineCommand,
   sessionEnv,
@@ -321,7 +321,7 @@ export class JidokaHarness {
       type: "snapshot",
       workspaces: s.workspaces,
       spaces: s.spaces,
-      crew: s.crew,
+      team: s.team,
       jobs: s.jobs,
       schedules: s.schedules,
       ops: this.opsCache,
@@ -495,7 +495,7 @@ export class JidokaHarness {
     backend?: RuntimeBackend;
     cwd?: string;
     prompt?: string;
-    crewId?: string;
+    memberId?: string;
     jobId?: string;
     /** Parent workspace id or name; validated against depth and fan-out limits. */
     parent?: string;
@@ -546,7 +546,7 @@ export class JidokaHarness {
       activity: backend === "chat" ? "Ready" : `Starting ${backend}…`,
       unread: 0,
       needsAttention: false,
-      crewId: opts.crewId,
+      memberId: opts.memberId,
       jobId: opts.jobId,
       parentId: parent?.id ?? null,
       ...(parent && opts.notifyParent === false ? { notifyParent: false } : {}),
@@ -747,7 +747,7 @@ export class JidokaHarness {
     this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
     this.notify(
       `Job ready for review: ${job.title}`,
-      "Open Crew Board to Approve or Send Back with feedback.",
+      "Open Team & Board to Approve or Send Back with feedback.",
       "warning",
       ws.id
     );
@@ -763,7 +763,7 @@ export class JidokaHarness {
     job.updatedAt = Date.now();
     this.store.scheduleSave();
     this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
-    this.notify(`Job failed: ${job.title}`, "Open Crew Board to retry it.", "error", ws.id);
+    this.notify(`Job failed: ${job.title}`, "Open Team & Board to retry it.", "error", ws.id);
   }
 
   async readWorkspace(
@@ -972,8 +972,8 @@ export class JidokaHarness {
   // ---- Agent context, memory & transcripts ----
 
   /** The context injected into every agent turn/session; unreadable pieces are logged and left out. */
-  async buildAgentContext(ws: Pick<Workspace, "id" | "name" | "crewId" | "templateSlug" | "parentId">): Promise<string> {
-    const member = ws.crewId ? this.store.getState().crew.find((c) => c.id === ws.crewId) : undefined;
+  async buildAgentContext(ws: Pick<Workspace, "id" | "name" | "memberId" | "templateSlug" | "parentId">): Promise<string> {
+    const member = ws.memberId ? this.store.getState().team.find((c) => c.id === ws.memberId) : undefined;
     const slug = ws.templateSlug ?? member?.templateSlug;
     const optional = async <T>(what: string, read: () => Promise<T>, fallback: T): Promise<T> => {
       try {
@@ -983,19 +983,19 @@ export class JidokaHarness {
         return fallback;
       }
     };
-    const [sharedMemory, userProfile, template, crewMemory] = await Promise.all([
+    const [sharedMemory, userProfile, template, memberMemory] = await Promise.all([
       optional("MEMORY.md", () => this.memory.readForInjection("MEMORY"), ""),
       optional("USER.md", () => this.memory.readForInjection("USER"), ""),
       slug ? optional(`template:${slug}`, () => this.templates.get(slug), null) : Promise.resolve(null),
-      member ? optional("crew memory", () => fs.readFile(member.memoryPath, "utf8"), "") : Promise.resolve(""),
+      member ? optional("team member memory", () => fs.readFile(member.memoryPath, "utf8"), "") : Promise.resolve(""),
     ]);
     return assembleAgentContext({
       workspace: { id: ws.id, name: ws.name },
       sharedMemory,
       userProfile,
       template,
-      crew: member ?? null,
-      crewMemory,
+      member: member ?? null,
+      memberMemory,
       hierarchyNote: hierarchyPromptNote(ws),
     });
   }
@@ -1049,9 +1049,9 @@ export class JidokaHarness {
     return searchDocuments(docs, query, limit);
   }
 
-  // ---- Crew & Kanban Jobs ----
+  // ---- Team members & Kanban jobs ----
 
-  async hireCrew(opts: {
+  async addTeamMember(opts: {
     name: string;
     /** Defaults to the template's description. */
     role?: string;
@@ -1059,14 +1059,14 @@ export class JidokaHarness {
     engine?: AgentEngine;
     defaultCwd?: string;
     avatarColor?: string;
-    personality?: Partial<CrewPersonality>;
+    personality?: Partial<AgentPersonality>;
     templateSlug?: string;
-  }): Promise<CrewMember> {
+  }): Promise<TeamMember> {
     const template = opts.templateSlug ? await this.templates.require(opts.templateSlug) : null;
     const role = opts.role?.trim() || template?.description || template?.name || "Generalist engineer";
-    const engine = assertCrewEngine(opts.engine ?? template?.engine ?? "claude");
+    const engine = assertMemberEngine(opts.engine ?? template?.engine ?? "claude");
     const personality = { ...template?.personality, ...opts.personality };
-    const id = `crew-${crypto.randomBytes(4).toString("hex")}`;
+    const id = `member-${crypto.randomBytes(4).toString("hex")}`;
     const slug = opts.name
       .normalize("NFKD")
       .replace(/[\u0300-\u036f]/g, "")
@@ -1083,7 +1083,7 @@ export class JidokaHarness {
       // "wx" refuses to truncate an existing memory file.
       { encoding: "utf8", flag: "wx" }
     );
-    const member: CrewMember = {
+    const member: TeamMember = {
       id,
       name: opts.name,
       role,
@@ -1102,28 +1102,28 @@ export class JidokaHarness {
       createdAt: Date.now(),
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     };
-    this.store.getState().crew.push(member);
+    this.store.getState().team.push(member);
     this.store.scheduleSave();
-    this.emit({ type: "crew_updated", crew: this.store.getState().crew });
+    this.emit({ type: "team_updated", team: this.store.getState().team });
     return member;
   }
 
   async addJob(opts: {
     title: string;
     instructions: string;
-    crewId: string;
+    memberId: string;
     cwd?: string;
     autoStart?: boolean;
     worktree?: boolean;
-  }): Promise<CrewJob> {
-    const member = this.store.getState().crew.find((c) => c.id === opts.crewId);
-    if (!member) throw new Error(`Crew member not found: ${opts.crewId}`);
+  }): Promise<TeamJob> {
+    const member = this.store.getState().team.find((c) => c.id === opts.memberId);
+    if (!member) throw new Error(`Team member not found: ${opts.memberId}`);
 
-    const job: CrewJob = {
+    const job: TeamJob = {
       id: `job-${crypto.randomBytes(4).toString("hex")}`,
       title: opts.title,
       instructions: opts.instructions,
-      crewId: member.id,
+      memberId: member.id,
       cwd: opts.cwd || member.defaultCwd,
       status: "todo",
       worktree: opts.worktree === true ? true : undefined,
@@ -1141,13 +1141,13 @@ export class JidokaHarness {
     return job;
   }
 
-  async startJob(jobId: string): Promise<CrewJob> {
+  async startJob(jobId: string): Promise<TeamJob> {
     const job = this.store.getState().jobs.find((j) => j.id === jobId);
     if (!job) throw new Error(`Job not found: ${jobId}`);
-    const member = this.store.getState().crew.find((c) => c.id === job.crewId);
-    if (!member) throw new Error(`Crew not found: ${job.crewId}`);
-    // Crew persisted before shell was refused at hire time must not run job text as a script.
-    assertCrewEngine(member.engine);
+    const member = this.store.getState().team.find((c) => c.id === job.memberId);
+    if (!member) throw new Error(`Team member not found: ${job.memberId}`);
+    // Members persisted before shell was refused when adding them must not run job text as a script.
+    assertMemberEngine(member.engine);
     if (job.status === "in_progress") {
       throw new ValidationError(`Job ${job.id} is already in progress`);
     }
@@ -1162,7 +1162,7 @@ export class JidokaHarness {
         engine: member.engine,
         backend: "chat",
         cwd: job.cwd,
-        crewId: member.id,
+        memberId: member.id,
         jobId: job.id,
         worktree: job.worktree === true,
         reuseWorktree: job.worktreeInfo,
@@ -1188,7 +1188,7 @@ export class JidokaHarness {
     jobId: string,
     decision: "approve" | "send_back",
     feedback?: string
-  ): Promise<CrewJob> {
+  ): Promise<TeamJob> {
     const job = this.store.getState().jobs.find((j) => j.id === jobId);
     if (!job) throw new Error(`Job not found: ${jobId}`);
     if (decision === "approve") {
@@ -1223,7 +1223,7 @@ export class JidokaHarness {
     engine: AgentEngine;
     cwd?: string;
     targetWorkspaceId?: string;
-    targetCrewId?: string;
+    targetMemberId?: string;
     deliver?: string[];
     notifyOn?: ScheduleNotifyOn;
   }): ScheduledPrompt {
@@ -1237,7 +1237,7 @@ export class JidokaHarness {
       engine: opts.engine,
       cwd: opts.cwd || os.homedir(),
       targetWorkspaceId: opts.targetWorkspaceId,
-      targetCrewId: opts.targetCrewId,
+      targetMemberId: opts.targetMemberId,
       enabled: true,
       nextRunAt: nextCronRun(parsed),
       deliver: opts.deliver?.length ? opts.deliver : undefined,
@@ -1330,7 +1330,7 @@ export class JidokaHarness {
       engine: sched.engine,
       backend: "chat",
       cwd: sched.cwd,
-      crewId: sched.targetCrewId,
+      memberId: sched.targetMemberId,
     });
     sched.runWorkspaceId = ws.id;
     return { workspace: ws, text: sched.prompt };

@@ -106,8 +106,8 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
   });
 
   it("checkpoints a job workspace at start, before the prompt is sent", async () => {
-    const member = await harness.hireCrew({ name: "Dev", role: "dev", engine: "claude", defaultCwd: repo });
-    const job = await harness.addJob({ title: "Refactor", instructions: "do it", crewId: member.id, worktree: true });
+    const member = await harness.addTeamMember({ name: "Dev", role: "dev", engine: "claude", defaultCwd: repo });
+    const job = await harness.addJob({ title: "Refactor", instructions: "do it", memberId: member.id, worktree: true });
     const ws = harness.findWorkspace(job.workspaceId ?? "");
     expect(ws?.worktree?.branch).toBe("jidoka/dev-refactor");
     expect(chat().turns).toHaveLength(1);
@@ -118,8 +118,8 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
   it("starts a job even when its start checkpoint fails, with a visible warning", async () => {
     git(repo, "config", "commit.gpgsign", "true");
     git(repo, "config", "gpg.program", "false");
-    const member = await harness.hireCrew({ name: "Dev", role: "dev", engine: "claude", defaultCwd: repo });
-    const job = await harness.addJob({ title: "Signed", instructions: "x", crewId: member.id, worktree: true });
+    const member = await harness.addTeamMember({ name: "Dev", role: "dev", engine: "claude", defaultCwd: repo });
+    const job = await harness.addJob({ title: "Signed", instructions: "x", memberId: member.id, worktree: true });
     expect(job.status).toBe("in_progress");
     expect(chat().turns).toHaveLength(1);
     const ws = harness.findWorkspace(job.workspaceId ?? "");
@@ -129,8 +129,8 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
   });
 
   it("reuses a retried job's worktree while it exists and recreates it once it is gone", async () => {
-    const member = await harness.hireCrew({ name: "Dev", role: "dev", engine: "claude", defaultCwd: repo });
-    const job = await harness.addJob({ title: "Retry", instructions: "x", crewId: member.id, worktree: true });
+    const member = await harness.addTeamMember({ name: "Dev", role: "dev", engine: "claude", defaultCwd: repo });
+    const job = await harness.addJob({ title: "Retry", instructions: "x", memberId: member.id, worktree: true });
     const first = harness.findWorkspace(job.workspaceId ?? "");
     const wt = first?.worktree;
     expect(wt?.branch).toBe("jidoka/dev-retry");
