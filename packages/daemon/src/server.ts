@@ -557,6 +557,16 @@ export async function startServer(options: {
         return;
       }
 
+      if (pathname === "/api/settings" && req.method === "GET") {
+        sendJson(res, 200, harness.getSettings());
+        return;
+      }
+
+      if (pathname === "/api/settings" && req.method === "PATCH") {
+        sendJson(res, 200, await harness.updateSettings(await readBody(req)));
+        return;
+      }
+
       if (pathname === "/api/skills" && req.method === "GET") {
         sendJson(res, 200, await discoverSkills(harness.store.dataDir));
         return;

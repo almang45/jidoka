@@ -15,6 +15,7 @@ import { ScheduleEditor, useScheduleEdits } from "./ScheduleEditor";
 interface Props {
   schedules: ScheduledPrompt[];
   accounts: string[];
+  defaultAccount: string | null;
 }
 
 const STATUS_STYLE: Record<NonNullable<ScheduledPrompt["lastStatus"]>, string> = {
@@ -54,7 +55,7 @@ function ScheduleRunInfo({ s }: { s: ScheduledPrompt }) {
   );
 }
 
-export function SchedulesSkillsView({ schedules, accounts }: Props) {
+export function SchedulesSkillsView({ schedules, accounts, defaultAccount }: Props) {
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [name, setName] = useState("");
   const [cron, setCron] = useState("0 9 * * 1-5");
@@ -170,6 +171,7 @@ export function SchedulesSkillsView({ schedules, accounts }: Props) {
           </div>
           <div className="flex items-center justify-between gap-2">
             <EngineSelect
+              defaultAccount={defaultAccount}
               value={engine}
               onChange={setEngine}
               accounts={accounts}
@@ -252,6 +254,7 @@ export function SchedulesSkillsView({ schedules, accounts }: Props) {
                     schedule={s}
                     channels={channels?.channels ?? []}
                     accounts={accounts}
+                    defaultAccount={defaultAccount}
                     onSubmit={(patch) => submitEdit(s.id, patch)}
                     onClose={() => setEditingId(null)}
                   />

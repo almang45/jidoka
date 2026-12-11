@@ -74,6 +74,7 @@ export function App() {
   const [schedules, setSchedules] = useState<ScheduledPrompt[]>([]);
   const [ops, setOps] = useState<OpsSnapshot | null>(null);
   const accounts = useMemo(() => ops?.accountGuard.availableAccounts ?? [], [ops]);
+  const defaultAccount = ops?.accountGuard.defaultAccount ?? null;
   const [toasts, setToasts] = useState<NotificationToast[]>([]);
 
   const [nav, setNav] = useState<NavMode>("workspace");
@@ -257,6 +258,7 @@ export function App() {
       return (
         <WelcomeScreen
           accounts={accounts}
+          defaultAccount={defaultAccount}
           onCreate={async (engine, backend) => {
             const created = await api.createWorkspace({ engine, backend });
             setActiveId(created.id);
@@ -454,13 +456,14 @@ export function App() {
                 crew={crew}
                 jobs={jobs}
                 accounts={accounts}
+                defaultAccount={defaultAccount}
                 onOpenWorkspace={(id) => {
                   setActiveId(id);
                   setNav("workspace");
                 }}
               />
             ) : nav === "schedules" ? (
-              <SchedulesSkillsView schedules={schedules} accounts={accounts} />
+              <SchedulesSkillsView schedules={schedules} accounts={accounts} defaultAccount={defaultAccount} />
             ) : nav === "memory" ? (
               <MemoryView
                 onOpenWorkspace={(id) => {
@@ -539,6 +542,7 @@ export function App() {
               <div>
                 <label className="block text-[10px] uppercase text-slate-400 mb-1">Engine</label>
                 <EngineSelect
+                  defaultAccount={defaultAccount}
                   value={newEngine}
                   onChange={setNewEngine}
                   accounts={accounts}

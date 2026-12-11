@@ -138,7 +138,7 @@ export class OpsManager {
     return found.sort();
   }
 
-  async readAccountGuard(): Promise<AccountGuardState> {
+  async readAccountGuard(defaultAccount: string | null = null): Promise<AccountGuardState> {
     const nowS = Date.now() / 1000;
     const discovered = await this.discoverAccounts();
     const cfg = await readJsonSafe(
@@ -191,6 +191,7 @@ export class OpsManager {
       activeAccount: activeFromEnv || "default",
       availableAccounts: discovered,
       migrationAvailable,
+      defaultAccount,
     };
   }
 
@@ -581,10 +582,10 @@ export class OpsManager {
     }
   }
 
-  async snapshot(workspaces: Workspace[]): Promise<OpsSnapshot> {
+  async snapshot(workspaces: Workspace[], opts: { defaultAccount?: string | null } = {}): Promise<OpsSnapshot> {
     const [accountGuard, infra, andon, bgJobs, bots, worktrees, tools] =
       await Promise.all([
-        this.readAccountGuard(),
+        this.readAccountGuard(opts.defaultAccount ?? null),
         this.readInfra(),
         this.syncAndonBridge(workspaces),
         this.readBgJobs(),

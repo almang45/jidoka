@@ -65,7 +65,7 @@ export async function detectTools(): Promise<ToolAvailability> {
 const BASE_ENGINES: ReadonlySet<string> = new Set(["claude", "agy", "shell"]);
 const RUNTIME_BACKENDS: ReadonlySet<string> = new Set(["tmux", "chat"]);
 // The profile becomes a directory name (~/.claude-<profile>), so path separators and dots are banned.
-const CLAUDE_PROFILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+export const CLAUDE_PROFILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 export class ValidationError extends Error {}
 

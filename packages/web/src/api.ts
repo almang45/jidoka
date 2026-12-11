@@ -5,6 +5,7 @@ import type {
   CrewJob,
   CrewMember,
   DeliveryChannelsState,
+  JidokaSettings,
   MemoryFile,
   MemoryKind,
   OpsSnapshot,
@@ -244,6 +245,11 @@ export const api = {
     }),
 
   getSkills: () => req<SkillEntry[]>("/api/skills"),
+
+  getSettings: () => req<JidokaSettings>("/api/settings"),
+
+  updateSettings: (patch: Partial<JidokaSettings>) =>
+    req<JidokaSettings>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
 
   refreshOps: (force = false) =>
     req<OpsSnapshot>(`/api/ops${force ? "?refresh=1" : ""}`),

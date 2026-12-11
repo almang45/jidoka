@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import type {
   AgentEngine,
+  JidokaSettings,
   ChatMessage,
   Checkpoint,
   CrewJob,
@@ -38,6 +39,7 @@ import { errorMessage, logEvent } from "./log.js";
 import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
 import { AgentStatusService, type HookReply } from "./agentStatus/statusService.js";
 import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
+import { parseSettingsPatch, resolveDefaultEngine } from "./settings.js";
 import { prepareCliBinDir } from "./cliBin.js";
 import { removeJidokaWorktree } from "./git/worktree.js";
 import { createCheckpoint, listCheckpoints, restoreCheckpoint } from "./git/checkpoints.js";
@@ -169,7 +171,7 @@ export class JidokaHarness {
     this.reconcileAfterRestart();
     this.hierarchy.baseline();
     await this.syncExternalTerminals();
-    this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
+    this.opsCache = await this.opsSnapshot();
     this.scheduler.start();
     this.scheduleOpsPoll();
     this.scheduleStatusPoll();
@@ -205,7 +207,7 @@ export class JidokaHarness {
   private async pollOps(): Promise<void> {
     try {
       await this.snapshotLiveTranscripts(await this.syncExternalTerminals());
-      this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
+      this.opsCache = await this.opsSnapshot();
       this.emit({ type: "ops_updated", ops: this.opsCache });
     } catch (err) {
       logEvent("error", "harness", "ops_poll_failed", { error: errorMessage(err) });
@@ -292,7 +294,7 @@ export class JidokaHarness {
 
   async getSnapshot(): Promise<Extract<ServerEvent, { type: "snapshot" }>> {
     if (!this.opsCache) {
-      this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
+      this.opsCache = await this.opsSnapshot();
     }
     const s = this.store.getState();
     return {
@@ -305,11 +307,31 @@ export class JidokaHarness {
     };
   }
 
+  private opsSnapshot(): Promise<OpsSnapshot> {
+    const state = this.store.getState();
+    return this.ops.snapshot(state.workspaces, { defaultAccount: state.settings.defaultClaudeAccount });
+  }
+
+  getSettings(): JidokaSettings {
+    return { ...this.store.getState().settings };
+  }
+
+  /** Applies a validated settings patch, persists it and pushes fresh ops so every client sees it. */
+  async updateSettings(body: Record<string, unknown>): Promise<JidokaSettings> {
+    const patch = parseSettingsPatch(body, await this.ops.discoverAccounts());
+    const state = this.store.getState();
+    state.settings = { ...state.settings, ...patch };
+    this.store.scheduleSave();
+    logEvent("info", "settings", "settings_updated", { ...patch });
+    await this.refreshOps();
+    return this.getSettings();
+  }
+
   async refreshOps(forceWorktrees = false): Promise<OpsSnapshot> {
     if (forceWorktrees) {
       await this.ops.readWorktrees(true, jidokaWorktreeRepos(this.store.getState().workspaces));
     }
-    this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
+    this.opsCache = await this.opsSnapshot();
     this.emit({ type: "ops_updated", ops: this.opsCache });
     return this.opsCache;
   }
@@ -398,7 +420,10 @@ export class JidokaHarness {
     templateSlug?: string;
   }): Promise<Workspace> {
     const template = opts.templateSlug ? await this.templates.require(opts.templateSlug) : null;
-    const engine: AgentEngine = opts.engine ?? template?.engine ?? "claude";
+    const engine = await resolveDefaultEngine(
+      opts.engine ?? template?.engine ?? "claude",
+      this.store.getState().settings
+    );
     const parent = opts.parent ? this.hierarchy.resolveParent(opts.parent) : null;
     const id = `ws-${crypto.randomBytes(4).toString("hex")}`;
     let cwd = opts.cwd || os.homedir();
