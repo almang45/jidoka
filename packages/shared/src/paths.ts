@@ -83,14 +83,15 @@ export function resolveLegacySocketPath(
 }
 
 /**
- * CLI view, in the order to try: an inherited NAKHODA_SOCKET (set for every agent the daemon spawns), then the
- * default. Agents started by 0.2 carry the old socket path, which may still exist as a dead file after the upgrade,
- * so the caller falls through to the default whenever nothing listens on the first.
+ * CLI view, in the order to try. An inherited NAKHODA_SOCKET (set for every agent the daemon spawns) is the
+ * daemon that agent belongs to, so a dead one must fail rather than reach another instance. Only agents started
+ * by 0.2 (whose old socket may linger as a dead file after the upgrade) fall through to the default.
  */
 export function resolveCliSocketPaths(env: Env = process.env): string[] {
   const fallback = resolveNakhodaPaths(undefined, env).socketPath;
   const inherited = env.NAKHODA_SOCKET;
-  return inherited && inherited !== fallback ? [inherited, fallback] : [fallback];
+  if (!inherited || inherited === fallback) return [fallback];
+  return path.basename(inherited) === `${LEGACY_APP_NAME}.sock` ? [inherited, fallback] : [inherited];
 }
 
 export interface LegacyEnvAdoption {

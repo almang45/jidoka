@@ -66,6 +66,9 @@ describe("jidoka → nakhoda upgrade compatibility", () => {
       const fallback = path.join(tmp, "nakhoda.sock");
       expect(resolveCliSocketPaths({ NAKHODA_SOCKET: old, NAKHODA_DATA: tmp })).toEqual([old, fallback]);
       expect(resolveCliSocketPaths({ NAKHODA_SOCKET: fallback, NAKHODA_DATA: tmp })).toEqual([fallback]);
+      // An isolated instance's agent must never reach the default daemon when its own one is dead.
+      const isolated = path.join(tmp, "other", "nakhoda.sock");
+      expect(resolveCliSocketPaths({ NAKHODA_SOCKET: isolated, NAKHODA_DATA: tmp })).toEqual([isolated]);
       expect(resolveCliSocketPaths({ NAKHODA_DATA: tmp })).toEqual([fallback]);
     });
   });
