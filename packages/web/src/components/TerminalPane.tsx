@@ -1,11 +1,19 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import type { Workspace } from "@jidoka/shared";
-import { Columns2, Rows2, Square, Terminal as TerminalIcon, Trash2 } from "lucide-react";
+import { Columns2, Rows2, Search, Square, Terminal as TerminalIcon, Trash2 } from "lucide-react";
 import { api, getWsBase } from "../api";
 import { wsProtocols } from "../auth";
+import { isFindShortcut, isMacPlatform } from "../terminalSearch";
+import { ChangesPanel } from "./ChangesPanel";
 import { CheckpointsButton } from "./CheckpointsButton";
+import { TerminalSearchBar } from "./TerminalSearchBar";
+
+const IS_MAC = typeof navigator !== "undefined" && isMacPlatform(navigator.userAgent);
+// Matches kept highlighted; past it the count reads "N+".
+const SEARCH_HIGHLIGHT_LIMIT = 2000;
 
 interface Props {
   workspace: Workspace;
@@ -14,6 +22,15 @@ interface Props {
 
 export function TerminalPane({ workspace, onDelete }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const searchRef = useRef<SearchAddon | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  const getSearch = useCallback(() => searchRef.current, []);
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    termRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -41,6 +58,17 @@ export function TerminalPane({ workspace, onDelete }: Props) {
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    const search = new SearchAddon({ highlightLimit: SEARCH_HIGHLIGHT_LIMIT });
+    term.loadAddon(search);
+    termRef.current = term;
+    searchRef.current = search;
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type === "keydown" && isFindShortcut(e, IS_MAC)) {
+        setSearchOpen(true);
+        return false;
+      }
+      return true;
+    });
     term.open(el);
     fit.fit();
 
@@ -95,6 +123,8 @@ export function TerminalPane({ workspace, onDelete }: Props) {
       ro.disconnect();
       disp.dispose();
       ws.close();
+      termRef.current = null;
+      searchRef.current = null;
       term.dispose();
     };
   }, [workspace.id]);
@@ -111,6 +141,15 @@ export function TerminalPane({ workspace, onDelete }: Props) {
           <span className="text-slate-500 truncate font-mono text-[11px]">{workspace.cwd}</span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            onClick={() => setSearchOpen((v) => !v)}
+            title={`Find in terminal (${IS_MAC ? "⌘F" : "Ctrl+Shift+F"})`}
+            aria-pressed={searchOpen}
+            className="flex items-center gap-1 rounded border border-slate-700/80 bg-slate-800/70 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+          >
+            <Search className="h-3 w-3" /> Find
+          </button>
+          <ChangesPanel workspace={workspace} />
           <CheckpointsButton workspace={workspace} />
           {workspace.backend === "tmux" && (
             <>
@@ -148,6 +187,7 @@ export function TerminalPane({ workspace, onDelete }: Props) {
           )}
         </div>
       </div>
+      {searchOpen && <TerminalSearchBar getTarget={getSearch} onClose={closeSearch} />}
       <div ref={containerRef} className="flex-1 min-h-0 p-2" />
     </div>
   );

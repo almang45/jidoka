@@ -490,6 +490,37 @@ export interface RollbackResult {
   skippedPaths?: string[];
 }
 
+export type ChangeStatus = "added" | "modified" | "deleted" | "untracked" | "conflicted" | "typechange";
+
+export interface ChangedFile {
+  /** Repo-relative, forward slashes. */
+  path: string;
+  status: ChangeStatus;
+  /** Null for binary files and untracked files too large to count. */
+  additions: number | null;
+  deletions: number | null;
+}
+
+/** Working tree (staged and unstaged) compared with HEAD. */
+export interface WorkspaceChanges {
+  isRepo: boolean;
+  branch: string | null;
+  /** Short HEAD sha; null before the first commit. */
+  head: string | null;
+  files: ChangedFile[];
+  /** More files changed than the list holds. */
+  truncated: boolean;
+}
+
+export interface FileDiff {
+  path: string;
+  status: ChangeStatus;
+  /** Unified diff; empty for binary files. */
+  diff: string;
+  binary: boolean;
+  truncated: boolean;
+}
+
 export interface WorkspaceRemovalResult {
   ok: true;
   /** Set when cleanup left something behind (e.g. a dirty worktree that was kept). */

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Checkpoint, CrewJob, RollbackResult, Workspace } from "@jidoka/shared";
+import type { Checkpoint, CrewJob, FileDiff, RollbackResult, Workspace, WorkspaceChanges } from "@jidoka/shared";
 import { git, initRepo } from "./gitFixtures.js";
 
 vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
@@ -155,5 +155,23 @@ describe("worktree & checkpoint API", { timeout: 30_000 }, () => {
     const crew = server.harness.store.getState().crew[0];
     const job = await sock("job.add", { title: "Sock job", instructions: "x", crewId: crew.id, cwd: repo, worktree: true });
     expect((job.data as CrewJob).worktree).toBe(true);
+  });
+
+  it("serves uncommitted changes and per-file diffs over HTTP and the control socket", async () => {
+    const ws = (await post<Workspace>("/api/workspaces", { name: "diffy", engine: "shell", backend: "tmux", cwd: repo })).body;
+    await fs.writeFile(path.join(repo, "f.txt"), "v2\n");
+
+    const changes = await api<WorkspaceChanges>(`/api/workspaces/${ws.id}/changes`);
+    expect(changes.status).toBe(200);
+    expect(changes.body.files).toEqual([{ path: "f.txt", status: "modified", additions: 1, deletions: 1 }]);
+
+    const diff = await api<FileDiff>(`/api/workspaces/${ws.id}/diff?path=${encodeURIComponent("f.txt")}`);
+    expect(diff.body.diff).toMatch(/^\+v2$/m);
+    expect((await api(`/api/workspaces/${ws.id}/diff`)).status).toBe(400);
+    expect((await api(`/api/workspaces/${ws.id}/diff?path=nope.txt`)).status).toBe(404);
+
+    expect(((await sock("changes", { target: ws.id })).data as WorkspaceChanges).files).toHaveLength(1);
+    expect(((await sock("diff", { target: ws.id, path: "f.txt" })).data as FileDiff).status).toBe("modified");
+    expect((await sock("diff", { target: ws.id })).error).toMatch(/path must be/);
   });
 });

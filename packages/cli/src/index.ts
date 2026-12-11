@@ -104,6 +104,8 @@ Usage:
   jidoka checkpoint <target> [label]     snapshot the workspace's files (HEAD/index/stash untouched)
   jidoka checkpoints <target>            list checkpoints
   jidoka rollback <target> <id> [--force]  restore files to a checkpoint (saves a pre-rollback one first)
+  jidoka changes <target>                uncommitted changes in the workspace's repo, against HEAD
+  jidoka diff <target> [path...]         unified diff of changed files (all of them without a path)
   jidoka schedule list
   jidoka schedule pause|resume|run <id|name>
   jidoka ops

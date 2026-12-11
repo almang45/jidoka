@@ -92,6 +92,8 @@ jidoka new --name fixer --worktree        # own git worktree at <repo>/.jidoka/w
 jidoka checkpoint "$JIDOKA_WORKSPACE" "before risky change"
 jidoka checkpoints "$JIDOKA_WORKSPACE"
 jidoka rollback "$JIDOKA_WORKSPACE" 3     # refuses while working unless --force; saves a pre-rollback checkpoint
+jidoka changes "$JIDOKA_WORKSPACE"        # uncommitted changes against HEAD
+jidoka diff "$JIDOKA_WORKSPACE" src/a.ts  # unified diff; every changed file without a path
 jidoka schedule list
 jidoka schedule pause|resume|run <id|name>
 jidoka login-url   # Web UI login URL (contains the API token)

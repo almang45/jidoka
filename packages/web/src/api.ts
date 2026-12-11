@@ -2,6 +2,8 @@ import type {
   AgentEngine,
   ApprovalDecision,
   Checkpoint,
+  FileDiff,
+  WorkspaceChanges,
   CrewJob,
   CrewMember,
   DeliveryChannelsState,
@@ -120,6 +122,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ label }),
     }),
+
+  getChanges: (id: string) =>
+    req<WorkspaceChanges>(`/api/workspaces/${encodeURIComponent(id)}/changes`),
+
+  getFileDiff: (id: string, path: string) =>
+    req<FileDiff>(`/api/workspaces/${encodeURIComponent(id)}/diff?path=${encodeURIComponent(path)}`),
 
   rollback: (id: string, checkpoint: number, force = false) =>
     req<RollbackResult>(`/api/workspaces/${encodeURIComponent(id)}/rollback`, {
