@@ -28,6 +28,7 @@ import { TerminalPane } from "./components/TerminalPane";
 import { ChatPane } from "./components/ChatPane";
 import { CrewBoard } from "./components/CrewBoard";
 import { EngineSelect } from "./components/EngineSelect";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import { SchedulesSkillsView } from "./components/SchedulesSkillsView";
 import { OpsDrawer } from "./components/OpsDrawer";
 import { ApprovalPrompt } from "./components/ApprovalPrompt";
@@ -73,9 +74,6 @@ export function App() {
   const [schedules, setSchedules] = useState<ScheduledPrompt[]>([]);
   const [ops, setOps] = useState<OpsSnapshot | null>(null);
   const accounts = useMemo(() => ops?.accountGuard.availableAccounts ?? [], [ops]);
-  // "" keeps plain `claude`, which uses the daemon's default account.
-  const [welcomeAccount, setWelcomeAccount] = useState("");
-  const claudeEngine: AgentEngine = welcomeAccount ? `claude:${welcomeAccount}` : "claude";
   const [toasts, setToasts] = useState<NotificationToast[]>([]);
 
   const [nav, setNav] = useState<NavMode>("workspace");
@@ -257,57 +255,14 @@ export function App() {
   const renderWorkspacePane = (ws: Workspace | null) => {
     if (!ws) {
       return (
-        <div className="flex h-full flex-col items-center justify-center bg-[#0b0e14] p-6 text-center">
-          <div className="mb-4 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-700/80 shadow-lg">
-            <img src="/icon-192.png" alt="Jidoka" className="h-full w-full object-cover" />
-          </div>
-          <h2 className="text-base font-semibold text-slate-100">Welcome to Jidoka</h2>
-          <p className="mt-1 max-w-md text-xs text-slate-400 leading-relaxed">
-            Unified AI Agent Factory Harness running Claude CLI and Antigravity CLI on tmux, with
-            split panes, Crew Kanban, scheduled prompts, and Andon ops telemetry.
-          </p>
-          {accounts.length > 0 && (
-            <label className="mt-5 flex items-center gap-2 text-xs text-slate-400">
-              Claude account
-              <select
-                value={welcomeAccount}
-                onChange={(e) => setWelcomeAccount(e.target.value)}
-                className="rounded border border-slate-700 bg-black/40 px-2 py-1 text-slate-100"
-              >
-                <option value="">default</option>
-                {accounts.map((acc) => (
-                  <option key={acc} value={acc}>
-                    {acc}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="mt-5 flex flex-wrap justify-center gap-2">
-            {(
-              [
-                ["Claude Tmux", claudeEngine, "tmux", "Interactive Claude Code in a tmux session: status hooks, web permission approvals, attachable from a terminal"],
-                ["Claude Chat", claudeEngine, "chat", "Headless `claude -p` per message, shown in the web chat: no terminal, and tools that need permission are refused"],
-                ["Antigravity (agy)", "agy", "tmux", "Antigravity CLI in a tmux session"],
-                ["Tmux Shell", "shell", "tmux", "Your login shell in a tmux session"],
-              ] as const
-            ).map(([label, engine, backend, hint]) => (
-              <button
-                key={label}
-                title={hint}
-                onClick={async () => {
-                  const created = await api.createWorkspace({ engine, backend });
-                  setActiveId(created.id);
-                  setNav("workspace");
-                }}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-indigo-500 hover:bg-slate-800"
-              >
-                + {label}
-                {engine === claudeEngine && welcomeAccount ? ` (${welcomeAccount})` : ""}
-              </button>
-            ))}
-          </div>
-        </div>
+        <WelcomeScreen
+          accounts={accounts}
+          onCreate={async (engine, backend) => {
+            const created = await api.createWorkspace({ engine, backend });
+            setActiveId(created.id);
+            setNav("workspace");
+          }}
+        />
       );
     }
 

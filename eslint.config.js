@@ -61,7 +61,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["packages/*/test/**/*.ts"],
+    files: ["packages/*/test/**/*.{ts,tsx}"],
     languageOptions: {
       // Test files sit outside each package's build tsconfig; tsconfig.test.json covers them.
       parserOptions: { projectService: false, project: ["packages/*/tsconfig.test.json"] },
@@ -83,7 +83,7 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
-    files: ["packages/web/src/**/*.{ts,tsx}"],
+    files: ["packages/web/src/**/*.{ts,tsx}", "packages/web/test/**/*.{ts,tsx}"],
     languageOptions: { globals: globals.browser },
     plugins: { "react-hooks": reactHooks },
     rules: reactHooks.configs["recommended-latest"].rules,
