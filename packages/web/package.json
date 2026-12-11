@@ -1,6 +1,6 @@
 {
   "name": "@jidoka/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Jidoka Web/PWA UI: React 19, Tailwind v4 and xterm.js",
   "keywords": [

@@ -1,6 +1,6 @@
 {
   "name": "@jidoka/cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Jidoka inter-agent CLI talking to the daemon over its Unix control socket",
   "keywords": [
     "jidoka",
