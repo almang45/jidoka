@@ -52,7 +52,7 @@ Tailscale address with `--bind 100.x.y.z:3210`; every API and terminal request s
 
 ## Native Desktop Apps (macOS + Linux — Tauri v2)
 
-Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the compiled daemon as a sidecar, adds a native system tray, OS notifications, and signed auto-updates from GitHub Releases (`latest.json`).
+Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the compiled daemon and the `jidoka` CLI as sidecars, adds a native system tray, OS notifications, and signed auto-updates from GitHub Releases (`latest.json`).
 
 Desktop releases cover:
 
@@ -81,6 +81,7 @@ Requires Rust, Bun and the Tauri CLI (on Linux, also the WebKitGTK 4.1 / appindi
 ```bash
 pnpm build
 bun build --compile packages/daemon/dist/index.js --outfile src-tauri/binaries/jidoka-daemon-$(rustc -vV | awk '/host:/{print $2}')
+bun build --compile packages/cli/dist/index.js --outfile src-tauri/binaries/jidoka-cli-$(rustc -vV | awk '/host:/{print $2}')
 pnpm tauri:dev
 # Local `tauri build` without the updater private key: skip updater artifacts
 pnpm tauri:build --config '{"bundle":{"createUpdaterArtifacts":false}}'
@@ -149,8 +150,13 @@ A workspace is `working`, `blocked` (needs you), `done`, `idle` or `error`. Wher
   stopped daemon never blocks Claude. If a hook-driven pane sits in `working`/`blocked` with no hook
   and no output for 5 minutes (a missed `Stop`, say) and no Web UI approval is pending, the screen
   rules re-judge it once; hooks take over again with the next event.
-  The hook command is `JIDOKA_HOOK_COMMAND` (absolute path to the `jidoka` CLI) if set, else the CLI
-  built next to the daemon, else `jidoka` on `PATH`; with none of these, or with `JIDOKA_CLAUDE_HOOKS=0`,
+  The hook command is `JIDOKA_HOOK_COMMAND` (absolute path to the `jidoka` CLI) if set, else the
+  desktop app's bundled `jidoka-cli` sidecar (`JIDOKA_CLI_PATH`, set by the Tauri shell), else the CLI
+  built next to the daemon, else `jidoka` on `PATH`. In the desktop app the daemon (re)links
+  `<data dir>/bin/jidoka` to the current sidecar on every start, points hooks at that link (the
+  sidecar's own path changes with AppImage mounts and app moves/updates, which would break running
+  Claude sessions) and puts that dir first on agents' `PATH`, so agents can run `jidoka …` without a
+  separate install; with none of these, or with `JIDOKA_CLAUDE_HOOKS=0`,
   Claude falls back to screen rules.
 - **Everything else (`agy`, `shell`)** — screen rules (`packages/daemon/src/agentStatus/screenRules.ts`).
   Every 3 s the daemon checks tmux panes; once one has been quiet for 2 s after new output, the bottom
