@@ -60,7 +60,7 @@ Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the com
 Desktop releases cover:
 
 - **macOS 12+**: universal `.dmg` / `.app` (Apple Silicon + Intel).
-- **Linux x86_64 and aarch64**: `.AppImage` and `.deb`. These are built in CI but **not yet smoke-tested on real hardware**.
+- **Linux**: x86_64 `.AppImage` and `.deb`; aarch64 `.deb` only (linuxdeploy's patchelf pass breaks the bun-compiled sidecars on aarch64). These are built in CI but **not yet smoke-tested on real hardware**.
 
 Windows is not supported: terminals and agent sessions run on tmux (>= 3.2, control mode), which Windows lacks, and there is no ConPTY path.
 
@@ -74,7 +74,7 @@ Windows is not supported: terminals and agent sessions run on tmux (>= 3.2, cont
 
 1. Bump `version` in `src-tauri/tauri.conf.json` (and `src-tauri/Cargo.toml`) and merge to `main`.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0` (the tag must equal `v` + the app version), or run **Actions → Release Desktop Apps (macOS + Linux, Tauri v2)** manually.
-3. The workflow creates **one draft** release. Each build job (macOS universal, Linux x86_64, Linux aarch64) uploads its bundles and `.sig` updater signatures to it. A final job then builds `latest.json` once from those signatures. It requires `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64` and `linux-aarch64`, plus `linux-*-deb` entries when the `.deb` signatures exist, and fails if any required platform is missing. If it fails, re-run the failed build job, then the assemble job.
+3. The workflow creates **one draft** release. Each build job (macOS universal, Linux x86_64, Linux aarch64) uploads its bundles and `.sig` updater signatures to it. A final job then builds `latest.json` once from those signatures. It requires `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64` and `linux-aarch64-deb`, plus `linux-x86_64-deb` when that `.deb` signature exists, and fails if any required platform is missing. If it fails, re-run the failed build job, then the assemble job.
 4. Review the draft and publish it. Installed apps only see the update once the release is published.
 
 ### Local desktop dev
