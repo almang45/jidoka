@@ -1,6 +1,6 @@
 {
   "name": "@nakhoda/shared",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Nakhoda shared TypeScript protocol, domain types and data-dir path rules",
   "keywords": [
     "nakhoda",

@@ -1,6 +1,6 @@
 {
   "name": "@nakhoda/daemon",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Nakhoda daemon: HTTP/WebSocket API, Unix control socket, tmux control-mode runtimes, ops telemetry and cron scheduler",
   "keywords": [
     "nakhoda",
