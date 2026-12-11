@@ -19,6 +19,8 @@ interface Props {
   opsDrawerOpen: boolean;
   onToggleOpsDrawer: () => void;
   onOpsUpdated: (ops: OpsSnapshot) => void;
+  /** The default account is set on the Settings page. */
+  onOpenSettings: () => void;
 }
 
 export function TopOpsBar({
@@ -28,11 +30,11 @@ export function TopOpsBar({
   opsDrawerOpen,
   onToggleOpsDrawer,
   onOpsUpdated,
+  onOpenSettings,
 }: Props) {
   const [infraOpen, setInfraOpen] = useState(false);
   const [acctOpen, setAcctOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [acctError, setAcctError] = useState<string | null>(null);
 
   const lamp = ops?.andon.lamp ?? "green";
   const lampCls =
@@ -51,19 +53,6 @@ export function TopOpsBar({
   const off = new Set(ops?.disabledMods ?? []);
   const drawerHasContent = !(off.has("worktrees") && off.has("bgJobs") && off.has("bots"));
   const defaultAccount = ops?.accountGuard.defaultAccount ?? null;
-
-  const handleDefaultAccount = async (account: string) => {
-    setBusy(true);
-    setAcctError(null);
-    try {
-      await api.updateSettings({ defaultClaudeAccount: account || null });
-      onOpsUpdated(await api.refreshOps());
-    } catch (err) {
-      setAcctError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleSwitchKube = async (ctx: string) => {
     setBusy(true);
@@ -240,32 +229,20 @@ export function TopOpsBar({
               <X className="h-4 w-4" />
             </button>
           </div>
-          {(accountNames.length > 0 || defaultAccount) && (
-            <label className="mb-2.5 block text-[11px] text-slate-400">
-              Default account for plain <code className="text-slate-300">claude</code>
-              <select
-                value={defaultAccount ?? ""}
-                disabled={busy}
-                onChange={(e) => void handleDefaultAccount(e.target.value)}
-                className="mt-1 w-full rounded border border-slate-700 bg-black/40 px-2 py-1 text-xs text-slate-100"
-              >
-                <option value="">Inherit (daemon CLAUDE_CONFIG_DIR, else ~/.claude)</option>
-                {/* Keep a default that dropped out of discovery visible, so it can be seen and cleared. */}
-                {defaultAccount && !accountNames.includes(defaultAccount) && (
-                  <option value={defaultAccount}>{defaultAccount} (not detected)</option>
-                )}
-                {accountNames.map((acc) => (
-                  <option key={acc} value={acc}>
-                    {acc} (~/.claude-{acc})
-                  </option>
-                ))}
-              </select>
-              <span className="mt-1 block text-slate-500">
-                Each new plain Claude workspace is pinned to it when created; crew jobs and schedule runs use the default current at each run.
-              </span>
-              {acctError && <span className="mt-1 block text-rose-400">{acctError}</span>}
-            </label>
-          )}
+          <div className="mb-2.5 flex items-center justify-between text-[11px] text-slate-400">
+            <span>
+              Default account: <span className="text-slate-200">{defaultAccount ?? "inherit"}</span>
+            </span>
+            <button
+              onClick={() => {
+                setAcctOpen(false);
+                onOpenSettings();
+              }}
+              className="text-indigo-300 hover:text-indigo-200"
+            >
+              Change in Settings
+            </button>
+          </div>
           <div className="space-y-2.5">
             {accountNames.length === 0 ? (
               <div className="text-[11px] text-slate-400">

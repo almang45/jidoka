@@ -6,7 +6,6 @@ import { desktopVersion, isDesktop, requestUpdateCheck } from "../updater";
 
 interface Props {
   ops: OpsSnapshot | null;
-  onOpsUpdated: (ops: OpsSnapshot) => void;
 }
 
 export const MOD_INFO: Record<BuiltinModId, { name: string; description: string }> = {
@@ -81,59 +80,40 @@ function UpdatesSection() {
   );
 }
 
-function AccountSection({ ops, onOpsUpdated }: Readonly<Props>) {
-  const accounts = ops?.accountGuard.availableAccounts ?? [];
-  const current = ops?.accountGuard.defaultAccount ?? "";
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+type Save = (patch: Partial<NakhodaSettings>) => Promise<boolean>;
 
-  const change = async (account: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.updateSettings({ defaultClaudeAccount: account || null });
-      onOpsUpdated(await api.refreshOps());
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
+function AccountSection({
+  accounts,
+  current,
+  busy,
+  save,
+}: Readonly<{ accounts: string[]; current: string | null; busy: boolean; save: Save }>) {
   return (
     <Section
       title="Claude account"
       description="New workspaces, crew members and schedules start on this profile. A space's own account wins inside that space."
     >
-      {accounts.length === 0 ? (
-        <p className="text-xs text-slate-400">
-          No ~/.claude-&lt;name&gt; profiles found; Claude runs on the daemon&apos;s CLAUDE_CONFIG_DIR.
-        </p>
-      ) : (
-        <select
-          aria-label="Default Claude account"
-          value={current}
-          disabled={busy}
-          onChange={(e) => void change(e.target.value)}
-          className="w-full rounded-lg border border-slate-700 bg-black/40 px-2.5 py-2 text-xs text-slate-100"
-        >
-          <option value="">None (daemon&apos;s CLAUDE_CONFIG_DIR)</option>
-          {accounts.map((acc) => (
-            <option key={acc} value={acc}>
-              {acc}
-            </option>
-          ))}
-        </select>
-      )}
-      {error && <p className="mt-2 text-[11px] text-rose-300">{error}</p>}
+      <select
+        aria-label="Default Claude account"
+        value={current ?? ""}
+        disabled={busy}
+        onChange={(e) => void save({ defaultClaudeAccount: e.target.value || null })}
+        className="w-full rounded-lg border border-slate-700 bg-black/40 px-2.5 py-2 text-xs text-slate-100"
+      >
+        <option value="">Inherit (daemon CLAUDE_CONFIG_DIR, else ~/.claude)</option>
+        {/* Keep a default that dropped out of discovery visible, so it can be seen and cleared. */}
+        {current && !accounts.includes(current) && <option value={current}>{current} (not detected)</option>}
+        {accounts.map((acc) => (
+          <option key={acc} value={acc}>
+            {acc} (~/.claude-{acc})
+          </option>
+        ))}
+      </select>
     </Section>
   );
 }
 
-function WorkdirsSection({
-  workdirs,
-  save,
-}: Readonly<{ workdirs: string[]; save: (patch: Partial<NakhodaSettings>) => Promise<boolean> }>) {
+function WorkdirsSection({ workdirs, busy, save }: Readonly<{ workdirs: string[]; busy: boolean; save: Save }>) {
   const [draft, setDraft] = useState("");
 
   const move = (index: number, delta: number) => {
@@ -166,7 +146,7 @@ function WorkdirsSection({
               <button
                 type="button"
                 aria-label={`Move ${dir} up`}
-                disabled={i === 0}
+                disabled={busy || i === 0}
                 onClick={() => move(i, -1)}
                 className="p-1 text-slate-400 hover:text-slate-100 disabled:opacity-30"
               >
@@ -175,7 +155,7 @@ function WorkdirsSection({
               <button
                 type="button"
                 aria-label={`Move ${dir} down`}
-                disabled={i === workdirs.length - 1}
+                disabled={busy || i === workdirs.length - 1}
                 onClick={() => move(i, 1)}
                 className="p-1 text-slate-400 hover:text-slate-100 disabled:opacity-30"
               >
@@ -184,6 +164,7 @@ function WorkdirsSection({
               <button
                 type="button"
                 aria-label={`Remove ${dir}`}
+                disabled={busy}
                 onClick={() => void save({ workdirs: workdirs.filter((d) => d !== dir) })}
                 className="p-1 text-slate-400 hover:text-rose-300"
               >
@@ -209,7 +190,7 @@ function WorkdirsSection({
         />
         <button
           type="submit"
-          disabled={!draft.trim()}
+          disabled={busy || !draft.trim()}
           className="flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 text-xs text-slate-200 hover:border-indigo-500 disabled:opacity-40"
         >
           <Plus className="h-3.5 w-3.5" /> Add
@@ -219,10 +200,7 @@ function WorkdirsSection({
   );
 }
 
-function ModsSection({
-  disabled,
-  save,
-}: Readonly<{ disabled: BuiltinModId[]; save: (patch: Partial<NakhodaSettings>) => Promise<boolean> }>) {
+function ModsSection({ disabled, busy, save }: Readonly<{ disabled: BuiltinModId[]; busy: boolean; save: Save }>) {
   const toggle = (id: BuiltinModId, on: boolean) => {
     const next = on ? disabled.filter((d) => d !== id) : [...disabled, id];
     void save({ disabledMods: next });
@@ -240,6 +218,7 @@ function ModsSection({
                   type="checkbox"
                   role="switch"
                   checked={on}
+                  disabled={busy}
                   onChange={(e) => toggle(id, e.target.checked)}
                   className="mt-0.5"
                 />
@@ -261,24 +240,28 @@ function ModsSection({
 }
 
 /** Settings page: app updates, default Claude account, registered working directories and mods. */
-export function SettingsView({ ops, onOpsUpdated }: Readonly<Props>) {
+export function SettingsView({ ops }: Readonly<Props>) {
   const [settings, setSettings] = useState<NakhodaSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Every change sends a whole list built from what is shown, so a second one must wait for the first.
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     api.getSettings().then(setSettings, (err: unknown) => setError(`Could not load settings: ${errorText(err)}`));
   }, []);
 
-  /** Sends one change; the daemon validates it, and the page shows what it stored. */
-  const save = async (patch: Partial<NakhodaSettings>): Promise<boolean> => {
+  /** Sends one change; the daemon validates it, stores it and pushes fresh ops to every window itself. */
+  const save: Save = async (patch) => {
+    setBusy(true);
     setError(null);
     try {
       setSettings(await api.updateSettings(patch));
-      if (patch.disabledMods) onOpsUpdated(await api.refreshOps());
       return true;
     } catch (err) {
       setError(errorText(err));
       return false;
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -292,11 +275,16 @@ export function SettingsView({ ops, onOpsUpdated }: Readonly<Props>) {
           </div>
         )}
         <UpdatesSection />
-        <AccountSection ops={ops} onOpsUpdated={onOpsUpdated} />
         {settings && (
           <>
-            <WorkdirsSection workdirs={settings.workdirs} save={save} />
-            <ModsSection disabled={settings.disabledMods} save={save} />
+            <AccountSection
+              accounts={ops?.accountGuard.availableAccounts ?? []}
+              current={settings.defaultClaudeAccount}
+              busy={busy}
+              save={save}
+            />
+            <WorkdirsSection workdirs={settings.workdirs} busy={busy} save={save} />
+            <ModsSection disabled={settings.disabledMods} busy={busy} save={save} />
           </>
         )}
       </div>

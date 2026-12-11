@@ -525,6 +525,7 @@ export function App() {
           opsDrawerOpen={opsDrawerOpen}
           onToggleOpsDrawer={() => setOpsDrawerOpen((v) => !v)}
           onOpsUpdated={setOps}
+          onOpenSettings={() => setNav("settings")}
         />
 
         <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -542,7 +543,7 @@ export function App() {
             ) : nav === "schedules" ? (
               <SchedulesSkillsView schedules={schedules} accounts={accounts} defaultAccount={defaultAccount} />
             ) : nav === "settings" ? (
-              <SettingsView ops={ops} onOpsUpdated={setOps} />
+              <SettingsView ops={ops} />
             ) : nav === "memory" ? (
               <MemoryView
                 onOpenWorkspace={(id) => {
