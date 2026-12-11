@@ -42,6 +42,8 @@ export interface Workspace {
   jobId?: string;
   /** tmux session name (e.g. jd-abc123) */
   externalRef?: string;
+  /** Terminal title the agent set (Claude Code's session name), read from the tmux pane; absent until one is set. */
+  title?: string;
   /** claude --resume session id */
   sessionId?: string;
   /** Set for a workspace imported from Herdr: its tmux session runs `hc attach <address>`. */
@@ -269,6 +271,8 @@ export interface NakhodaSettings {
    * null keeps plain `claude`, which inherits the daemon's CLAUDE_CONFIG_DIR (else ~/.claude).
    */
   defaultClaudeAccount: string | null;
+  /** Registered working directories offered in launch forms; absolute paths, in the user's order. */
+  workdirs: string[];
 }
 
 export interface InfraState {

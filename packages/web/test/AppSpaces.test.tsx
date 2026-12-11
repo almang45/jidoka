@@ -8,6 +8,7 @@ vi.mock("../src/api", () => ({
     checkAuth: vi.fn(async () => undefined),
     markRead: vi.fn(async () => ({ ok: true })),
     listTemplates: vi.fn(async () => []),
+    getSettings: vi.fn(async () => ({ defaultClaudeAccount: null, workdirs: [] })),
     createWorkspace: vi.fn(async (p: { space?: string }) => ({ id: "ws-new", name: "new", spaceId: p.space ?? null })),
     moveWorkspaceToSpace: vi.fn(async () => []),
     createSpace: vi.fn(),
@@ -163,6 +164,22 @@ describe("App spaces", () => {
     fireEvent.click(screen.getByText("Launch"));
     await waitFor(() => expect(api.createWorkspace).toHaveBeenLastCalledWith(expect.objectContaining({ space: "sp-1" })));
     await waitFor(() => expect(screen.getByTitle("Work (Alt+1)").getAttribute("aria-pressed")).toBe("true"));
+  });
+
+  it("closes the launch form with Escape", async () => {
+    render(<App />);
+    FakeSocket.last?.emit(snapshot([], [work]));
+    fireEvent.click(screen.getByTitle("New Agent or Terminal"));
+    expect(screen.getByText("Launch Agent / Terminal")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("Launch Agent / Terminal")).toBeNull());
+  });
+
+  it("labels a workspace with the session title its agent set, keeping the name on hover", () => {
+    render(<App />);
+    FakeSocket.last?.emit(snapshot([ws("GDN / 2 (t2t)", { title: "Orchestrator plugin" })], [work]));
+    const label = within(sidebar()).getByText("Orchestrator plugin");
+    expect(label.getAttribute("title")).toBe("GDN / 2 (t2t)");
   });
 
   it("moves a workspace from the context menu and toasts a failure", async () => {

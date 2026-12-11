@@ -2,7 +2,7 @@ import { useEffect, useState, type MouseEvent } from "react";
 import type { Space, Workspace } from "@nakhoda/shared";
 import { Bot, Check, Terminal } from "lucide-react";
 import { ApprovalPrompt } from "./ApprovalPrompt";
-import { childStatusSummary, type WorkspaceTreeRow } from "../workspaceTree";
+import { childStatusSummary, workspaceLabel, type WorkspaceTreeRow } from "../workspaceTree";
 import { groupRowsBySpace } from "../spaceView";
 
 export function statusDotClass(w: Workspace): string {
@@ -62,7 +62,9 @@ function Row({
         <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${statusDotClass(w)}`} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1">
-            <span className="truncate text-xs font-medium text-slate-100">{w.name}</span>
+            <span className="truncate text-xs font-medium text-slate-100" title={w.title ? w.name : undefined}>
+              {workspaceLabel(w)}
+            </span>
             {w.unread > 0 && (
               <span className="rounded-full bg-indigo-500 px-1.5 text-[10px] font-semibold text-white">{w.unread}</span>
             )}
@@ -78,7 +80,7 @@ function Row({
           {children.length > 0 && (
             <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-500">
               {children.map((c) => (
-                <span key={c.id} title={`${c.name}: ${c.status}`} className={`h-1.5 w-1.5 rounded-full ${statusDotClass(c)}`} />
+                <span key={c.id} title={`${workspaceLabel(c)}: ${c.status}`} className={`h-1.5 w-1.5 rounded-full ${statusDotClass(c)}`} />
               ))}
               <span className="ml-0.5 truncate">{childStatusSummary(children)}</span>
             </div>
@@ -108,7 +110,7 @@ function MoveMenu({
     <div
       role="menu"
       tabIndex={-1}
-      aria-label={`Move ${w.name} to space`}
+      aria-label={`Move ${workspaceLabel(w)} to space`}
       onClick={(e) => e.stopPropagation()}
       style={{ left: menu.x, top: menu.y }}
       className="fixed z-50 min-w-44 rounded-lg border border-slate-700 bg-[#121826] p-1 text-xs shadow-2xl"

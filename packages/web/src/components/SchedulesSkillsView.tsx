@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
-  AgentEngine,
   DeliveryChannelsState,
   ScheduleNotifyOn,
   ScheduledPrompt,
@@ -8,7 +7,7 @@ import type {
 import { Clock, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { ChannelsPanel } from "./ChannelsPanel";
-import { EngineSelect, engineLabel } from "./EngineSelect";
+import { EngineSelect, engineLabel, useEngineChoice } from "./EngineSelect";
 import { ScheduleEditor, useScheduleEdits } from "./ScheduleEditor";
 import { SkillsPanel } from "./SkillsPanel";
 
@@ -59,7 +58,7 @@ export function SchedulesSkillsView({ schedules, accounts, defaultAccount }: Pro
   const [name, setName] = useState("");
   const [cron, setCron] = useState("0 9 * * 1-5");
   const [prompt, setPrompt] = useState("");
-  const [engine, setEngine] = useState<AgentEngine>("claude");
+  const [engine, setEngine] = useEngineChoice(accounts, defaultAccount);
   const [deliver, setDeliver] = useState<string[]>([]);
   const [notifyOn, setNotifyOn] = useState<ScheduleNotifyOn>("always");
   const [channels, setChannels] = useState<DeliveryChannelsState | null>(null);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentEngine, CrewJob, CrewMember, RoleTemplate } from "@nakhoda/shared";
+import type { CrewJob, CrewMember, RoleTemplate } from "@nakhoda/shared";
 import {
   CheckCircle2,
   FileText,
@@ -9,7 +9,8 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
-import { EngineSelect, engineLabel } from "./EngineSelect";
+import { EngineSelect, engineLabel, useEngineChoice } from "./EngineSelect";
+import { WorkdirInput } from "./WorkdirInput";
 
 interface Props {
   crew: CrewMember[];
@@ -36,7 +37,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
   // Hire form
   const [hireName, setHireName] = useState("");
   const [hireRole, setHireRole] = useState("");
-  const [hireEngine, setHireEngine] = useState<AgentEngine>("claude");
+  const [hireEngine, setHireEngine] = useEngineChoice(accounts, defaultAccount);
   const [hireCwd, setHireCwd] = useState("");
   const [hireTemplate, setHireTemplate] = useState("");
   const [templates, setTemplates] = useState<RoleTemplate[]>([]);
@@ -408,12 +409,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
               ariaLabel="Engine"
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             />
-            <input
-              value={hireCwd}
-              onChange={(e) => setHireCwd(e.target.value)}
-              placeholder="Default workspace folder (optional)"
-              className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100 font-mono"
-            />
+            <WorkdirInput value={hireCwd} onChange={setHireCwd} placeholder="Default workspace folder (optional)" />
             <button
               onClick={handleHire}
               className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-500"

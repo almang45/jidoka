@@ -147,7 +147,7 @@ export function herdrSpaceName(where: string | null): string | null {
 }
 
 /** Settings as seen by a workspace created in `space`: its account replaces the global default. */
-export function settingsForSpace(settings: NakhodaSettings, space: Space | null): NakhodaSettings {
+export function settingsForSpace<T extends Pick<NakhodaSettings, "defaultClaudeAccount">>(settings: T, space: Space | null): T {
   return space?.account ? { ...settings, defaultClaudeAccount: space.account } : settings;
 }
 

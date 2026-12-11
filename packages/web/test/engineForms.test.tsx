@@ -5,6 +5,7 @@ import type { ScheduledPrompt } from "@nakhoda/shared";
 vi.mock("../src/api", () => ({
   api: {
     listTemplates: vi.fn(async () => []),
+    getSettings: vi.fn(async () => ({ defaultClaudeAccount: null, workdirs: [] })),
     hireCrew: vi.fn(async () => ({})),
     getSkills: vi.fn(async () => []),
     getSkillManager: vi.fn(async () => ({ skillshare: false, nakhodaSkillsDir: "/data/skills" })),
@@ -38,7 +39,6 @@ describe("account choices in engine forms", () => {
     fireEvent.click(screen.getByRole("button", { name: /Hire Crew/ }));
     const engine = screen.getByLabelText("Engine");
     expect([...engine.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual([
-      "claude",
       "claude:personal",
       "claude:work",
       "agy",

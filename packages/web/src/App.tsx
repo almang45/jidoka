@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import type {
-  AgentEngine,
   CrewJob,
   CrewMember,
   NotificationToast,
@@ -27,7 +26,8 @@ import { TopOpsBar } from "./components/TopOpsBar";
 import { TerminalPane } from "./components/TerminalPane";
 import { ChatPane } from "./components/ChatPane";
 import { CrewBoard } from "./components/CrewBoard";
-import { EngineSelect } from "./components/EngineSelect";
+import { EngineSelect, useEngineChoice } from "./components/EngineSelect";
+import { WorkdirInput } from "./components/WorkdirInput";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { HerdrImportDialog } from "./components/HerdrImportDialog";
 import { SchedulesSkillsView } from "./components/SchedulesSkillsView";
@@ -107,7 +107,7 @@ export function App() {
   const [showNew, setShowNew] = useState(false);
   const [showHerdr, setShowHerdr] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newEngine, setNewEngine] = useState<AgentEngine>("claude");
+  const [newEngine, setNewEngine] = useEngineChoice(accounts, defaultAccount);
   const [newBackend, setNewBackend] = useState<RuntimeBackend>("tmux");
   const [newCwd, setNewCwd] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
@@ -124,6 +124,16 @@ export function App() {
   /** Space new workspaces land in: the one being viewed, if any. */
   const currentSpaceId = spaces.some((s) => s.id === spaceFilter) ? spaceFilter : undefined;
 
+
+  useEffect(() => {
+    if (!showNew) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      // A field that handles Escape itself (an open picker) calls preventDefault first.
+      if (e.key === "Escape" && !e.defaultPrevented) setShowNew(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showNew]);
 
   useEffect(() => {
     if (!showNew) return;
@@ -569,7 +579,7 @@ export function App() {
                 >
                   Import from Herdr…
                 </button>
-                <button onClick={() => setShowNew(false)} className="text-slate-400">
+                <button onClick={() => setShowNew(false)} title="Close (Esc)" aria-label="Close" className="text-slate-400">
                   <X className="h-4 w-4" />
                 </button>
               </div>
@@ -647,12 +657,7 @@ export function App() {
                 </select>
               </div>
             )}
-            <input
-              value={newCwd}
-              onChange={(e) => setNewCwd(e.target.value)}
-              placeholder="Working directory (default: home)"
-              className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 font-mono text-slate-100"
-            />
+            <WorkdirInput value={newCwd} onChange={setNewCwd} recent={workspaces.map((w) => w.cwd)} />
             <textarea
               value={newPrompt}
               onChange={(e) => setNewPrompt(e.target.value)}
