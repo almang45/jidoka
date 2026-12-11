@@ -132,4 +132,74 @@ describe("server error mapping", () => {
     expect(persisted.schedules.map((s) => s.id)).toEqual(["sched-at-shutdown"]);
     // afterEach closes again; that must be harmless.
   });
+  describe("hooks, explain and approvals", () => {
+    const shellWorkspace = () => server.harness.createWorkspace({ engine: "shell", name: "agent", cwd: dir });
+
+    it("rejects hook calls for unknown workspaces over the control socket", async () => {
+      const reply = await socketCommand(server.harness.store.socketPath, {
+        cmd: "hook",
+        args: { workspace: "ws-deadbeef", event: "Stop", payload: {} },
+      });
+      expect(reply).toEqual({ ok: false, error: expect.stringMatching(/unknown workspace/) });
+    });
+
+    it("applies a hook and explains it over the socket and HTTP", async () => {
+      const ws = await shellWorkspace();
+      const hookReply = await socketCommand(server.harness.store.socketPath, {
+        cmd: "hook",
+        args: { workspace: ws.id, event: "UserPromptSubmit", payload: { hook_event_name: "UserPromptSubmit" } },
+      });
+      expect(hookReply).toEqual({ ok: true, data: {} });
+
+      const explained = await socketCommand(server.harness.store.socketPath, { cmd: "explain", args: { target: "agent" } });
+      expect(explained).toMatchObject({ ok: true, data: { status: "working", source: { kind: "hook", event: "UserPromptSubmit" } } });
+
+      const res = await api(`/api/workspaces/${ws.id}/explain`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ workspaceId: ws.id, status: "working" });
+    });
+
+    it("round-trips a permission approval from the hook to the web UI", async () => {
+      const ws = await shellWorkspace();
+      server.harness.agentStatus.setViewerProbe(() => true);
+      const pending = socketCommand(server.harness.store.socketPath, {
+        cmd: "hook",
+        args: {
+          workspace: ws.id,
+          event: "PermissionRequest",
+          payload: { session_id: "s1", tool_name: "Bash", tool_input: { command: "make deploy" } },
+        },
+      });
+      await vi.waitFor(() => expect(server.harness.findWorkspace(ws.id)?.pendingApprovals).toHaveLength(1));
+      const approval = server.harness.findWorkspace(ws.id)!.pendingApprovals![0];
+      expect(approval).toMatchObject({ toolName: "Bash", inputSummary: "make deploy" });
+
+      const bad = await api(`/api/workspaces/${ws.id}/approvals/${approval.id}`, {
+        method: "POST",
+        body: JSON.stringify({ decision: "maybe" }),
+      });
+      expect(bad.status).toBe(400);
+
+      const ok = await api(`/api/workspaces/${ws.id}/approvals/${approval.id}`, {
+        method: "POST",
+        body: JSON.stringify({ decision: "allow" }),
+      });
+      expect(ok.status).toBe(200);
+      await expect(pending).resolves.toEqual({ ok: true, data: { decision: { behavior: "allow" } } });
+
+      const again = await api(`/api/workspaces/${ws.id}/approvals/${approval.id}`, {
+        method: "POST",
+        body: JSON.stringify({ decision: "allow" }),
+      });
+      expect(again.status).toBe(404);
+    });
+
+    it("requires the bearer token for approvals", async () => {
+      const res = await fetch(`${baseUrl}/api/workspaces/ws-00000000/approvals/ap-1`, {
+        method: "POST",
+        body: JSON.stringify({ decision: "allow" }),
+      });
+      expect(res.status).toBe(401);
+    });
+  });
 });

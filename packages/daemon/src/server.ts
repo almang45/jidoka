@@ -280,6 +280,18 @@ export async function startServer(options: {
         return;
       }
 
+      const approvalMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/approvals\/([^/]+)$/);
+      if (approvalMatch && req.method === "POST") {
+        const body = await readBody(req);
+        const ws = harness.findWorkspace(decodeURIComponent(approvalMatch[1]));
+        if (!ws || !harness.agentStatus.decide(ws.id, decodeURIComponent(approvalMatch[2]), body.decision)) {
+          sendJson(res, 404, { error: "No such pending approval (already decided or timed out)" });
+          return;
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       const wsMatch = pathname.match(/^\/api\/workspaces\/([^/]+)(?:\/([^/]+))?$/);
       if (wsMatch) {
         const id = decodeURIComponent(wsMatch[1]);
@@ -304,6 +316,10 @@ export async function startServer(options: {
           const screen = url.searchParams.get("screen") === "1";
           const lastN = Number(url.searchParams.get("n") || "10");
           sendJson(res, 200, await harness.readWorkspace(id, { screen, lastN }));
+          return;
+        }
+        if (action === "explain" && req.method === "GET") {
+          sendJson(res, 200, harness.explainWorkspace(id));
           return;
         }
         if (action === "interrupt" && req.method === "POST") {
@@ -567,6 +583,8 @@ export async function startServer(options: {
     handleProtocols: (protocols) => (protocols.has(WS_SUBPROTOCOL) ? WS_SUBPROTOCOL : false),
   });
   const eventClients = new Set<WebSocket>();
+  // Approvals long-poll only while someone can actually click Allow/Deny.
+  harness.agentStatus.setViewerProbe(() => eventClients.size > 0);
 
   harness.subscribe((evt) => {
     const payload = JSON.stringify(evt);
@@ -687,6 +705,8 @@ export async function startServer(options: {
     let closed = false;
     // Commands on one connection run in order, like the original sequential loop.
     let queue: Promise<void> = Promise.resolve();
+    // A hook waiting on an approval must stop waiting once its process (and connection) is gone.
+    const disconnected = new AbortController();
 
     const reply = (payload: unknown): void => {
       // The CLI may exit mid-turn (e.g. Ctrl-C on `send --wait`); writing then raises EPIPE.
@@ -699,7 +719,7 @@ export async function startServer(options: {
       try {
         const req = JSON.parse(line) as { cmd: string; args?: Record<string, unknown> };
         cmd = String(req.cmd);
-        const result = await handleSocketCommand(harness, cmd, req.args ?? {}, login);
+        const result = await handleSocketCommand(harness, cmd, req.args ?? {}, login, disconnected.signal);
         reply({ ok: true, data: result });
       } catch (err) {
         const msg = errorMessage(err);
@@ -714,6 +734,7 @@ export async function startServer(options: {
     });
     conn.on("close", () => {
       closed = true;
+      disconnected.abort();
     });
 
     conn.on("data", (chunk: Buffer) => {
@@ -802,9 +823,14 @@ async function handleSocketCommand(
   harness: JidokaHarness,
   cmd: string,
   args: Record<string, unknown>,
-  login: string
+  login: string,
+  signal?: AbortSignal
 ): Promise<unknown> {
   switch (cmd) {
+    case "hook":
+      return harness.handleHook(args, signal);
+    case "explain":
+      return harness.explainWorkspace(String(args.target || ""));
     case "list":
       return harness.store.getState().workspaces;
     case "new":

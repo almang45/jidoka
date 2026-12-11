@@ -27,6 +27,8 @@ import { ChatPane } from "./components/ChatPane";
 import { CrewBoard } from "./components/CrewBoard";
 import { SchedulesSkillsView } from "./components/SchedulesSkillsView";
 import { OpsDrawer } from "./components/OpsDrawer";
+import { ApprovalPrompt } from "./components/ApprovalPrompt";
+import { maybeOsNotify, requestOsNotifyPermissionOnFirstGesture } from "./osNotify";
 
 type NavMode = "workspace" | "crew" | "schedules";
 
@@ -135,6 +137,7 @@ export function App() {
         } else if (msg.type === "ops_updated") {
           setOps(msg.ops);
         } else if (msg.type === "toast") {
+          maybeOsNotify(msg.toast);
           setToasts((prev) => [msg.toast, ...prev].slice(0, 4));
           window.setTimeout(() => {
             setToasts((prev) => prev.filter((t) => t.id !== msg.toast.id));
@@ -153,6 +156,8 @@ export function App() {
       ws?.close();
     };
   }, [unauthorized]);
+
+  useEffect(() => requestOsNotifyPermissionOnFirstGesture(), []);
 
   // Keyboard shortcuts (cmux / awak style)
   useEffect(() => {
@@ -349,8 +354,8 @@ export function App() {
               const isSelected = nav === "workspace" && activeWs?.id === w.id;
               const isSecond = nav === "workspace" && splitMode && secondaryWs?.id === w.id;
               return (
+                <div key={w.id}>
                 <button
-                  key={w.id}
                   onClick={(e) => handleSelectWorkspace(w, e.shiftKey)}
                   className={`group flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
                     w.needsAttention || w.status === "blocked"
@@ -386,6 +391,10 @@ export function App() {
                     </div>
                   </div>
                 </button>
+                {(w.pendingApprovals ?? []).map((ap) => (
+                  <ApprovalPrompt key={ap.id} workspaceId={w.id} approval={ap} />
+                ))}
+                </div>
               );
             })
           )}

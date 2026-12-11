@@ -149,7 +149,7 @@ describe("JidokaHarness", () => {
       await expect(harness.getSnapshot()).resolves.toMatchObject({ type: "snapshot", ops: { stub: true } });
     });
 
-    it("tracks tmux activity, and idles quiet tmux turns", async () => {
+    it("tracks tmux activity, and judges quiet tmux turns with screen rules", async () => {
       const ws = await harness.createWorkspace({ engine: "shell", name: "term" });
       await harness.sendMessage(ws.id, "make");
       await harness.store.flush();
@@ -160,25 +160,31 @@ describe("JidokaHarness", () => {
       await harness.init();
       expect(harness.findWorkspace(ws.id)).toMatchObject({ activity: "tmux · make", status: "working" });
 
-      // 30s of quiet output means the sent tmux turn is done.
+      // Quiet output with the shell back in the foreground matches the shell:prompt screen rule.
       vi.mocked(harness.tmux.listSessions).mockResolvedValue([
-        { name: ref, currentCommand: "make", activity: Date.now() - 31_000 },
+        { name: ref, currentCommand: "zsh", activity: Date.now() - 5_000 },
       ] as never);
+      vi.mocked(harness.tmux.captureScreen).mockResolvedValue("~ $ ");
       await vi.advanceTimersByTimeAsync(15_000);
-      expect(harness.findWorkspace(ws.id)?.status).toBe("idle");
+      expect(harness.findWorkspace(ws.id)).toMatchObject({
+        status: "idle",
+        statusSource: { kind: "screen", rule: "shell:prompt" },
+      });
+      expect(harness.tmux.captureScreen).toHaveBeenCalledWith(ref, 0);
       expect(eventsOf("ops_updated").length).toBeGreaterThan(0);
     });
 
     it("logs and survives a failing ops poll", async () => {
       await harness.init();
       const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-      vi.mocked(harness.tmux.listSessions).mockRejectedValueOnce(new Error("tmux died"));
+      // The status poll also lists sessions every 3s, so fail the ops-only step instead.
+      vi.mocked(harness.ops.snapshot).mockRejectedValueOnce(new Error("ops died"));
       await vi.advanceTimersByTimeAsync(15_000);
-      expect(String(errSpy.mock.calls[0][0])).toContain('"event":"ops_poll_failed"');
+      const logged = errSpy.mock.calls.map((call) => String(call[0]));
+      expect(logged.some((line) => line.includes('"event":"ops_poll_failed"'))).toBe(true);
       // The poll reschedules itself after a failure.
       await vi.advanceTimersByTimeAsync(15_000);
-      // init: legacy viewer sweep + sync; then the failed poll and its retry.
-      expect(harness.tmux.listSessions).toHaveBeenCalledTimes(4);
+      expect(harness.ops.snapshot).toHaveBeenCalledTimes(3);
     });
 
     it("kills leftover herdr viewer sessions at startup", async () => {
