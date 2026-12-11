@@ -1,9 +1,9 @@
 {
-  "name": "@jidoka/daemon",
+  "name": "@nakhoda/daemon",
   "version": "0.2.0",
-  "description": "Jidoka daemon: HTTP/WebSocket API, Unix control socket, tmux control-mode runtimes, ops telemetry and cron scheduler",
+  "description": "Nakhoda daemon: HTTP/WebSocket API, Unix control socket, tmux control-mode runtimes, ops telemetry and cron scheduler",
   "keywords": [
-    "jidoka",
+    "nakhoda",
     "daemon",
     "tmux",
     "websocket",
@@ -11,13 +11,13 @@
   ],
   "license": "MIT",
   "author": "Alfonsus Manggala N Subiakto",
-  "homepage": "https://github.com/almang45/jidoka#readme",
+  "homepage": "https://github.com/almang45/nakhoda#readme",
   "bugs": {
-    "url": "https://github.com/almang45/jidoka/issues"
+    "url": "https://github.com/almang45/nakhoda/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/almang45/jidoka.git",
+    "url": "git+https://github.com/almang45/nakhoda.git",
     "directory": "packages/daemon"
   },
   "type": "module",
@@ -31,7 +31,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@jidoka/shared": "workspace:*",
+    "@nakhoda/shared": "workspace:*",
     "ws": "^8.18.1"
   },
   "devDependencies": {

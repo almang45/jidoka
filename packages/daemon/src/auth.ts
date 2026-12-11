@@ -3,7 +3,7 @@ import net from "node:net";
 import os from "node:os";
 import type http from "node:http";
 
-export const WS_SUBPROTOCOL = "jidoka.v1";
+export const WS_SUBPROTOCOL = "nakhoda.v1";
 const WS_TOKEN_PREFIX = "token.";
 
 // RFC 7230 token chars only, so the secret can travel inside Sec-WebSocket-Protocol.

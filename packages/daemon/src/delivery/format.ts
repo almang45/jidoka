@@ -1,4 +1,4 @@
-import type { DeliveryChannelType } from "@jidoka/shared";
+import type { DeliveryChannelType } from "@nakhoda/shared";
 
 export type RunOutcomeStatus = "ok" | "error" | "timeout";
 

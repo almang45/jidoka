@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import type { NotificationToast } from "@jidoka/shared";
-import { JidokaHarness } from "./harness.js";
+import type { NotificationToast } from "@nakhoda/shared";
+import { NakhodaHarness } from "./harness.js";
 import { attachTmuxControl, type TerminalBridgeHandle } from "./runtime/tmuxControl.js";
 import { TmuxUnsupportedError, tmuxClientEnv } from "./runtime/tmux.js";
 import { ChatBusyError } from "./runtime/chatRunner.js";
@@ -206,18 +206,18 @@ export async function startServer(options: {
   port: number;
   dataDir?: string;
 }): Promise<{
-  harness: JidokaHarness;
+  harness: NakhodaHarness;
   httpServer: http.Server;
   unixServer: net.Server;
   loginUrl: string;
   close: () => Promise<void>;
 }> {
   const serverUrl = `http://${options.host}:${options.port}`;
-  const harness = new JidokaHarness({ dataDir: options.dataDir, serverUrl });
+  const harness = new NakhodaHarness({ dataDir: options.dataDir, serverUrl });
   const socketPath = harness.store.socketPath;
   // Probe before init so a second instance never touches the live daemon's state or socket.
   if (await isControlSocketLive(socketPath)) {
-    throw new Error(`Jidoka daemon already running (control socket ${socketPath} is accepting connections)`);
+    throw new Error(`Nakhoda daemon already running (control socket ${socketPath} is accepting connections)`);
   }
   // Before init: restored workspaces may run git (worktree checks) right away.
   await configureGitSshAuthSock();
@@ -230,7 +230,7 @@ export async function startServer(options: {
   }
   const auth = new Authenticator(
     token,
-    buildAllowedOrigins(options.host, options.port, process.env.JIDOKA_ALLOWED_ORIGINS)
+    buildAllowedOrigins(options.host, options.port, process.env.NAKHODA_ALLOWED_ORIGINS)
   );
   const login = loginUrl(options.host, options.port, token);
 
@@ -248,7 +248,7 @@ export async function startServer(options: {
       remote: req.socket.remoteAddress ?? null,
       transport: "http",
     });
-    if (status === 401) res.setHeader("WWW-Authenticate", 'Bearer realm="jidoka"');
+    if (status === 401) res.setHeader("WWW-Authenticate", 'Bearer realm="nakhoda"');
     sendJson(res, status, {
       error: status === 401 ? "Unauthorized" : "Forbidden",
       reason,
@@ -794,7 +794,7 @@ export async function startServer(options: {
 
   const attachTerminal = async (
     ws: WebSocket,
-    wsModel: NonNullable<ReturnType<JidokaHarness["findWorkspace"]>>
+    wsModel: NonNullable<ReturnType<NakhodaHarness["findWorkspace"]>>
   ): Promise<void> => {
     // The browser sends its size the moment the socket opens; hold frames until the bridge listens.
     const early: RawData[] = [];
@@ -960,7 +960,7 @@ export async function startServer(options: {
 
     const privateDir = harness.store.privateSocketDir;
     if (privateDir) {
-      // $XDG_RUNTIME_DIR/jidoka holds nothing but the socket; keep it owner-only even if it pre-existed.
+      // $XDG_RUNTIME_DIR/nakhoda holds nothing but the socket; keep it owner-only even if it pre-existed.
       await fs.mkdir(privateDir, { recursive: true, mode: 0o700 });
       await fs.chmod(privateDir, 0o700);
     }
@@ -1017,7 +1017,7 @@ export async function startServer(options: {
 
 
 async function handleSocketCommand(
-  harness: JidokaHarness,
+  harness: NakhodaHarness,
   cmd: string,
   args: Record<string, unknown>,
   login: string,
@@ -1046,12 +1046,12 @@ async function handleSocketCommand(
       });
     case "report": {
       const from = optionalString(args.fromWorkspace);
-      if (!from) throw new ValidationError("report must run inside a Jidoka workspace (JIDOKA_WORKSPACE is unset)");
+      if (!from) throw new ValidationError("report must run inside a Nakhoda workspace (NAKHODA_WORKSPACE is unset)");
       return harness.hierarchy.report(from, typeof args.message === "string" ? args.message : "");
     }
     case "wait": {
       const target = optionalString(args.target) ?? optionalString(args.fromWorkspace);
-      if (!target) throw new ValidationError("wait needs a <target> outside a Jidoka workspace");
+      if (!target) throw new ValidationError("wait needs a <target> outside a Nakhoda workspace");
       return harness.hierarchy.waitChildren(target, parseWaitMode(args.children), {
         timeoutMs: parseWaitTimeout(args.timeout),
         signal,

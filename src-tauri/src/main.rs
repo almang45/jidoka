@@ -1,4 +1,4 @@
 
 fn main() {
-    jidoka_desktop_lib::run();
+    nakhoda_desktop_lib::run();
 }

@@ -1,18 +1,18 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { WorkspaceWorktree } from "@jidoka/shared";
+import type { WorkspaceWorktree } from "@nakhoda/shared";
 import { ValidationError } from "../runtime/engines.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 import { GitCommandError, runGit, tryGit } from "./gitExec.js";
 import { serialized } from "./repoLock.js";
 
-export const JIDOKA_DIR = ".jidoka";
+export const NAKHODA_DIR = ".nakhoda";
 const WORKTREES_SUBDIR = "worktrees";
-const BRANCH_PREFIX = "jidoka/";
-const EXCLUDE_PATTERN = `${JIDOKA_DIR}/`;
+const BRANCH_PREFIX = "nakhoda/";
+const EXCLUDE_PATTERN = `${NAKHODA_DIR}/`;
 const MAX_SLUG_LENGTH = 40;
 const MAX_COLLISION_SUFFIX = 100;
-// Checking out a large repo is the slowest git step Jidoka runs.
+// Checking out a large repo is the slowest git step Nakhoda runs.
 const WORKTREE_ADD_TIMEOUT_MS = 120_000;
 
 /** Top level of the checkout containing `dir`, or null when `dir` is not inside a git work tree. */
@@ -34,8 +34,8 @@ export async function requireGitTopLevel(dir: string): Promise<string> {
   return top;
 }
 
-/** Make git ignore .jidoka/ via the repo-local exclude file; tracked .gitignore files are never edited. */
-export async function ensureJidokaExcluded(topLevel: string): Promise<void> {
+/** Make git ignore .nakhoda/ via the repo-local exclude file; tracked .gitignore files are never edited. */
+export async function ensureNakhodaExcluded(topLevel: string): Promise<void> {
   // --git-common-dir: linked worktrees share the main repository's info/exclude.
   const commonDir = path.resolve(topLevel, (await runGit(["rev-parse", "--git-common-dir"], { cwd: topLevel })).trim());
   const excludeFile = path.join(commonDir, "info", "exclude");
@@ -49,7 +49,7 @@ export async function ensureJidokaExcluded(topLevel: string): Promise<void> {
   if (lines.includes(EXCLUDE_PATTERN) || lines.includes(`/${EXCLUDE_PATTERN}`)) return;
   await fs.mkdir(path.dirname(excludeFile), { recursive: true });
   const sep = current === "" || current.endsWith("\n") ? "" : "\n";
-  await fs.appendFile(excludeFile, `${sep}# Jidoka agent worktrees and state\n${EXCLUDE_PATTERN}\n`, "utf8");
+  await fs.appendFile(excludeFile, `${sep}# Nakhoda agent worktrees and state\n${EXCLUDE_PATTERN}\n`, "utf8");
   logEvent("info", "git", "exclude_added", { excludeFile, pattern: EXCLUDE_PATTERN });
 }
 
@@ -88,7 +88,7 @@ async function branchExists(topLevel: string, branch: string): Promise<boolean> 
 }
 
 /**
- * The repository's main worktree. Creating under a linked worktree (e.g. a Jidoka one) would nest the
+ * The repository's main worktree. Creating under a linked worktree (e.g. a Nakhoda one) would nest the
  * new worktree inside it and `git worktree remove` of the parent would wipe it. Bare repos keep `top`.
  */
 export async function mainWorktreeOf(top: string): Promise<string> {
@@ -110,10 +110,10 @@ function isAlreadyExistsError(err: unknown): boolean {
 }
 
 /**
- * Create <main-repo>/.jidoka/worktrees/<slug> on a new branch jidoka/<slug> from the caller's HEAD.
+ * Create <main-repo>/.nakhoda/worktrees/<slug> on a new branch nakhoda/<slug> from the caller's HEAD.
  * Returns the worktree plus the agent cwd (the same sub-directory of the checkout the caller asked for).
  */
-export async function createJidokaWorktree(opts: {
+export async function createNakhodaWorktree(opts: {
   cwd: string;
   name: string;
   fallbackSlug: string;
@@ -135,8 +135,8 @@ async function addWorktree(
   baseCommit: string,
   opts: { name: string; fallbackSlug: string }
 ): Promise<WorkspaceWorktree> {
-  await ensureJidokaExcluded(repoRoot);
-  const root = path.join(repoRoot, JIDOKA_DIR, WORKTREES_SUBDIR);
+  await ensureNakhodaExcluded(repoRoot);
+  const root = path.join(repoRoot, NAKHODA_DIR, WORKTREES_SUBDIR);
   await fs.mkdir(root, { recursive: true });
 
   const base = slugify(opts.name, opts.fallbackSlug);
@@ -196,8 +196,8 @@ export interface WorktreeCleanupResult {
   warning?: string;
 }
 
-/** Remove a Jidoka worktree only when it has no uncommitted or untracked changes; never forces. */
-export async function removeJidokaWorktree(wt: WorkspaceWorktree): Promise<WorktreeCleanupResult> {
+/** Remove a Nakhoda worktree only when it has no uncommitted or untracked changes; never forces. */
+export async function removeNakhodaWorktree(wt: WorkspaceWorktree): Promise<WorktreeCleanupResult> {
   if (!(await pathExists(wt.path))) {
     // Already deleted by hand: drop git's stale bookkeeping for it.
     await runGit(["worktree", "prune"], { cwd: wt.repoRoot });

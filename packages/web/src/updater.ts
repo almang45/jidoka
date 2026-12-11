@@ -1,5 +1,5 @@
 // Must match UPDATE_CHECK_EVENT in src-tauri/src/lib.rs (the tray's "Check for Updates…").
-export const UPDATE_CHECK_EVENT = "jidoka://check-for-updates";
+export const UPDATE_CHECK_EVENT = "nakhoda://check-for-updates";
 
 export interface AvailableUpdate {
   version: string;

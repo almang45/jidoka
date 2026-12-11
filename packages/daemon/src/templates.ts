@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { CrewPersonality, RoleTemplate } from "@jidoka/shared";
+import type { CrewPersonality, RoleTemplate } from "@nakhoda/shared";
 import { ValidationError, parseEngine } from "./runtime/engines.js";
 import { errorCode, logEvent } from "./log.js";
 import { readRegularFile, writeFileAtomic } from "./safeFs.js";

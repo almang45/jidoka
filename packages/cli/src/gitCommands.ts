@@ -1,4 +1,4 @@
-import type { ChangedFile, ChangeStatus, Checkpoint, FileDiff, RollbackResult, Workspace, WorkspaceChanges, WorkspaceRemovalResult } from "@jidoka/shared";
+import type { ChangedFile, ChangeStatus, Checkpoint, FileDiff, RollbackResult, Workspace, WorkspaceChanges, WorkspaceRemovalResult } from "@nakhoda/shared";
 
 export type SocketCall = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
 
@@ -73,7 +73,7 @@ async function runChanges(argv: readonly string[], call: SocketCall, out: CliOut
   if (changes.truncated) out.error("warning: more files changed than listed");
 }
 
-/** `jidoka checkpoint|checkpoints|rollback|changes|diff ...`; argv[0] is the command name. */
+/** `nakhoda checkpoint|checkpoints|rollback|changes|diff ...`; argv[0] is the command name. */
 export async function runGitCommand(argv: readonly string[], call: SocketCall, out: CliOutput): Promise<void> {
   const cmd = argv[0];
   if (cmd === "checkpoint") {
@@ -91,12 +91,12 @@ export async function runGitCommand(argv: readonly string[], call: SocketCall, o
   }
   if (cmd === "rollback") {
     const [, target, checkpoint, ...rest] = argv;
-    if (!target || !checkpoint) throw new Error("Usage: jidoka rollback <target> <checkpoint-id> [--force]");
+    if (!target || !checkpoint) throw new Error("Usage: nakhoda rollback <target> <checkpoint-id> [--force]");
     const force = rest.includes("--force");
     const res = (await call("rollback", { target, checkpoint, force })) as RollbackResult;
     out.log(
       `Restored checkpoint #${res.restored.id} (${res.restored.label}); deleted ${res.deletedFiles} file(s) added since. ` +
-        `Undo with: jidoka rollback ${target} ${res.preRollback.id}`
+        `Undo with: nakhoda rollback ${target} ${res.preRollback.id}`
     );
     for (const skipped of res.skippedPaths ?? []) out.error(`warning: left untouched: ${skipped}`);
     return;
@@ -108,7 +108,7 @@ export async function runGitCommand(argv: readonly string[], call: SocketCall, o
   throw new Error(`Not a git command: ${cmd}`);
 }
 
-/** Extra lines printed after `jidoka new` / `jidoka kill` for worktree workspaces. */
+/** Extra lines printed after `nakhoda new` / `nakhoda kill` for worktree workspaces. */
 export function reportWorktree(ws: Workspace, out: CliOutput): void {
   if (ws.worktree) out.log(`Worktree ${ws.worktree.path} on branch ${ws.worktree.branch}`);
 }

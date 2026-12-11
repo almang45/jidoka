@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { HerdrTerminalList } from "@jidoka/shared";
+import type { HerdrTerminalList } from "@nakhoda/shared";
 import { RefreshCw, X } from "lucide-react";
 import { api } from "../api";
 

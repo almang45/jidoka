@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ApprovalDecision, PendingApproval } from "@jidoka/shared";
+import type { ApprovalDecision, PendingApproval } from "@nakhoda/shared";
 import { ShieldAlert } from "lucide-react";
 import { api } from "../api";
 

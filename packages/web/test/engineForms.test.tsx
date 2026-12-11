@@ -1,13 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScheduledPrompt } from "@jidoka/shared";
+import type { ScheduledPrompt } from "@nakhoda/shared";
 
 vi.mock("../src/api", () => ({
   api: {
     listTemplates: vi.fn(async () => []),
     hireCrew: vi.fn(async () => ({})),
     getSkills: vi.fn(async () => []),
-    getSkillManager: vi.fn(async () => ({ skillshare: false, jidokaSkillsDir: "/data/skills" })),
+    getSkillManager: vi.fn(async () => ({ skillshare: false, nakhodaSkillsDir: "/data/skills" })),
     getChannels: vi.fn(async () => ({ channels: [], configPath: "/x/channels.json", errors: [] })),
     addSchedule: vi.fn(async () => ({})),
     updateSchedule: vi.fn(async () => ({})),

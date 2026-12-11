@@ -92,7 +92,7 @@ export function UpdateBanner({ updater = tauriUpdater, intervalMs = SIX_HOURS_MS
       await update.install((downloaded, total) => setState({ kind: "installing", version: update.version, downloaded, total }));
     } catch (err) {
       installing.current = false;
-      setState({ kind: "error", message: `Update failed: ${errorText(err)}. Jidoka ${update.currentVersion} is still running.` });
+      setState({ kind: "error", message: `Update failed: ${errorText(err)}. Nakhoda ${update.currentVersion} is still running.` });
       return;
     }
     setState({ kind: "restarting", version: update.version });
@@ -101,7 +101,7 @@ export function UpdateBanner({ updater = tauriUpdater, intervalMs = SIX_HOURS_MS
       await updater.relaunch();
     } catch (err) {
       installing.current = false;
-      setState({ kind: "error", message: `Jidoka ${update.version} is installed but could not restart (${errorText(err)}). Quit and reopen Jidoka.` });
+      setState({ kind: "error", message: `Nakhoda ${update.version} is installed but could not restart (${errorText(err)}). Quit and reopen Nakhoda.` });
     }
   };
 
@@ -119,12 +119,12 @@ export function UpdateBanner({ updater = tauriUpdater, intervalMs = SIX_HOURS_MS
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1 space-y-1">
           {state.kind === "checking" && <p>Checking for updates…</p>}
-          {state.kind === "upToDate" && <p>Jidoka is up to date.</p>}
+          {state.kind === "upToDate" && <p>Nakhoda is up to date.</p>}
           {state.kind === "error" && <p className="text-rose-300">{state.message}</p>}
           {state.kind === "available" && (
             <>
               <p className="font-semibold text-slate-100">
-                Jidoka {state.update.version} is available (you have {state.update.currentVersion}).
+                Nakhoda {state.update.version} is available (you have {state.update.currentVersion}).
               </p>
               {state.update.notes && <p className="line-clamp-4 whitespace-pre-line text-[11px] text-slate-400">{state.update.notes}</p>}
               <p className="text-[11px] text-slate-500">Running agents keep going: their tmux sessions survive the restart.</p>
@@ -132,10 +132,10 @@ export function UpdateBanner({ updater = tauriUpdater, intervalMs = SIX_HOURS_MS
           )}
           {state.kind === "installing" && (
             <p>
-              Installing Jidoka {state.version}. {progressText(state.downloaded, state.total)}
+              Installing Nakhoda {state.version}. {progressText(state.downloaded, state.total)}
             </p>
           )}
-          {state.kind === "restarting" && <p>Restarting into Jidoka {state.version}…</p>}
+          {state.kind === "restarting" && <p>Restarting into Nakhoda {state.version}…</p>}
         </div>
         {dismissible && (
           <button onClick={() => setState({ kind: "idle" })} title="Dismiss" className="text-slate-400 hover:text-white">

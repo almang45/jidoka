@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HerdrTerminal, HerdrTerminalList } from "@jidoka/shared";
+import type { HerdrTerminal, HerdrTerminalList } from "@nakhoda/shared";
 
 vi.mock("../src/api", () => ({
   api: {

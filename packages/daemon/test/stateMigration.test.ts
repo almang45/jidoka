@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import type { CrewJob, CrewMember, ScheduledPrompt, Workspace } from "@jidoka/shared";
+import type { CrewJob, CrewMember, ScheduledPrompt, Workspace } from "@nakhoda/shared";
 import {
   killLegacyHerdrViewerSessions,
   migrateLegacyState,

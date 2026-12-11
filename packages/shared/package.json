@@ -1,21 +1,21 @@
 {
-  "name": "@jidoka/shared",
+  "name": "@nakhoda/shared",
   "version": "0.2.0",
-  "description": "Jidoka shared TypeScript protocol, domain types and data-dir path rules",
+  "description": "Nakhoda shared TypeScript protocol, domain types and data-dir path rules",
   "keywords": [
-    "jidoka",
+    "nakhoda",
     "types",
     "protocol"
   ],
   "license": "MIT",
   "author": "Alfonsus Manggala N Subiakto",
-  "homepage": "https://github.com/almang45/jidoka#readme",
+  "homepage": "https://github.com/almang45/nakhoda#readme",
   "bugs": {
-    "url": "https://github.com/almang45/jidoka/issues"
+    "url": "https://github.com/almang45/nakhoda/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/almang45/jidoka.git",
+    "url": "git+https://github.com/almang45/nakhoda.git",
     "directory": "packages/shared"
   },
   "type": "module",

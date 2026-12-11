@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { ApprovalDecision, PendingApproval } from "@jidoka/shared";
+import type { ApprovalDecision, PendingApproval } from "@nakhoda/shared";
 
 export type ApprovalOutcome =
   | { kind: "decided"; decision: ApprovalDecision }
@@ -14,9 +14,9 @@ const MAX_TIMEOUT_SEC = 600;
 // Claude serializes permission dialogs; more than this in flight means a runaway or hostile caller.
 export const MAX_PENDING_PER_WORKSPACE = 8;
 
-/** JIDOKA_APPROVAL_TIMEOUT_SEC (5-600, default 60): how long the web UI gets before Claude asks in the terminal. */
+/** NAKHODA_APPROVAL_TIMEOUT_SEC (5-600, default 60): how long the web UI gets before Claude asks in the terminal. */
 export function approvalTimeoutMs(): number {
-  const configured = Number(process.env.JIDOKA_APPROVAL_TIMEOUT_SEC);
+  const configured = Number(process.env.NAKHODA_APPROVAL_TIMEOUT_SEC);
   const sec =
     Number.isInteger(configured) && configured >= MIN_TIMEOUT_SEC && configured <= MAX_TIMEOUT_SEC
       ? configured

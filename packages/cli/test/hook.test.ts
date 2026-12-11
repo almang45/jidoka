@@ -5,7 +5,7 @@ import { type HookIo, type SocketCall, permissionOutput, runHook, trimHookPayloa
 const WS = "ws-0123abcd";
 const sha256 = (text: string): string => crypto.createHash("sha256").update(text, "utf8").digest("hex");
 
-function io(stdin: string | string[], env: NodeJS.ProcessEnv = { JIDOKA_WORKSPACE: WS }) {
+function io(stdin: string | string[], env: NodeJS.ProcessEnv = { NAKHODA_WORKSPACE: WS }) {
   const out: string[] = [];
   const err: string[] = [];
   const chunks = Array.isArray(stdin) ? stdin : [stdin];
@@ -140,7 +140,7 @@ describe("runHook", () => {
     expect(err.join("")).toMatch(/leaving the decision to Claude/);
   });
 
-  it("does nothing outside a Jidoka workspace or without an event", async () => {
+  it("does nothing outside a Nakhoda workspace or without an event", async () => {
     const call = vi.fn<SocketCall>();
     await runHook("Stop", call, io("{}", {}).hookIo);
     await runHook(undefined, call, io("{}").hookIo);

@@ -2,15 +2,15 @@ import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { Checkpoint, RollbackResult } from "@jidoka/shared";
+import type { Checkpoint, RollbackResult } from "@nakhoda/shared";
 import { ValidationError } from "../runtime/engines.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 import { GitCommandError, runGit, tryGit } from "./gitExec.js";
 import { serialized } from "./repoLock.js";
 import { SSH_AUTH_SOCK_ENV } from "./sshAuthSock.js";
-import { ensureJidokaExcluded, requireGitTopLevel } from "./worktree.js";
+import { ensureNakhodaExcluded, requireGitTopLevel } from "./worktree.js";
 
-const REF_ROOT = "refs/jidoka/checkpoints";
+const REF_ROOT = "refs/nakhoda/checkpoints";
 const DEFAULT_MAX_CHECKPOINTS = 20;
 const MAX_LABEL_LENGTH = 200;
 // `add -A` and `checkout-index -a` walk the whole tree; give big repos room.
@@ -21,7 +21,7 @@ export class CheckpointError extends Error {}
 const WORKSPACE_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 export function maxCheckpointsPerWorkspace(): number {
-  const configured = Number(process.env.JIDOKA_MAX_CHECKPOINTS);
+  const configured = Number(process.env.NAKHODA_MAX_CHECKPOINTS);
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_CHECKPOINTS;
 }
 
@@ -36,7 +36,7 @@ export function normalizeLabel(label: unknown, fallback: string): string {
 export function parseCheckpointId(value: unknown): number {
   const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
   if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1) {
-    throw new ValidationError("checkpoint must be a positive integer id (see `jidoka checkpoints <target>`)");
+    throw new ValidationError("checkpoint must be a positive integer id (see `nakhoda checkpoints <target>`)");
   }
   return n;
 }
@@ -50,7 +50,7 @@ function refPrefix(workspaceKey: string): string {
 
 /** Runs `fn` with a throwaway index so the user's index, stash and HEAD are never touched. */
 async function withTempIndex<T>(fn: (indexFile: string) => Promise<T>): Promise<T> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-index-"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-index-"));
   try {
     return await fn(path.join(dir, "index"));
   } finally {
@@ -137,7 +137,7 @@ async function listAt(top: string, prefix: string): Promise<Checkpoint[]> {
   return list.sort((a, b) => a.id - b.id);
 }
 
-/** Snapshot the work tree into refs/jidoka/checkpoints/<workspaceKey>/<n>, then prune to the newest N. */
+/** Snapshot the work tree into refs/nakhoda/checkpoints/<workspaceKey>/<n>, then prune to the newest N. */
 export async function createCheckpoint(dir: string, workspaceKey: string, label: string): Promise<Checkpoint> {
   const top = await requireGitTopLevel(dir);
   const prefix = refPrefix(workspaceKey);
@@ -152,19 +152,19 @@ async function createAt(
   label: string,
   opts: { prune?: boolean; forcePaths?: readonly string[] } = {}
 ): Promise<Checkpoint> {
-  // Nested Jidoka worktrees would otherwise be snapshotted as embedded repositories.
-  await ensureJidokaExcluded(top);
+  // Nested Nakhoda worktrees would otherwise be snapshotted as embedded repositories.
+  await ensureNakhodaExcluded(top);
 
   const tree = await snapshotTree(top, opts.forcePaths);
   const parent = await headCommit(top);
-  const message = `${label}\n\nJidoka-Workspace: ${workspaceKey}\n`;
+  const message = `${label}\n\nNakhoda-Workspace: ${workspaceKey}\n`;
   const commit = await commitSnapshot(top, workspaceKey, tree, parent, message);
 
   const existing = await listAt(top, prefix);
   const id = (existing.at(-1)?.id ?? 0) + 1;
   const ref = `${prefix}/${id}`;
   // The empty old-value makes this create-only, so a concurrent writer can't be silently overwritten.
-  await runGit(["update-ref", "-m", `jidoka checkpoint: ${label}`, ref, commit, ""], { cwd: top });
+  await runGit(["update-ref", "-m", `nakhoda checkpoint: ${label}`, ref, commit, ""], { cwd: top });
 
   const created = (await listAt(top, prefix)).find((c) => c.id === id);
   if (!created) throw new Error(`Checkpoint ${ref} vanished right after it was written`);

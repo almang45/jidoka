@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react";
-import type { Space, Workspace } from "@jidoka/shared";
+import type { Space, Workspace } from "@nakhoda/shared";
 import { Bot, Check, Terminal } from "lucide-react";
 import { ApprovalPrompt } from "./ApprovalPrompt";
 import { childStatusSummary, type WorkspaceTreeRow } from "../workspaceTree";

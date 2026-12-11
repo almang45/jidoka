@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { MemoryFile, MemoryKind, RoleTemplate, TranscriptSearchHit } from "@jidoka/shared";
+import type { MemoryFile, MemoryKind, RoleTemplate, TranscriptSearchHit } from "@nakhoda/shared";
 import { Brain, Save, Search } from "lucide-react";
 import { api } from "../api";
 
@@ -109,7 +109,7 @@ export function MemoryView({ onOpenWorkspace }: Props) {
           <Brain className="h-5 w-5 text-indigo-400" /> Memory, Roles & Transcripts
         </h1>
         <p className="mt-0.5 text-xs text-slate-400">
-          MEMORY.md and USER.md are injected into every agent Jidoka launches, together with its role template.
+          MEMORY.md and USER.md are injected into every agent Nakhoda launches, together with its role template.
         </p>
       </div>
 

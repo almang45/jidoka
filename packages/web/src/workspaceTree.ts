@@ -1,4 +1,4 @@
-import type { Workspace, WorkspaceStatus } from "@jidoka/shared";
+import type { Workspace, WorkspaceStatus } from "@nakhoda/shared";
 
 export interface WorkspaceTreeRow {
   workspace: Workspace;

@@ -7,7 +7,7 @@ import { configureGitSshAuthSock, gitSshAuthSockOverride } from "../src/git/sshA
 import { runGit } from "../src/git/gitExec.js";
 import { buildAgentEnv, strippedEnvVars } from "../src/runtime/engines.js";
 
-describe("JIDOKA_SSH_AUTH_SOCK", () => {
+describe("NAKHODA_SSH_AUTH_SOCK", () => {
   let tmp: string;
   let server: net.Server | null = null;
   let logged: string[];
@@ -51,7 +51,7 @@ describe("JIDOKA_SSH_AUTH_SOCK", () => {
 
   it("reads the variable from the environment and accepts an existing unix socket", async () => {
     const sock = await listen();
-    vi.stubEnv("JIDOKA_SSH_AUTH_SOCK", sock);
+    vi.stubEnv("NAKHODA_SSH_AUTH_SOCK", sock);
     expect(await configureGitSshAuthSock()).toBe(sock);
     expect(gitSshAuthSockOverride()).toBe(sock);
   });
@@ -73,7 +73,7 @@ describe("JIDOKA_SSH_AUTH_SOCK", () => {
     expect(await configureGitSshAuthSock(value())).toBeUndefined();
     expect(gitSshAuthSockOverride()).toBeUndefined();
     const [line] = warned();
-    expect(JSON.parse(line)).toMatchObject({ level: "warn", component: "git", variable: "JIDOKA_SSH_AUTH_SOCK", reason });
+    expect(JSON.parse(line)).toMatchObject({ level: "warn", component: "git", variable: "NAKHODA_SSH_AUTH_SOCK", reason });
   });
 
   it("an invalid value replaces an earlier valid one instead of keeping it", async () => {
@@ -94,13 +94,13 @@ describe("JIDOKA_SSH_AUTH_SOCK", () => {
   it("never leaks into agent environments", async () => {
     const sock = await listen();
     vi.stubEnv("SSH_AUTH_SOCK", "/inherited/agent.sock");
-    vi.stubEnv("JIDOKA_SSH_AUTH_SOCK", sock);
+    vi.stubEnv("NAKHODA_SSH_AUTH_SOCK", sock);
     await configureGitSshAuthSock();
     const env = buildAgentEnv({ engine: "shell", workspaceId: "ws-1", socketPath: "/s", serverUrl: "http://x" });
     expect(env.SSH_AUTH_SOCK).toBe("/inherited/agent.sock");
-    expect(env.JIDOKA_SSH_AUTH_SOCK).toBeUndefined();
-    expect(strippedEnvVars()).toContain("JIDOKA_SSH_AUTH_SOCK");
-    vi.stubEnv("JIDOKA_SSH_AUTH_SOCK", undefined);
-    expect(strippedEnvVars()).not.toContain("JIDOKA_SSH_AUTH_SOCK");
+    expect(env.NAKHODA_SSH_AUTH_SOCK).toBeUndefined();
+    expect(strippedEnvVars()).toContain("NAKHODA_SSH_AUTH_SOCK");
+    vi.stubEnv("NAKHODA_SSH_AUTH_SOCK", undefined);
+    expect(strippedEnvVars()).not.toContain("NAKHODA_SSH_AUTH_SOCK");
   });
 });

@@ -29,7 +29,7 @@ importers:
 
   packages/cli:
     dependencies:
-      '@jidoka/shared':
+      '@nakhoda/shared':
         specifier: workspace:*
         version: link:../shared
     devDependencies:
@@ -48,7 +48,7 @@ importers:
 
   packages/daemon:
     dependencies:
-      '@jidoka/shared':
+      '@nakhoda/shared':
         specifier: workspace:*
         version: link:../shared
       ws:
@@ -85,7 +85,7 @@ importers:
 
   packages/web:
     dependencies:
-      '@jidoka/shared':
+      '@nakhoda/shared':
         specifier: workspace:*
         version: link:../shared
       '@tauri-apps/api':

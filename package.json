@@ -1,5 +1,5 @@
 {
-  "name": "jidoka",
+  "name": "nakhoda",
   "version": "0.2.0",
   "private": true,
   "description": "Unified tmux-only AI Agent Harness for Claude CLI and Antigravity CLI with a Cmux-style UI — inspired by havban/awak",
@@ -18,13 +18,13 @@
   ],
   "license": "MIT",
   "author": "Alfonsus Manggala N Subiakto",
-  "homepage": "https://github.com/almang45/jidoka#readme",
+  "homepage": "https://github.com/almang45/nakhoda#readme",
   "bugs": {
-    "url": "https://github.com/almang45/jidoka/issues"
+    "url": "https://github.com/almang45/nakhoda/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/almang45/jidoka.git"
+    "url": "git+https://github.com/almang45/nakhoda.git"
   },
   "os": [
     "darwin",
@@ -32,14 +32,14 @@
   ],
   "type": "module",
   "scripts": {
-    "dev": "pnpm --parallel --filter @jidoka/daemon --filter @jidoka/web dev",
-    "build": "pnpm --filter @jidoka/shared build && pnpm --filter @jidoka/web build && pnpm --filter @jidoka/daemon build && pnpm --filter @jidoka/cli build",
+    "dev": "pnpm --parallel --filter @nakhoda/daemon --filter @nakhoda/web dev",
+    "build": "pnpm --filter @nakhoda/shared build && pnpm --filter @nakhoda/web build && pnpm --filter @nakhoda/daemon build && pnpm --filter @nakhoda/cli build",
     "start": "node packages/daemon/dist/index.js",
     "typecheck": "pnpm -r typecheck",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "lint": "pnpm --filter @jidoka/shared build && eslint .",
-    "lint:fix": "pnpm --filter @jidoka/shared build && eslint . --fix",
+    "lint": "pnpm --filter @nakhoda/shared build && eslint .",
+    "lint:fix": "pnpm --filter @nakhoda/shared build && eslint . --fix",
     "test": "pnpm -r --if-present test"
   },
   "engines": {

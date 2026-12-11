@@ -68,7 +68,7 @@ describe("listChanges / fileDiff", { timeout: 30_000 }, () => {
   beforeEach(async () => {
     vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-changes-")));
+    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-changes-")));
     repo = path.join(tmp, "repo");
     await fs.mkdir(repo);
     initRepo(repo, { branch: "main" });

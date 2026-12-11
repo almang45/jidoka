@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OpsSnapshot } from "@jidoka/shared";
+import type { OpsSnapshot } from "@nakhoda/shared";
 
 vi.mock("../src/api", () => ({
   api: {

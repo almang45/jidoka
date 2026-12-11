@@ -12,10 +12,10 @@ import {
   pruneCheckpoints,
   restoreCheckpoint,
 } from "../src/git/checkpoints.js";
-import { createJidokaWorktree, ensureJidokaExcluded, gitTopLevel, removeJidokaWorktree, slugify } from "../src/git/worktree.js";
+import { createNakhodaWorktree, ensureNakhodaExcluded, gitTopLevel, removeNakhodaWorktree, slugify } from "../src/git/worktree.js";
 import { GitCommandError, resolveGitBin, runGit, tryGit } from "../src/git/gitExec.js";
-import { autoCheckpoint, jidokaWorktreeRepos, releaseWorkspaceGit } from "../src/git/workspaceGit.js";
-import type { Workspace } from "@jidoka/shared";
+import { autoCheckpoint, nakhodaWorktreeRepos, releaseWorkspaceGit } from "../src/git/workspaceGit.js";
+import type { Workspace } from "@nakhoda/shared";
 import { ValidationError } from "../src/runtime/engines.js";
 import { git, initRepo } from "./gitFixtures.js";
 
@@ -39,7 +39,7 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
   beforeEach(async () => {
     vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-git-")));
+    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-git-")));
     repo = path.join(tmp, "repo");
     await fs.mkdir(repo);
     initRepo(repo, { branch: "main" });
@@ -55,34 +55,34 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
   });
 
   describe("worktrees", () => {
-    it("creates a worktree on jidoka/<slug> from HEAD and excludes .jidoka/ without editing .gitignore", async () => {
+    it("creates a worktree on nakhoda/<slug> from HEAD and excludes .nakhoda/ without editing .gitignore", async () => {
       const head = git(repo, "rev-parse", "HEAD").trim();
-      const { worktree, agentCwd } = await createJidokaWorktree({ cwd: repo, name: "Fix Auth Bug!", fallbackSlug: "ws-1" });
+      const { worktree, agentCwd } = await createNakhodaWorktree({ cwd: repo, name: "Fix Auth Bug!", fallbackSlug: "ws-1" });
 
-      expect(worktree.path).toBe(path.join(repo, ".jidoka", "worktrees", "fix-auth-bug"));
-      expect(worktree.branch).toBe("jidoka/fix-auth-bug");
+      expect(worktree.path).toBe(path.join(repo, ".nakhoda", "worktrees", "fix-auth-bug"));
+      expect(worktree.branch).toBe("nakhoda/fix-auth-bug");
       expect(worktree.baseCommit).toBe(head);
       expect(worktree.repoRoot).toBe(repo);
       expect(agentCwd).toBe(worktree.path);
-      expect(git(worktree.path, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("jidoka/fix-auth-bug");
-      expect(await fs.readFile(path.join(repo, ".git", "info", "exclude"), "utf8")).toMatch(/^\.jidoka\/$/m);
+      expect(git(worktree.path, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("nakhoda/fix-auth-bug");
+      expect(await fs.readFile(path.join(repo, ".git", "info", "exclude"), "utf8")).toMatch(/^\.nakhoda\/$/m);
       expect(await fs.readFile(path.join(repo, ".gitignore"), "utf8")).toBe("node_modules/\n");
       // The main checkout must not see the worktree as untracked noise.
       expect(git(repo, "status", "--porcelain")).toBe("");
     });
 
     it("keeps the caller's sub-directory as the agent cwd", async () => {
-      const { worktree, agentCwd } = await createJidokaWorktree({ cwd: path.join(repo, "src"), name: "sub", fallbackSlug: "x" });
+      const { worktree, agentCwd } = await createNakhodaWorktree({ cwd: path.join(repo, "src"), name: "sub", fallbackSlug: "x" });
       expect(agentCwd).toBe(path.join(worktree.path, "src"));
     });
 
     it("resolves slug collisions with a numeric suffix (existing dir or branch)", async () => {
-      const first = await createJidokaWorktree({ cwd: repo, name: "task", fallbackSlug: "x" });
-      git(repo, "branch", "jidoka/task-2");
-      const second = await createJidokaWorktree({ cwd: repo, name: "task", fallbackSlug: "x" });
-      expect(first.worktree.branch).toBe("jidoka/task");
-      expect(second.worktree.branch).toBe("jidoka/task-3");
-      expect(second.worktree.path).toBe(path.join(repo, ".jidoka", "worktrees", "task-3"));
+      const first = await createNakhodaWorktree({ cwd: repo, name: "task", fallbackSlug: "x" });
+      git(repo, "branch", "nakhoda/task-2");
+      const second = await createNakhodaWorktree({ cwd: repo, name: "task", fallbackSlug: "x" });
+      expect(first.worktree.branch).toBe("nakhoda/task");
+      expect(second.worktree.branch).toBe("nakhoda/task-3");
+      expect(second.worktree.path).toBe(path.join(repo, ".nakhoda", "worktrees", "task-3"));
     });
 
     it("falls back to the given slug for names without usable characters", () => {
@@ -93,32 +93,32 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
     it("rejects a directory outside any git repo with a ValidationError", async () => {
       const plain = path.join(tmp, "plain");
       await fs.mkdir(plain);
-      await expect(createJidokaWorktree({ cwd: plain, name: "x", fallbackSlug: "x" })).rejects.toBeInstanceOf(ValidationError);
-      await expect(createJidokaWorktree({ cwd: plain, name: "x", fallbackSlug: "x" })).rejects.toThrow(/Not inside a git repository/);
+      await expect(createNakhodaWorktree({ cwd: plain, name: "x", fallbackSlug: "x" })).rejects.toBeInstanceOf(ValidationError);
+      await expect(createNakhodaWorktree({ cwd: plain, name: "x", fallbackSlug: "x" })).rejects.toThrow(/Not inside a git repository/);
     });
 
     it("removes a clean worktree and its unused branch", async () => {
-      const { worktree } = await createJidokaWorktree({ cwd: repo, name: "clean", fallbackSlug: "x" });
-      const res = await removeJidokaWorktree(worktree);
+      const { worktree } = await createNakhodaWorktree({ cwd: repo, name: "clean", fallbackSlug: "x" });
+      const res = await removeNakhodaWorktree(worktree);
       expect(res).toEqual({ removed: true, branchDeleted: true });
       expect(await exists(worktree.path)).toBe(false);
-      expect(git(repo, "branch", "--list", "jidoka/clean").trim()).toBe("");
+      expect(git(repo, "branch", "--list", "nakhoda/clean").trim()).toBe("");
     });
 
     it("keeps the branch when it has commits beyond its base", async () => {
-      const { worktree } = await createJidokaWorktree({ cwd: repo, name: "work", fallbackSlug: "x" });
+      const { worktree } = await createNakhodaWorktree({ cwd: repo, name: "work", fallbackSlug: "x" });
       await write(path.join(worktree.path, "new.txt"), "x\n");
       git(worktree.path, "add", "-A");
       git(worktree.path, "commit", "-q", "-m", "work");
-      const res = await removeJidokaWorktree(worktree);
+      const res = await removeNakhodaWorktree(worktree);
       expect(res).toEqual({ removed: true, branchDeleted: false });
-      expect(git(repo, "branch", "--list", "jidoka/work").trim()).toContain("jidoka/work");
+      expect(git(repo, "branch", "--list", "nakhoda/work").trim()).toContain("nakhoda/work");
     });
 
     it("keeps a dirty worktree and returns a warning", async () => {
-      const { worktree } = await createJidokaWorktree({ cwd: repo, name: "dirty", fallbackSlug: "x" });
+      const { worktree } = await createNakhodaWorktree({ cwd: repo, name: "dirty", fallbackSlug: "x" });
       await write(path.join(worktree.path, "untracked.txt"), "wip\n");
-      const res = await removeJidokaWorktree(worktree);
+      const res = await removeNakhodaWorktree(worktree);
       expect(res.removed).toBe(false);
       expect(res.warning).toMatch(/uncommitted change/);
       expect(await exists(path.join(worktree.path, "untracked.txt"))).toBe(true);
@@ -128,7 +128,7 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
       const fresh = path.join(tmp, "empty-repo");
       await fs.mkdir(fresh);
       initRepo(fresh);
-      await expect(createJidokaWorktree({ cwd: fresh, name: "x", fallbackSlug: "x" })).rejects.toThrow(/no commits yet/);
+      await expect(createNakhodaWorktree({ cwd: fresh, name: "x", fallbackSlug: "x" })).rejects.toThrow(/no commits yet/);
     });
 
     it("gitTopLevel answers null for missing paths, files and plain directories", async () => {
@@ -139,23 +139,23 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
     });
 
     it("adds the exclude entry once, even when called repeatedly", async () => {
-      await ensureJidokaExcluded(repo);
-      await ensureJidokaExcluded(repo);
+      await ensureNakhodaExcluded(repo);
+      await ensureNakhodaExcluded(repo);
       const exclude = await fs.readFile(path.join(repo, ".git", "info", "exclude"), "utf8");
-      expect(exclude.match(/^\.jidoka\/$/gm)).toHaveLength(1);
+      expect(exclude.match(/^\.nakhoda\/$/gm)).toHaveLength(1);
     });
 
     it("prunes git's bookkeeping for a worktree deleted by hand", async () => {
-      const { worktree } = await createJidokaWorktree({ cwd: repo, name: "gone", fallbackSlug: "x" });
+      const { worktree } = await createNakhodaWorktree({ cwd: repo, name: "gone", fallbackSlug: "x" });
       await fs.rm(worktree.path, { recursive: true, force: true });
-      expect(await removeJidokaWorktree(worktree)).toEqual({ removed: true, branchDeleted: true });
+      expect(await removeNakhodaWorktree(worktree)).toEqual({ removed: true, branchDeleted: true });
       expect(git(repo, "worktree", "list", "--porcelain")).not.toContain("gone");
     });
 
     it("keeps a locked worktree and reports git's refusal", async () => {
-      const { worktree } = await createJidokaWorktree({ cwd: repo, name: "locked", fallbackSlug: "x" });
+      const { worktree } = await createNakhodaWorktree({ cwd: repo, name: "locked", fallbackSlug: "x" });
       git(repo, "worktree", "lock", worktree.path);
-      const res = await removeJidokaWorktree(worktree);
+      const res = await removeNakhodaWorktree(worktree);
       expect(res.removed).toBe(false);
       expect(res.warning).toMatch(/Kept worktree .*locked/);
     });
@@ -163,7 +163,7 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
     it("keeps a worktree whose status cannot be read", async () => {
       const plain = path.join(tmp, "not-a-worktree");
       await fs.mkdir(plain);
-      const res = await removeJidokaWorktree({ repoRoot: repo, path: plain, branch: "jidoka/x", baseCommit: "HEAD" });
+      const res = await removeNakhodaWorktree({ repoRoot: repo, path: plain, branch: "nakhoda/x", baseCommit: "HEAD" });
       expect(res.removed).toBe(false);
       expect(res.warning).toMatch(/cannot read its status/);
     });
@@ -197,7 +197,7 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
       expect(git(repo, "stash", "list")).toBe(before.stash);
       expect(git(repo, "status", "--porcelain")).toBe(status);
 
-      expect(cp).toMatchObject({ id: 1, ref: "refs/jidoka/checkpoints/ws-test/1", label: "first" });
+      expect(cp).toMatchObject({ id: 1, ref: "refs/nakhoda/checkpoints/ws-test/1", label: "first" });
       const files = git(repo, "ls-tree", "-r", "--name-only", cp.tree).split("\n").filter(Boolean);
       expect(files).toEqual(expect.arrayContaining(["README.md", "src/a.txt", "new.txt", ".gitignore"]));
       expect(files).not.toContain("node_modules/dep.js");
@@ -231,8 +231,8 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
       await expect(createCheckpoint(tmp, "ws-test", "x")).rejects.toBeInstanceOf(ValidationError);
     });
 
-    it("prunes to the newest N, honouring JIDOKA_MAX_CHECKPOINTS", async () => {
-      vi.stubEnv("JIDOKA_MAX_CHECKPOINTS", "3");
+    it("prunes to the newest N, honouring NAKHODA_MAX_CHECKPOINTS", async () => {
+      vi.stubEnv("NAKHODA_MAX_CHECKPOINTS", "3");
       for (let i = 1; i <= 5; i++) await createCheckpoint(repo, "ws-test", `cp${i}`);
       expect((await listCheckpoints(repo, "ws-test")).map((c) => c.id)).toEqual([3, 4, 5]);
 
@@ -296,7 +296,7 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
 
     it("ignores foreign refs under the checkpoint prefix", async () => {
       const cp = await createCheckpoint(repo, "ws-test", "real");
-      git(repo, "update-ref", "refs/jidoka/checkpoints/ws-test/not-a-number", cp.commit);
+      git(repo, "update-ref", "refs/nakhoda/checkpoints/ws-test/not-a-number", cp.commit);
       expect((await listCheckpoints(repo, "ws-test")).map((c) => c.id)).toEqual([1]);
     });
 
@@ -324,7 +324,7 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
       expect((err as Error).message).toMatch(/gpg failed to sign/);
       expect((err as Error).message).toMatch(/signing agent/);
       expect(await listCheckpoints(repo, "ws-test")).toEqual([]);
-      expect(git(repo, "for-each-ref", "refs/jidoka/")).toBe("");
+      expect(git(repo, "for-each-ref", "refs/nakhoda/")).toBe("");
     });
 
     it("aborts a rollback when the pre-rollback checkpoint cannot be signed", async () => {
@@ -341,11 +341,11 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
       await expect(restoreCheckpoint(repo, "ws-test", 42)).rejects.toThrow(/Checkpoint 42 not found/);
     });
 
-    it("checkpoints inside a Jidoka worktree do not include sibling worktrees", async () => {
-      const { worktree } = await createJidokaWorktree({ cwd: repo, name: "agent", fallbackSlug: "x" });
+    it("checkpoints inside a Nakhoda worktree do not include sibling worktrees", async () => {
+      const { worktree } = await createNakhodaWorktree({ cwd: repo, name: "agent", fallbackSlug: "x" });
       const main = await createCheckpoint(repo, "ws-main", "main");
       const files = git(repo, "ls-tree", "-r", "--name-only", main.tree);
-      expect(files).not.toContain(".jidoka");
+      expect(files).not.toContain(".nakhoda");
       await write(path.join(worktree.path, "agent.txt"), "x\n");
       const wt = await createCheckpoint(worktree.path, "ws-agent", "agent");
       expect(git(worktree.path, "ls-tree", "-r", "--name-only", wt.tree)).toContain("agent.txt");
@@ -398,15 +398,15 @@ describe("git worktrees and checkpoints", { timeout: 30_000 }, () => {
 
     it("releaseWorkspaceGit turns git failures into a warning", async () => {
       const warning = await releaseWorkspaceGit(
-        ws({ worktree: { repoRoot: path.join(tmp, "vanished"), path: path.join(tmp, "vanished", "wt"), branch: "jidoka/x", baseCommit: "HEAD" } })
+        ws({ worktree: { repoRoot: path.join(tmp, "vanished"), path: path.join(tmp, "vanished", "wt"), branch: "nakhoda/x", baseCommit: "HEAD" } })
       );
       expect(warning).toMatch(/Git cleanup for helper failed/);
       expect(await releaseWorkspaceGit(ws({ cwd: tmp }))).toBeUndefined();
     });
 
     it("lists the repos hosting workspace worktrees", () => {
-      const wt = { repoRoot: repo, path: path.join(repo, ".jidoka", "worktrees", "a"), branch: "jidoka/a", baseCommit: "x" };
-      expect(jidokaWorktreeRepos([ws({}), ws({ worktree: wt })])).toEqual([repo]);
+      const wt = { repoRoot: repo, path: path.join(repo, ".nakhoda", "worktrees", "a"), branch: "nakhoda/a", baseCommit: "x" };
+      expect(nakhodaWorktreeRepos([ws({}), ws({ worktree: wt })])).toEqual([repo]);
     });
   });
 

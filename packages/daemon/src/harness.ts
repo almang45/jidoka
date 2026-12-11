@@ -4,7 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import type {
   AgentEngine,
-  JidokaSettings,
+  NakhodaSettings,
   ChatMessage,
   Checkpoint,
   FileDiff,
@@ -26,7 +26,7 @@ import type {
   Workspace,
   WorkspaceRemovalResult,
   WorkspaceWorktree,
-} from "@jidoka/shared";
+} from "@nakhoda/shared";
 import { DataStore } from "./store.js";
 import { TmuxBackend, type TmuxSessionInfo } from "./runtime/tmux.js";
 import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
@@ -49,10 +49,10 @@ import { HerdrClient, HerdrUnavailableError, herdrWorkspaceName, parseHerdrAddre
 import { parseSettingsPatch, resolveDefaultEngine } from "./settings.js";
 import { SpaceService, herdrSpaceName, settingsForSpace } from "./spaces.js";
 import { prepareCliBinDir } from "./cliBin.js";
-import { removeJidokaWorktree } from "./git/worktree.js";
+import { removeNakhodaWorktree } from "./git/worktree.js";
 import { fileDiff, listChanges } from "./git/changes.js";
 import { createCheckpoint, listCheckpoints, restoreCheckpoint } from "./git/checkpoints.js";
-import { autoCheckpoint, jidokaWorktreeRepos, prepareWorktree, releaseWorkspaceGit } from "./git/workspaceGit.js";
+import { autoCheckpoint, nakhodaWorktreeRepos, prepareWorktree, releaseWorkspaceGit } from "./git/workspaceGit.js";
 import { TemplateStore } from "./templates.js";
 import { MemoryStore } from "./memory.js";
 import {
@@ -102,11 +102,11 @@ async function existingDirOrHome(dir: string): Promise<string> {
 }
 
 function maxMessagesPerWorkspace(): number {
-  const configured = Number(process.env.JIDOKA_MAX_MESSAGES);
+  const configured = Number(process.env.NAKHODA_MAX_MESSAGES);
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_MESSAGES;
 }
 
-export class JidokaHarness {
+export class NakhodaHarness {
   readonly store: DataStore;
   readonly tmux = new TmuxBackend();
   readonly chat = new ChatRunner();
@@ -128,7 +128,7 @@ export class JidokaHarness {
   private statusTimer: NodeJS.Timeout | null = null;
   private stopped = false;
   private serverUrl: string;
-  /** `<dataDir>/bin` holding a `jidoka` link to the desktop app's bundled CLI; prepended to agents' PATH. */
+  /** `<dataDir>/bin` holding a `nakhoda` link to the desktop app's bundled CLI; prepended to agents' PATH. */
   private cliBinDir: string | undefined;
   readonly templates: TemplateStore;
   readonly memory: MemoryStore;
@@ -336,12 +336,12 @@ export class JidokaHarness {
     return this.ops.snapshot(state.workspaces, { defaultAccount: state.settings.defaultClaudeAccount });
   }
 
-  getSettings(): JidokaSettings {
+  getSettings(): NakhodaSettings {
     return { ...this.store.getState().settings };
   }
 
   /** Applies a validated settings patch, persists it and pushes fresh ops so every client sees it. */
-  async updateSettings(body: Record<string, unknown>): Promise<JidokaSettings> {
+  async updateSettings(body: Record<string, unknown>): Promise<NakhodaSettings> {
     const patch = parseSettingsPatch(body, await this.ops.discoverAccounts());
     const state = this.store.getState();
     state.settings = { ...state.settings, ...patch };
@@ -353,7 +353,7 @@ export class JidokaHarness {
 
   async refreshOps(forceWorktrees = false): Promise<OpsSnapshot> {
     if (forceWorktrees) {
-      await this.ops.readWorktrees(true, jidokaWorktreeRepos(this.store.getState().workspaces));
+      await this.ops.readWorktrees(true, nakhodaWorktreeRepos(this.store.getState().workspaces));
     }
     this.opsCache = await this.opsSnapshot();
     this.emit({ type: "ops_updated", ops: this.opsCache });
@@ -888,7 +888,7 @@ export class JidokaHarness {
 
   private async discardWorktree(worktree: WorkspaceWorktree): Promise<void> {
     try {
-      const res = await removeJidokaWorktree(worktree);
+      const res = await removeNakhodaWorktree(worktree);
       if (res.warning) logEvent("warn", "harness", "worktree_rollback_incomplete", { path: worktree.path, warning: res.warning });
     } catch (err) {
       logEvent("error", "harness", "worktree_rollback_failed", { path: worktree.path, error: errorMessage(err) });
@@ -964,7 +964,7 @@ export class JidokaHarness {
     return result;
   }
 
-  /** Forwarded from `jidoka hook <event>`; `signal` aborts when the hook process disconnects. */
+  /** Forwarded from `nakhoda hook <event>`; `signal` aborts when the hook process disconnects. */
   handleHook(args: Record<string, unknown>, signal?: AbortSignal): Promise<HookReply> {
     return this.agentStatus.handleHook(args, signal);
   }

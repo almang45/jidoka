@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScheduledPrompt, Workspace } from "@jidoka/shared";
+import type { ScheduledPrompt, Workspace } from "@nakhoda/shared";
 import {
   MAX_RUN_EXCERPT_CHARS,
   ScheduleRunTracker,
@@ -169,8 +169,8 @@ describe("helpers", () => {
   });
 
   it("reads the run timeout from env with a sane floor", () => {
-    expect(runTimeoutFromEnv({ JIDOKA_SCHEDULE_TIMEOUT_MS: "120000" })).toBe(120_000);
-    expect(runTimeoutFromEnv({ JIDOKA_SCHEDULE_TIMEOUT_MS: "5" })).toBe(30 * 60_000);
+    expect(runTimeoutFromEnv({ NAKHODA_SCHEDULE_TIMEOUT_MS: "120000" })).toBe(120_000);
+    expect(runTimeoutFromEnv({ NAKHODA_SCHEDULE_TIMEOUT_MS: "5" })).toBe(30 * 60_000);
     expect(runTimeoutFromEnv({})).toBe(30 * 60_000);
   });
 

@@ -1,4 +1,4 @@
-import type { JidokaHarness } from "./harness.js";
+import type { NakhodaHarness } from "./harness.js";
 import type { RouteResult } from "./knowledgeRoutes.js";
 import { ValidationError } from "./runtime/engines.js";
 
@@ -19,7 +19,7 @@ export function optionalSpaceRef(value: unknown): string | undefined {
  * of ours. Errors are ValidationError (400) / NotFoundError (404), mapped by server.ts.
  */
 export async function handleSpaceRoute(
-  harness: JidokaHarness,
+  harness: NakhodaHarness,
   method: string,
   pathname: string,
   readBody: () => Promise<Record<string, unknown>>
@@ -50,9 +50,9 @@ export async function handleSpaceRoute(
 
 const NOT_HANDLED = Symbol("not-handled");
 
-/** Control-socket counterparts used by `jidoka space ...`; NOT_HANDLED lets server.ts fall through. */
+/** Control-socket counterparts used by `nakhoda space ...`; NOT_HANDLED lets server.ts fall through. */
 export async function handleSpaceSocketCommand(
-  harness: JidokaHarness,
+  harness: NakhodaHarness,
   cmd: string,
   args: Record<string, unknown>
 ): Promise<unknown> {

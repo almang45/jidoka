@@ -90,7 +90,7 @@ describe("skillshare process", () => {
   });
 
   it("kills a hung run and everything it started, then reports the timeout", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-skillshare-hang-"));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-skillshare-hang-"));
     try {
       const bin = path.join(dir, "skillshare");
       const marker = path.join(dir, "child-alive");
@@ -151,7 +151,7 @@ describe("SkillManager", () => {
   let dataDir: string;
 
   beforeEach(async () => {
-    home = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-skills-home-"));
+    home = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-skills-home-"));
     dataDir = path.join(home, "data");
   });
 
@@ -162,7 +162,7 @@ describe("SkillManager", () => {
   const manager = (run: Runner, bin: string | null = "/opt/skillshare") => new SkillManager(dataDir, run, async () => bin, home);
 
   it("reports whether skillshare is installed", async () => {
-    expect(await manager(vi.fn()).state()).toEqual({ skillshare: true, jidokaSkillsDir: path.join(dataDir, "skills") });
+    expect(await manager(vi.fn()).state()).toEqual({ skillshare: true, nakhodaSkillsDir: path.join(dataDir, "skills") });
     expect(await manager(vi.fn(), null).state()).toMatchObject({ skillshare: false, error: expect.stringContaining("not installed") });
   });
 
@@ -231,7 +231,7 @@ describe("SkillManager", () => {
     await expect(broken.sync()).rejects.toThrow("skillshare sync could not start: EACCES");
   });
 
-  it("removes a skillshare skill by its folder, and a Jidoka skill by deleting it", async () => {
+  it("removes a skillshare skill by its folder, and a Nakhoda skill by deleting it", async () => {
     await writeSkill(path.join(home, ".config", "skillshare", "skills"), "pdf-folder", "pdf");
     await writeSkill(path.join(dataDir, "skills"), "mine");
     const { run, calls } = fakeRunner({ uninstall: ok({ removed: ["pdf-folder"] }), sync: SYNC_OK });
@@ -280,10 +280,10 @@ describe("skills API", () => {
     });
 
   beforeEach(async () => {
-    vi.stubEnv("JIDOKA_TOKEN", "");
+    vi.stubEnv("NAKHODA_TOKEN", "");
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-skills-api-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-skills-api-"));
     server = await startServer({ host: "127.0.0.1", port: 0, dataDir: dir });
     baseUrl = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
   });

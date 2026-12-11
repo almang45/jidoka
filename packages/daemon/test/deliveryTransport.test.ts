@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScheduledPrompt } from "@jidoka/shared";
+import type { ScheduledPrompt } from "@nakhoda/shared";
 import { parseChannel, type ChannelConfig, type ChannelRegistry } from "../src/delivery/channels.js";
 import type { DeliveryMessage } from "../src/delivery/format.js";
 import {
@@ -165,9 +165,9 @@ describe("buildRequest", () => {
     const ch = parseChannel({ id: "wh", type: "webhook", url: "https://hooks.example.com/x", secret: "s3cret" }, "env");
     const req = buildRequest(ch, msg);
     const expected = crypto.createHmac("sha256", "s3cret").update(req.body).digest("hex");
-    expect(req.headers["X-Jidoka-Signature"]).toBe(`sha256=${expected}`);
+    expect(req.headers["X-Nakhoda-Signature"]).toBe(`sha256=${expected}`);
     const unsigned = buildRequest(parseChannel({ id: "wh", type: "webhook", url: "https://hooks.example.com/x" }, "env"), msg);
-    expect(unsigned.headers["X-Jidoka-Signature"]).toBeUndefined();
+    expect(unsigned.headers["X-Nakhoda-Signature"]).toBeUndefined();
   });
 });
 
@@ -257,7 +257,7 @@ describe("ScheduleDelivery", () => {
     const fetchMock = vi.fn<typeof fetch>(async () => response(200));
     const delivery = new ScheduleDelivery(registry, POLICY, { fetch: fetchMock });
     await expect(delivery.sendTest("slack")).resolves.toEqual({ attempts: 1 });
-    expect((JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string) as { text: string }).text).toMatch(/Jidoka test — succeeded/);
+    expect((JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string) as { text: string }).text).toMatch(/Nakhoda test — succeeded/);
     await expect(delivery.sendTest("nope")).rejects.toBeInstanceOf(ChannelNotConfiguredError);
   });
 });

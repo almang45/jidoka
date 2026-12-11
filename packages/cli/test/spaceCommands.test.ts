@@ -1,4 +1,4 @@
-import type { Space, Workspace } from "@jidoka/shared";
+import type { Space, Workspace } from "@nakhoda/shared";
 import { describe, expect, it, vi } from "vitest";
 import { formatSpaceGroups, runSpaceCommand } from "../src/spaceCommands.js";
 
@@ -101,6 +101,6 @@ describe("runSpaceCommand", () => {
     [["space", "move", "boss"]],
     [["space", "frob"]],
   ])("rejects %j with usage", async (argv) => {
-    await expect(run(argv).done).rejects.toThrow(/Usage: jidoka space|Unexpected argument/);
+    await expect(run(argv).done).rejects.toThrow(/Usage: nakhoda space|Unexpected argument/);
   });
 });

@@ -4,7 +4,7 @@ import { strippedEnvVars, whichBin, wrapCommandEnv } from "./engines.js";
 import { errorMessage, logEvent } from "../log.js";
 
 const execFileAsync = promisify(execFile);
-const TMUX_SOCKET = process.env.JIDOKA_TMUX_SOCKET || "jidoka";
+const TMUX_SOCKET = process.env.NAKHODA_TMUX_SOCKET || "nakhoda";
 // A wedged tmux server must not hang the ops poll or an API request indefinitely.
 const TMUX_TIMEOUT_MS = 10_000;
 // Control-mode features we depend on: refresh-client -C WxH, -f pause-after and -A (all tmux 3.2).
@@ -23,7 +23,7 @@ function versionAtLeast(actual: readonly [number, number], min: readonly [number
   return actual[0] > min[0] || (actual[0] === min[0] && actual[1] >= min[1]);
 }
 
-/** tmux session names cannot contain ':' or '.', and jidoka keeps them shell- and log-friendly. */
+/** tmux session names cannot contain ':' or '.', and nakhoda keeps them shell- and log-friendly. */
 export function sanitizeSessionName(raw: string): string {
   return raw.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
 }
@@ -50,7 +50,7 @@ export class TmuxBackend {
   private async run(args: string[], maxBuffer = 4 * 1024 * 1024): Promise<string> {
     const tmux = await this.ensureSupported();
     const { stdout } = await execFileAsync(tmux, ["-L", TMUX_SOCKET, ...args], {
-      // The first command starts the jidoka tmux server, whose global env every pane inherits.
+      // The first command starts the nakhoda tmux server, whose global env every pane inherits.
       env: tmuxClientEnv(),
       timeout: TMUX_TIMEOUT_MS,
       maxBuffer,
@@ -76,7 +76,7 @@ export class TmuxBackend {
     const resolved = await whichBin("tmux");
     const minText = MIN_TMUX_VERSION.join(".");
     if (!resolved) {
-      throw new TmuxUnsupportedError(`tmux is not installed or not on PATH; jidoka terminals need tmux >= ${minText}`);
+      throw new TmuxUnsupportedError(`tmux is not installed or not on PATH; nakhoda terminals need tmux >= ${minText}`);
     }
     let output: string;
     try {
@@ -88,7 +88,7 @@ export class TmuxBackend {
     // Builds from git ("tmux master") report no number; they are newer than any release we gate on.
     if (version && !versionAtLeast(version, MIN_TMUX_VERSION)) {
       throw new TmuxUnsupportedError(
-        `${output.trim()} at ${resolved} is too old; jidoka terminals need tmux >= ${minText} (control-mode flow control)`
+        `${output.trim()} at ${resolved} is too old; nakhoda terminals need tmux >= ${minText} (control-mode flow control)`
       );
     }
     logEvent("info", "tmux", "version_ok", { bin: resolved, version: output.trim() });

@@ -1,19 +1,19 @@
 [package]
-name = "jidoka-desktop"
+name = "nakhoda-desktop"
 version = "0.2.0"
-description = "Jidoka — Unified AI Agent Factory Harness"
+description = "Nakhoda — Unified AI Agent Factory Harness"
 authors = ["Alfonsus Manggala N Subiakto"]
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/almang45/jidoka"
-homepage = "https://github.com/almang45/jidoka"
+repository = "https://github.com/almang45/nakhoda"
+homepage = "https://github.com/almang45/nakhoda"
 readme = "../README.md"
 keywords = ["ai-agents", "tauri", "tmux", "claude", "terminal"]
 categories = ["development-tools", "command-line-utilities"]
 publish = false
 
 [lib]
-name = "jidoka_desktop_lib"
+name = "nakhoda_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

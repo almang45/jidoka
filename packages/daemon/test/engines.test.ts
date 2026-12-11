@@ -17,16 +17,16 @@ describe("agent env", () => {
     const env = agentEnv();
     for (const name of CHANNEL_ENV_VARS) expect(env).not.toHaveProperty(name);
     expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
-    expect(env).toMatchObject({ UNRELATED_VAR: "kept", JIDOKA_WORKSPACE: "ws-1" });
+    expect(env).toMatchObject({ UNRELATED_VAR: "kept", NAKHODA_WORKSPACE: "ws-1" });
   });
 
   it("strips channel secrets even when the API key is opted in", () => {
-    vi.stubEnv("JIDOKA_USE_API_KEY", "1");
+    vi.stubEnv("NAKHODA_USE_API_KEY", "1");
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-test");
-    vi.stubEnv("JIDOKA_TELEGRAM_BOT_TOKEN", "123:abc");
+    vi.stubEnv("NAKHODA_TELEGRAM_BOT_TOKEN", "123:abc");
     const env = agentEnv();
     expect(env.ANTHROPIC_API_KEY).toBe("sk-test");
-    expect(env).not.toHaveProperty("JIDOKA_TELEGRAM_BOT_TOKEN");
+    expect(env).not.toHaveProperty("NAKHODA_TELEGRAM_BOT_TOKEN");
     expect(strippedEnvVars()).toEqual([...CHANNEL_ENV_VARS]);
   });
 });

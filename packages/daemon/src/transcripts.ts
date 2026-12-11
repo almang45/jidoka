@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { ChatMessage, TranscriptSearchHit, Workspace } from "@jidoka/shared";
+import type { ChatMessage, TranscriptSearchHit, Workspace } from "@nakhoda/shared";
 import { ValidationError } from "./runtime/engines.js";
 import { errorCode, errorMessage, logEvent } from "./log.js";
 import { readRegularFile, writeFileAtomic } from "./safeFs.js";
@@ -17,7 +17,7 @@ const MAX_SNIPPETS = 3;
 const MAX_COUNTED_OCCURRENCES = 50;
 
 const FILE_PATTERN = /^([A-Za-z0-9_-]{1,64})\.txt$/;
-const HEADER_PREFIX = "# jidoka-transcript ";
+const HEADER_PREFIX = "# nakhoda-transcript ";
 
 // CSI (incl. private modes), OSC (BEL or ST terminated), DCS/PM/APC strings, and two-byte ESC sequences (Fp/Fe, e.g. ESC = or ESC 7).
 const ANSI_PATTERN =

@@ -21,9 +21,9 @@ describe("bundled CLI resolution", () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     // Hermetic: ignore whatever the developer's or CI shell exports; unstubEnvs restores them after.
     vi.stubEnv(CLI_PATH_ENV, undefined);
-    vi.stubEnv("JIDOKA_HOOK_COMMAND", undefined);
-    dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-cli-")));
-    cli = path.join(dir, "jidoka-cli");
+    vi.stubEnv("NAKHODA_HOOK_COMMAND", undefined);
+    dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-cli-")));
+    cli = path.join(dir, "nakhoda-cli");
     await fs.writeFile(cli, "#!/bin/sh\n", { mode: 0o755 });
   });
 
@@ -45,8 +45,8 @@ describe("bundled CLI resolution", () => {
     it.each([
       ["unset", () => undefined],
       ["empty", () => "  "],
-      ["relative", () => "bin/jidoka-cli"],
-      ["missing", () => "/nonexistent/jidoka-cli"],
+      ["relative", () => "bin/nakhoda-cli"],
+      ["missing", () => "/nonexistent/nakhoda-cli"],
     ])("rejects %s paths", async (_label, value) => {
       await expect(validateCliExecutable(value())).resolves.toBeNull();
     });
@@ -59,7 +59,7 @@ describe("bundled CLI resolution", () => {
     });
   });
 
-  it("links <dataDir>/bin/jidoka to the CLI and replaces a stale link", async () => {
+  it("links <dataDir>/bin/nakhoda to the CLI and replaces a stale link", async () => {
     const data = path.join(dir, "data");
     const other = path.join(dir, "old-cli");
     await fs.writeFile(other, "#!/bin/sh\n", { mode: 0o755 });
@@ -68,7 +68,7 @@ describe("bundled CLI resolution", () => {
     const binDir = await linkCliIntoDataDir(data, cli);
 
     expect(binDir).toBe(path.join(data, "bin"));
-    expect(await fs.readlink(path.join(binDir, "jidoka"))).toBe(cli);
+    expect(await fs.readlink(path.join(binDir, "nakhoda"))).toBe(cli);
     expect((await fs.stat(binDir)).mode & 0o777).toBe(0o700);
   });
 
@@ -129,14 +129,14 @@ describe("bundled CLI resolution", () => {
       data = path.join(dir, "data");
     });
 
-    it("prefers JIDOKA_HOOK_COMMAND, then the bundled sidecar via the stable data-dir link", async () => {
+    it("prefers NAKHODA_HOOK_COMMAND, then the bundled sidecar via the stable data-dir link", async () => {
       const override = path.join(dir, "override");
       await fs.writeFile(override, "#!/bin/sh\n", { mode: 0o755 });
       vi.stubEnv(CLI_PATH_ENV, cli);
-      vi.stubEnv("JIDOKA_HOOK_COMMAND", override);
+      vi.stubEnv("NAKHODA_HOOK_COMMAND", override);
       await expect(resolveHookCommand(data)).resolves.toBe(`'${override}'`);
 
-      vi.stubEnv("JIDOKA_HOOK_COMMAND", "");
+      vi.stubEnv("NAKHODA_HOOK_COMMAND", "");
       await expect(resolveHookCommand(data)).resolves.toBe(`'${cliLinkPath(data)}'`);
       expect(await fs.readlink(cliLinkPath(data))).toBe(cli);
     });
@@ -163,7 +163,7 @@ describe("bundled CLI resolution", () => {
       const plain = path.join(dir, "plain");
       await fs.writeFile(plain, "x", { mode: 0o644 });
       vi.stubEnv(CLI_PATH_ENV, cli);
-      vi.stubEnv("JIDOKA_HOOK_COMMAND", plain);
+      vi.stubEnv("NAKHODA_HOOK_COMMAND", plain);
       await expect(resolveHookCommand(data)).resolves.toBeNull();
     });
 

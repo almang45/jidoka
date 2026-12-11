@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { MemoryFile, MemoryKind } from "@jidoka/shared";
+import type { MemoryFile, MemoryKind } from "@nakhoda/shared";
 import { ValidationError } from "./runtime/engines.js";
 import { errorCode, logEvent } from "./log.js";
 import { writeFileAtomic } from "./safeFs.js";
@@ -11,7 +11,7 @@ export const MEMORY_APPEND_MAX_BYTES = 1024;
 
 const FILE_NAMES: Record<MemoryKind, string> = { MEMORY: "MEMORY.md", USER: "USER.md" };
 const SEED: Record<MemoryKind, string> = {
-  MEMORY: "# Shared Memory\n\nFacts every Jidoka agent should know (environment, conventions, lessons).\n",
+  MEMORY: "# Shared Memory\n\nFacts every Nakhoda agent should know (environment, conventions, lessons).\n",
   USER: "# User Profile\n\nWho the user is and how they like to work.\n",
 };
 

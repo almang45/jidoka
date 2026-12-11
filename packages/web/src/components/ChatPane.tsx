@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import type { Workspace } from "@jidoka/shared";
+import type { Workspace } from "@nakhoda/shared";
 import {
   Bot,
   Send,
@@ -101,7 +101,7 @@ export function ChatPane({ workspace, onDelete }: Props) {
               {workspace.name} ({workspace.engine})
             </p>
             <p className="text-xs text-slate-500 mt-1 max-w-sm">
-              Send a prompt below. This agent has access to the <code className="text-indigo-300">jidoka</code> CLI to spawn and talk to sibling agents.
+              Send a prompt below. This agent has access to the <code className="text-indigo-300">nakhoda</code> CLI to spawn and talk to sibling agents.
             </p>
           </div>
         )}

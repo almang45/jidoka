@@ -3,14 +3,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { errorCode, errorMessage, logEvent } from "./log.js";
 
-/** Set by the desktop shell (src-tauri/src/lib.rs) to the bundled `jidoka-cli` sidecar. */
-export const CLI_PATH_ENV = "JIDOKA_CLI_PATH";
-/** Directory under the data dir that holds a `jidoka` link to the bundled CLI, prepended to agents' PATH. */
+/** Set by the desktop shell (src-tauri/src/lib.rs) to the bundled `nakhoda-cli` sidecar. */
+export const CLI_PATH_ENV = "NAKHODA_CLI_PATH";
+/** Directory under the data dir that holds a `nakhoda` link to the bundled CLI, prepended to agents' PATH. */
 export const CLI_BIN_DIR = "bin";
 /** Name of the link inside CLI_BIN_DIR; stable across app restarts, moves and updates. */
-export const CLI_LINK_NAME = "jidoka";
+export const CLI_LINK_NAME = "nakhoda";
 
-/** `<dataDir>/bin/jidoka`: the path hooks and agents use instead of the bundle's own (ephemeral) path. */
+/** `<dataDir>/bin/nakhoda`: the path hooks and agents use instead of the bundle's own (ephemeral) path. */
 export function cliLinkPath(dataDir: string): string {
   return path.join(dataDir, CLI_BIN_DIR, CLI_LINK_NAME);
 }
@@ -40,14 +40,14 @@ export async function validateCliExecutable(candidate: string | undefined): Prom
   }
 }
 
-/** The bundled CLI from JIDOKA_CLI_PATH, validated; null outside the desktop app. */
+/** The bundled CLI from NAKHODA_CLI_PATH, validated; null outside the desktop app. */
 export function bundledCliPath(): Promise<string | null> {
   return validateCliExecutable(process.env[CLI_PATH_ENV]);
 }
 
 /**
- * Points `<dataDir>/bin/jidoka` at the CLI so agents can run `jidoka …`; the sidecar itself is named
- * `jidoka-cli`. The link is swapped in by rename, so a concurrent lookup never sees it missing.
+ * Points `<dataDir>/bin/nakhoda` at the CLI so agents can run `nakhoda …`; the sidecar itself is named
+ * `nakhoda-cli`. The link is swapped in by rename, so a concurrent lookup never sees it missing.
  */
 export async function linkCliIntoDataDir(dataDir: string, cliPath: string): Promise<string> {
   const binDir = path.join(dataDir, CLI_BIN_DIR);
@@ -76,7 +76,7 @@ export async function prepareCliBinDir(dataDir: string): Promise<string | null> 
 }
 
 /**
- * The stable `<dataDir>/bin/jidoka` link for the given CLI, (re)pointing it first unless it already
+ * The stable `<dataDir>/bin/nakhoda` link for the given CLI, (re)pointing it first unless it already
  * targets that CLI. Null, logged, when the link cannot be made, so callers fall back to the CLI path.
  */
 export async function ensureCliLink(dataDir: string, cliPath: string): Promise<string | null> {

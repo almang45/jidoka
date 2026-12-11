@@ -1,4 +1,4 @@
-import type { NotificationToast } from "@jidoka/shared";
+import type { NotificationToast } from "@nakhoda/shared";
 
 /**
  * Native notifications through the Web Notification API; inside the Tauri shell the notification
@@ -13,7 +13,7 @@ export function maybeOsNotify(toast: NotificationToast): void {
     // tag collapses repeats per workspace, so a flapping agent cannot stack up OS notifications.
     new Notification(toast.title, { body: toast.body, tag: toast.workspaceId ?? toast.id });
   } catch (err) {
-    console.warn("[jidoka] OS notification failed", err);
+    console.warn("[nakhoda] OS notification failed", err);
   }
 }
 
@@ -23,7 +23,7 @@ export function requestOsNotifyPermissionOnFirstGesture(): () => void {
   const ask = () => {
     window.removeEventListener("pointerdown", ask);
     Notification.requestPermission().catch((err: unknown) => {
-      console.warn("[jidoka] notification permission request failed", err);
+      console.warn("[nakhoda] notification permission request failed", err);
     });
   };
   window.addEventListener("pointerdown", ask);

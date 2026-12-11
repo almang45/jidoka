@@ -8,7 +8,7 @@ describe("readRegularFile", () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-safefs-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-safefs-"));
   });
 
   afterEach(async () => {
@@ -37,7 +37,7 @@ describe("writeFileAtomic", () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-atomic-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-atomic-"));
   });
 
   afterEach(async () => {

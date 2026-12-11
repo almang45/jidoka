@@ -1,4 +1,4 @@
-import type { ScheduledPrompt } from "@jidoka/shared";
+import type { ScheduledPrompt } from "@nakhoda/shared";
 import { errorMessage, logEvent } from "./log.js";
 import { ValidationError } from "./runtime/engines.js";
 

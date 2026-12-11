@@ -1,7 +1,7 @@
-import type { Checkpoint, Workspace, WorkspaceWorktree } from "@jidoka/shared";
+import type { Checkpoint, Workspace, WorkspaceWorktree } from "@nakhoda/shared";
 import { errorMessage, logEvent } from "../log.js";
 import { createCheckpoint, deleteAllCheckpoints } from "./checkpoints.js";
-import { agentCwdIn, createJidokaWorktree, gitTopLevel, isRegisteredWorktree, removeJidokaWorktree } from "./worktree.js";
+import { agentCwdIn, createNakhodaWorktree, gitTopLevel, isRegisteredWorktree, removeNakhodaWorktree } from "./worktree.js";
 
 export type AutoCheckpointResult =
   | { kind: "created"; checkpoint: Checkpoint }
@@ -36,7 +36,7 @@ export async function prepareWorktree(opts: {
     logEvent("info", "git", "worktree_reused", { path: opts.previous.path, branch: opts.previous.branch });
     return { worktree: opts.previous, agentCwd: await agentCwdIn(opts.previous, opts.cwd), created: false };
   }
-  return { ...(await createJidokaWorktree(opts)), created: true };
+  return { ...(await createNakhodaWorktree(opts)), created: true };
 }
 
 /**
@@ -50,7 +50,7 @@ export async function releaseWorkspaceGit(ws: Workspace, opts: { worktreeInUse?:
         await deleteAllCheckpoints(ws.worktree.repoRoot, ws.id);
         return undefined;
       }
-      const res = await removeJidokaWorktree(ws.worktree);
+      const res = await removeNakhodaWorktree(ws.worktree);
       if (!res.removed) {
         logEvent("warn", "git", "worktree_kept", { workspaceId: ws.id, path: ws.worktree.path, reason: res.warning });
         return res.warning;
@@ -67,7 +67,7 @@ export async function releaseWorkspaceGit(ws: Workspace, opts: { worktreeInUse?:
   }
 }
 
-/** Repos that host a Jidoka worktree of some workspace, so the board shows them wherever they live. */
-export function jidokaWorktreeRepos(workspaces: Workspace[]): string[] {
+/** Repos that host a Nakhoda worktree of some workspace, so the board shows them wherever they live. */
+export function nakhodaWorktreeRepos(workspaces: Workspace[]): string[] {
   return workspaces.flatMap((w) => (w.worktree ? [w.worktree.repoRoot] : []));
 }

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import { resolveJidokaPaths } from "@jidoka/shared/paths";
+import { resolveNakhodaPaths } from "@nakhoda/shared/paths";
 import { assertValidToken } from "./auth.js";
 import { logEvent } from "./log.js";
 import { migrateLegacyState, migrationChanged } from "./stateMigration.js";
@@ -13,11 +13,11 @@ import { normalizeSpaces, normalizeWorkspaceSpaces } from "./spaces.js";
 import type {
   CrewJob,
   CrewMember,
-  JidokaSettings,
+  NakhodaSettings,
   ScheduledPrompt,
   Space,
   Workspace,
-} from "@jidoka/shared";
+} from "@nakhoda/shared";
 
 export interface PersistedState {
   workspaces: Workspace[];
@@ -25,7 +25,7 @@ export interface PersistedState {
   crew: CrewMember[];
   jobs: CrewJob[];
   schedules: ScheduledPrompt[];
-  settings: JidokaSettings;
+  settings: NakhodaSettings;
 }
 
 export class DataStore {
@@ -46,7 +46,7 @@ export class DataStore {
   private flushChain: Promise<void> = Promise.resolve();
 
   constructor(dataDir?: string) {
-    const paths = resolveJidokaPaths(dataDir);
+    const paths = resolveNakhodaPaths(dataDir);
     this.dataDir = paths.dataDir;
     this.socketPath = paths.socketPath;
     this.privateSocketDir = paths.privateSocketDir;
@@ -72,10 +72,10 @@ export class DataStore {
     } else {
       // Seed default crew member if brand new
       const defaultCrewId = "crew-concierge";
-      const memPath = path.join(this.memoryDir, "jidoka-lead.md");
+      const memPath = path.join(this.memoryDir, "nakhoda-lead.md");
       await fs.writeFile(
         memPath,
-        "# Jidoka Lead Memory\n\n- Coordinates multi-agent tasks across Claude, Antigravity, and shell agents.\n",
+        "# Nakhoda Lead Memory\n\n- Coordinates multi-agent tasks across Claude, Antigravity, and shell agents.\n",
         "utf8"
       );
       this.state.crew = [
@@ -102,11 +102,11 @@ export class DataStore {
     }
   }
 
-  /** JIDOKA_TOKEN wins so a supervisor (e.g. the desktop shell) can pin the secret without touching disk. */
+  /** NAKHODA_TOKEN wins so a supervisor (e.g. the desktop shell) can pin the secret without touching disk. */
   private async loadToken(): Promise<string> {
-    const override = process.env.JIDOKA_TOKEN?.trim();
+    const override = process.env.NAKHODA_TOKEN?.trim();
     if (override) {
-      assertValidToken(override, "JIDOKA_TOKEN");
+      assertValidToken(override, "NAKHODA_TOKEN");
       return override;
     }
 

@@ -76,12 +76,12 @@ describe("parseChannel", () => {
 describe("channelsFromEnv", () => {
   it("builds fixed-id channels from env vars", () => {
     const { channels, errors } = channelsFromEnv({
-      JIDOKA_TELEGRAM_BOT_TOKEN: BOT_TOKEN,
-      JIDOKA_TELEGRAM_CHAT_ID: "42",
-      JIDOKA_SLACK_WEBHOOK_URL: SLACK_URL,
-      JIDOKA_NTFY_URL: NTFY_URL,
-      JIDOKA_WEBHOOK_URL: "https://hooks.example.com/in",
-      JIDOKA_WEBHOOK_SECRET: "s3cret",
+      NAKHODA_TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+      NAKHODA_TELEGRAM_CHAT_ID: "42",
+      NAKHODA_SLACK_WEBHOOK_URL: SLACK_URL,
+      NAKHODA_NTFY_URL: NTFY_URL,
+      NAKHODA_WEBHOOK_URL: "https://hooks.example.com/in",
+      NAKHODA_WEBHOOK_SECRET: "s3cret",
     });
     expect(errors).toEqual([]);
     expect(channels.map((c) => [c.id, c.type, c.source])).toEqual([
@@ -93,9 +93,9 @@ describe("channelsFromEnv", () => {
   });
 
   it("reports half-configured telegram by variable name", () => {
-    const { channels, errors } = channelsFromEnv({ JIDOKA_TELEGRAM_BOT_TOKEN: BOT_TOKEN });
+    const { channels, errors } = channelsFromEnv({ NAKHODA_TELEGRAM_BOT_TOKEN: BOT_TOKEN });
     expect(channels).toEqual([]);
-    expect(errors).toEqual([expect.stringMatching(/^JIDOKA_TELEGRAM_BOT_TOKEN\/JIDOKA_TELEGRAM_CHAT_ID: chatId/)]);
+    expect(errors).toEqual([expect.stringMatching(/^NAKHODA_TELEGRAM_BOT_TOKEN\/NAKHODA_TELEGRAM_CHAT_ID: chatId/)]);
     expect(errors.join()).not.toContain(BOT_TOKEN);
   });
 });
@@ -130,7 +130,7 @@ describe("CHANNEL_ENV_VARS", () => {
       },
     });
     channelsFromEnv(tracked);
-    expect([...read].filter((k) => k.startsWith("JIDOKA_")).sort()).toEqual([...CHANNEL_ENV_VARS].sort());
+    expect([...read].filter((k) => k.startsWith("NAKHODA_")).sort()).toEqual([...CHANNEL_ENV_VARS].sort());
   });
 });
 
@@ -166,7 +166,7 @@ describe("channels file", () => {
 
   beforeEach(async () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-channels-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-channels-"));
     file = path.join(dir, "channels.json");
   });
 
@@ -228,7 +228,7 @@ describe("channels file", () => {
           { id: "ops", type: "ntfy", topicUrl: NTFY_URL },
         ],
       });
-      const registry = new ChannelRegistry(dir, { JIDOKA_SLACK_WEBHOOK_URL: SLACK_URL });
+      const registry = new ChannelRegistry(dir, { NAKHODA_SLACK_WEBHOOK_URL: SLACK_URL });
       const state = await registry.state();
       expect(state.configPath).toBe(file);
       expect(state.channels).toEqual([
@@ -241,7 +241,7 @@ describe("channels file", () => {
 
     it("keeps env channels when the file is refused, and picks up fixes on reload", async () => {
       await write({ channels: [{ id: "ops", type: "ntfy", topicUrl: NTFY_URL }] }, 0o644);
-      const registry = new ChannelRegistry(dir, { JIDOKA_NTFY_URL: NTFY_URL });
+      const registry = new ChannelRegistry(dir, { NAKHODA_NTFY_URL: NTFY_URL });
       let state = await registry.state();
       expect(state.channels.map((c) => c.id)).toEqual(["ntfy"]);
       expect(state.errors).toEqual([expect.stringMatching(/chmod 600/)]);
@@ -256,7 +256,7 @@ describe("channels file", () => {
     it("never logs secrets while loading", async () => {
       const spy = vi.mocked(process.stderr.write);
       await write({ channels: [{ id: "tg", type: "telegram", botToken: BOT_TOKEN, chatId: "1" }] });
-      await new ChannelRegistry(dir, { JIDOKA_SLACK_WEBHOOK_URL: SLACK_URL }).reload();
+      await new ChannelRegistry(dir, { NAKHODA_SLACK_WEBHOOK_URL: SLACK_URL }).reload();
       const logged = spy.mock.calls.map((c) => String(c[0])).join("");
       expect(logged).toContain("channels_loaded");
       expect(logged).not.toContain(BOT_TOKEN);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentEngine, CrewJob, CrewMember, RoleTemplate } from "@jidoka/shared";
+import type { AgentEngine, CrewJob, CrewMember, RoleTemplate } from "@nakhoda/shared";
 import {
   CheckCircle2,
   FileText,
@@ -468,7 +468,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
               <span>
                 Run in its own git worktree
                 <span className="block text-[10px] text-slate-500">
-                  Branch jidoka/&lt;job&gt; from HEAD of the crew member&apos;s repo; a checkpoint is taken at start
+                  Branch nakhoda/&lt;job&gt; from HEAD of the crew member&apos;s repo; a checkpoint is taken at start
                 </span>
               </span>
             </label>

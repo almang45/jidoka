@@ -95,7 +95,7 @@ describe("TranscriptStore", () => {
 
   beforeEach(async () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-tr-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-tr-"));
     store = new TranscriptStore(path.join(dir, "transcripts"));
   });
 

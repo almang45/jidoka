@@ -1,10 +1,10 @@
-import type { Space, Workspace } from "@jidoka/shared";
+import type { Space, Workspace } from "@nakhoda/shared";
 import type { WorkspaceTreeRow } from "./workspaceTree";
 
 /** Sidebar filter: every workspace, only unassigned ones, or one space by id. */
 export type SpaceFilter = "all" | "none" | `sp-${string}`;
 
-const STORAGE_KEY = "jidoka.spaceFilter";
+const STORAGE_KEY = "nakhoda.spaceFilter";
 
 export interface SpaceSection {
   key: string;
@@ -80,6 +80,6 @@ export function saveSpaceFilter(filter: SpaceFilter): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, filter);
   } catch (err) {
-    console.warn("[jidoka] could not persist the space filter", err);
+    console.warn("[nakhoda] could not persist the space filter", err);
   }
 }

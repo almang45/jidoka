@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CheckpointError, createCheckpoint, listCheckpoints, restoreCheckpoint } from "../src/git/checkpoints.js";
-import { agentCwdIn, createJidokaWorktree, mainWorktreeOf, removeJidokaWorktree } from "../src/git/worktree.js";
+import { agentCwdIn, createNakhodaWorktree, mainWorktreeOf, removeNakhodaWorktree } from "../src/git/worktree.js";
 import { git, initRepo } from "./gitFixtures.js";
 
 async function write(file: string, content: string): Promise<void> {
@@ -36,7 +36,7 @@ describe("git edge cases", { timeout: 60_000 }, () => {
   beforeEach(async () => {
     vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-edge-")));
+    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-edge-")));
     repo = path.join(tmp, "repo");
     await fs.mkdir(repo);
     initRepo(repo, { branch: "main" });
@@ -53,27 +53,27 @@ describe("git edge cases", { timeout: 60_000 }, () => {
 
   describe("worktrees created from inside a linked worktree", () => {
     it("go under the main worktree, branch from the caller's HEAD and keep the sub-directory", async () => {
-      const parent = await createJidokaWorktree({ cwd: repo, name: "parent", fallbackSlug: "x" });
+      const parent = await createNakhodaWorktree({ cwd: repo, name: "parent", fallbackSlug: "x" });
       await write(path.join(parent.worktree.path, "src", "p.txt"), "p\n");
       git(parent.worktree.path, "add", "-A");
       git(parent.worktree.path, "commit", "-q", "-m", "parent work");
       const parentHead = git(parent.worktree.path, "rev-parse", "HEAD").trim();
 
-      const child = await createJidokaWorktree({ cwd: path.join(parent.worktree.path, "src"), name: "child", fallbackSlug: "x" });
+      const child = await createNakhodaWorktree({ cwd: path.join(parent.worktree.path, "src"), name: "child", fallbackSlug: "x" });
 
       expect(child.worktree.repoRoot).toBe(repo);
-      expect(child.worktree.path).toBe(path.join(repo, ".jidoka", "worktrees", "child"));
+      expect(child.worktree.path).toBe(path.join(repo, ".nakhoda", "worktrees", "child"));
       expect(child.worktree.baseCommit).toBe(parentHead);
       expect(child.agentCwd).toBe(path.join(child.worktree.path, "src"));
 
       // Removing the parent must not take the child with it.
       git(parent.worktree.path, "status", "--porcelain");
-      expect((await removeJidokaWorktree(parent.worktree)).removed).toBe(true);
+      expect((await removeNakhodaWorktree(parent.worktree)).removed).toBe(true);
       expect(await exists(path.join(child.worktree.path, "src", "p.txt"))).toBe(true);
     });
 
     it("maps the agent cwd relative to the caller's checkout, falling back to the worktree root", async () => {
-      const { worktree } = await createJidokaWorktree({ cwd: repo, name: "map", fallbackSlug: "x" });
+      const { worktree } = await createNakhodaWorktree({ cwd: repo, name: "map", fallbackSlug: "x" });
       expect(await agentCwdIn(worktree, path.join(repo, "src"))).toBe(path.join(worktree.path, "src"));
       expect(await agentCwdIn(worktree, path.join(tmp, "missing"))).toBe(worktree.path);
     });
@@ -91,12 +91,12 @@ describe("git edge cases", { timeout: 60_000 }, () => {
 
   it("serializes concurrent worktree creation for one repository", async () => {
     const results = await Promise.all(
-      [1, 2, 3].map(() => createJidokaWorktree({ cwd: repo, name: "same", fallbackSlug: "x" }))
+      [1, 2, 3].map(() => createNakhodaWorktree({ cwd: repo, name: "same", fallbackSlug: "x" }))
     );
     expect(results.map((r) => r.worktree.branch).sort((a, b) => a.localeCompare(b))).toEqual([
-      "jidoka/same",
-      "jidoka/same-2",
-      "jidoka/same-3",
+      "nakhoda/same",
+      "nakhoda/same-2",
+      "nakhoda/same-3",
     ]);
   });
 
@@ -161,7 +161,7 @@ describe("git edge cases", { timeout: 60_000 }, () => {
   });
 
   it("restoring the oldest checkpoint at the limit keeps it and the pre-rollback checkpoint", async () => {
-    vi.stubEnv("JIDOKA_MAX_CHECKPOINTS", "3");
+    vi.stubEnv("NAKHODA_MAX_CHECKPOINTS", "3");
     for (let i = 1; i <= 3; i++) {
       await write(path.join(repo, "src", "a.txt"), `v${i}\n`);
       await createCheckpoint(repo, "ws-test", `cp${i}`);
@@ -209,11 +209,11 @@ describe("git edge cases", { timeout: 60_000 }, () => {
     expect(git(repo, "show", `${cp.tree}:src/a.txt`)).toBe("zz\n");
   });
 
-  it("names JIDOKA_SSH_AUTH_SOCK when signing fails", async () => {
+  it("names NAKHODA_SSH_AUTH_SOCK when signing fails", async () => {
     git(repo, "config", "commit.gpgsign", "true");
     git(repo, "config", "gpg.program", "false");
     const err: unknown = await createCheckpoint(repo, "ws-test", "must sign").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CheckpointError);
-    expect((err as Error).message).toMatch(/JIDOKA_SSH_AUTH_SOCK/);
+    expect((err as Error).message).toMatch(/NAKHODA_SSH_AUTH_SOCK/);
   });
 });

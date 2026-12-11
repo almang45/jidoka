@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CrewJob, ServerEvent, Workspace } from "@jidoka/shared";
+import type { CrewJob, ServerEvent, Workspace } from "@nakhoda/shared";
 import type { ChatTurnCallbacks } from "../src/runtime/chatRunner.js";
 import type { PersistedState } from "../src/store.js";
 import type { MockChatRunner } from "./runtimeMocks.js";
@@ -20,16 +20,16 @@ vi.mock("../src/ops/index.js", async () => ({
   OpsManager: (await import("./runtimeMocks.js")).MockOpsManager,
 }));
 
-const { JidokaHarness } = await import("../src/harness.js");
+const { NakhodaHarness } = await import("../src/harness.js");
 const { CronValidationError } = await import("../src/scheduler.js");
 const { ScheduleBusyError } = await import("../src/scheduleRuns.js");
 const { ChatBusyError } = await import("../src/runtime/chatRunner.js");
 const { ValidationError } = await import("../src/runtime/engines.js");
 const { ContextFiles } = await import("../src/agentContext.js");
 
-type Harness = InstanceType<typeof JidokaHarness>;
+type Harness = InstanceType<typeof NakhodaHarness>;
 
-describe("JidokaHarness", () => {
+describe("NakhodaHarness", () => {
   let dir: string;
   let harness: Harness;
   let events: ServerEvent[];
@@ -46,7 +46,7 @@ describe("JidokaHarness", () => {
     events.filter((e): e is Extract<ServerEvent, { type: T }> => e.type === type);
 
   const newHarness = async (): Promise<Harness> => {
-    const h = new JidokaHarness({ dataDir: dir, serverUrl: "http://127.0.0.1:0" });
+    const h = new NakhodaHarness({ dataDir: dir, serverUrl: "http://127.0.0.1:0" });
     await h.store.init();
     // Track debounced flushes so cleanup waits for them instead of racing the rm below.
     const flush = h.store.flush.bind(h.store);
@@ -71,7 +71,7 @@ describe("JidokaHarness", () => {
   beforeEach(async () => {
     // Fake only timers so debounced saves never race the temp-dir cleanup.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-harness-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-harness-"));
     inflightSaves = [];
     events = [];
     harness = await newHarness();
@@ -126,8 +126,8 @@ describe("JidokaHarness", () => {
       expect(harness.store.getState().jobs[0].resultSummary).toMatch(/daemon restarted/);
     });
 
-    it("trims persisted history to JIDOKA_MAX_MESSAGES on load", async () => {
-      vi.stubEnv("JIDOKA_MAX_MESSAGES", "3");
+    it("trims persisted history to NAKHODA_MAX_MESSAGES on load", async () => {
+      vi.stubEnv("NAKHODA_MAX_MESSAGES", "3");
       const ws = await harness.createWorkspace({ engine: "claude" });
       await restart((s) => {
         s.workspaces[0].messages = Array.from({ length: 6 }, (_, i) => ({
@@ -223,11 +223,11 @@ describe("JidokaHarness", () => {
       const opts = vi.mocked(harness.tmux.createSession).mock.calls[0][0];
       expect(opts.sessionName).toBe(ws.externalRef);
       expect(opts.sessionEnv).toMatchObject({
-        JIDOKA_WORKSPACE: ws.id,
-        JIDOKA_SOCKET: harness.store.socketPath,
-        JIDOKA_URL: "http://127.0.0.1:0",
+        NAKHODA_WORKSPACE: ws.id,
+        NAKHODA_SOCKET: harness.store.socketPath,
+        NAKHODA_URL: "http://127.0.0.1:0",
       });
-      expect(Object.keys(opts.sessionEnv ?? {}).every((k) => /^(PATH|JIDOKA_|CLAUDE_CONFIG_DIR)/.test(k))).toBe(true);
+      expect(Object.keys(opts.sessionEnv ?? {}).every((k) => /^(PATH|NAKHODA_|CLAUDE_CONFIG_DIR)/.test(k))).toBe(true);
     });
 
     it("propagates backend failures without registering the workspace", async () => {
@@ -291,8 +291,8 @@ describe("JidokaHarness", () => {
       await expect(harness.sendMessage(ws.id, "third")).resolves.toMatchObject({ workspace: ws });
     });
 
-    it("caps chat history at JIDOKA_MAX_MESSAGES", async () => {
-      vi.stubEnv("JIDOKA_MAX_MESSAGES", "4");
+    it("caps chat history at NAKHODA_MAX_MESSAGES", async () => {
+      vi.stubEnv("NAKHODA_MAX_MESSAGES", "4");
       const ws = await harness.createWorkspace({ engine: "claude" });
       for (let i = 0; i < 3; i++) {
         await harness.sendMessage(ws.id, `q${i}`);
@@ -302,8 +302,8 @@ describe("JidokaHarness", () => {
       expect(ws.messages.map((m) => m.content)).toEqual(["q1", "a1", "q2", "a2"]);
     });
 
-    it("falls back to the default history cap for invalid JIDOKA_MAX_MESSAGES", async () => {
-      vi.stubEnv("JIDOKA_MAX_MESSAGES", "-5");
+    it("falls back to the default history cap for invalid NAKHODA_MAX_MESSAGES", async () => {
+      vi.stubEnv("NAKHODA_MAX_MESSAGES", "-5");
       const ws = await harness.createWorkspace({ engine: "shell" });
       for (let i = 0; i < 5; i++) await harness.sendMessage(ws.id, `m${i}`);
       expect(ws.messages).toHaveLength(5);
@@ -424,7 +424,7 @@ describe("JidokaHarness", () => {
       expect(vi.mocked(harness.tmux.ensureSession).mock.calls[0][0]).toMatchObject({
         sessionName: ws.externalRef,
         cwd: dir,
-        sessionEnv: expect.objectContaining({ JIDOKA_WORKSPACE: ws.id }),
+        sessionEnv: expect.objectContaining({ NAKHODA_WORKSPACE: ws.id }),
       });
       expect(eventsOf("workspace_updated")).toHaveLength(1);
     });
@@ -509,7 +509,7 @@ describe("JidokaHarness", () => {
       expect(ws).toMatchObject({ crewId: "crew-concierge", jobId: job.id, backend: "chat", status: "working" });
       expect(lastTurn().prompt).toContain("Job: Fix bug");
       expect(lastTurn().opts.systemPrompt).toContain("You are crew member Rina");
-      expect(lastTurn().opts.systemPrompt).toContain("Jidoka Lead Memory");
+      expect(lastTurn().opts.systemPrompt).toContain("Nakhoda Lead Memory");
 
       ws!.usage = { inputTokens: 10, outputTokens: 5, costUsd: 0.01 };
       lastTurn().cb.onComplete("Fixed it");
@@ -748,7 +748,7 @@ describe("JidokaHarness", () => {
 
       beforeEach(() => {
         vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-        vi.stubEnv("JIDOKA_SLACK_WEBHOOK_URL", SLACK_URL);
+        vi.stubEnv("NAKHODA_SLACK_WEBHOOK_URL", SLACK_URL);
         fetchMock = vi.fn<typeof fetch>(async () => new Response("ok", { status: 200 }));
         vi.stubGlobal("fetch", fetchMock);
       });

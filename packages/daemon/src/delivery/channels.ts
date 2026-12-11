@@ -1,7 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { DeliveryChannelInfo, DeliveryChannelsState } from "@jidoka/shared";
+import type { DeliveryChannelInfo, DeliveryChannelsState } from "@nakhoda/shared";
 import { isLoopbackHost } from "../auth.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 
@@ -15,13 +15,13 @@ const MASK = "••••";
 
 /** Every env var that can carry a channel secret; agents must never inherit these. */
 export const CHANNEL_ENV_VARS = [
-  "JIDOKA_TELEGRAM_BOT_TOKEN",
-  "JIDOKA_TELEGRAM_CHAT_ID",
-  "JIDOKA_SLACK_WEBHOOK_URL",
-  "JIDOKA_NTFY_URL",
-  "JIDOKA_NTFY_TOKEN",
-  "JIDOKA_WEBHOOK_URL",
-  "JIDOKA_WEBHOOK_SECRET",
+  "NAKHODA_TELEGRAM_BOT_TOKEN",
+  "NAKHODA_TELEGRAM_CHAT_ID",
+  "NAKHODA_SLACK_WEBHOOK_URL",
+  "NAKHODA_NTFY_URL",
+  "NAKHODA_NTFY_TOKEN",
+  "NAKHODA_WEBHOOK_URL",
+  "NAKHODA_WEBHOOK_SECRET",
 ] as const;
 
 interface ChannelBase {
@@ -121,26 +121,26 @@ export function channelsFromEnv(env: NodeJS.ProcessEnv): { channels: ChannelConf
   const v = (name: string): string | undefined => env[name]?.trim() || undefined;
   const candidates: Array<{ vars: string; raw: Record<string, unknown> | null }> = [
     {
-      vars: "JIDOKA_TELEGRAM_BOT_TOKEN/JIDOKA_TELEGRAM_CHAT_ID",
+      vars: "NAKHODA_TELEGRAM_BOT_TOKEN/NAKHODA_TELEGRAM_CHAT_ID",
       raw:
-        v("JIDOKA_TELEGRAM_BOT_TOKEN") || v("JIDOKA_TELEGRAM_CHAT_ID")
-          ? { id: "telegram", type: "telegram", botToken: v("JIDOKA_TELEGRAM_BOT_TOKEN"), chatId: v("JIDOKA_TELEGRAM_CHAT_ID") }
+        v("NAKHODA_TELEGRAM_BOT_TOKEN") || v("NAKHODA_TELEGRAM_CHAT_ID")
+          ? { id: "telegram", type: "telegram", botToken: v("NAKHODA_TELEGRAM_BOT_TOKEN"), chatId: v("NAKHODA_TELEGRAM_CHAT_ID") }
           : null,
     },
     {
-      vars: "JIDOKA_SLACK_WEBHOOK_URL",
-      raw: v("JIDOKA_SLACK_WEBHOOK_URL") ? { id: "slack", type: "slack", webhookUrl: v("JIDOKA_SLACK_WEBHOOK_URL") } : null,
+      vars: "NAKHODA_SLACK_WEBHOOK_URL",
+      raw: v("NAKHODA_SLACK_WEBHOOK_URL") ? { id: "slack", type: "slack", webhookUrl: v("NAKHODA_SLACK_WEBHOOK_URL") } : null,
     },
     {
-      vars: "JIDOKA_NTFY_URL",
-      raw: v("JIDOKA_NTFY_URL")
-        ? { id: "ntfy", type: "ntfy", topicUrl: v("JIDOKA_NTFY_URL"), token: v("JIDOKA_NTFY_TOKEN") }
+      vars: "NAKHODA_NTFY_URL",
+      raw: v("NAKHODA_NTFY_URL")
+        ? { id: "ntfy", type: "ntfy", topicUrl: v("NAKHODA_NTFY_URL"), token: v("NAKHODA_NTFY_TOKEN") }
         : null,
     },
     {
-      vars: "JIDOKA_WEBHOOK_URL",
-      raw: v("JIDOKA_WEBHOOK_URL")
-        ? { id: "webhook", type: "webhook", url: v("JIDOKA_WEBHOOK_URL"), secret: v("JIDOKA_WEBHOOK_SECRET") }
+      vars: "NAKHODA_WEBHOOK_URL",
+      raw: v("NAKHODA_WEBHOOK_URL")
+        ? { id: "webhook", type: "webhook", url: v("NAKHODA_WEBHOOK_URL"), secret: v("NAKHODA_WEBHOOK_SECRET") }
         : null,
     },
   ];

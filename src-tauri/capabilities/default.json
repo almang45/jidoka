@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for Jidoka desktop window",
+  "description": "Default capabilities for Nakhoda desktop window",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -12,7 +12,7 @@
       "identifier": "shell:allow-spawn",
       "allow": [
         {
-          "name": "binaries/jidoka-daemon",
+          "name": "binaries/nakhoda-daemon",
           "sidecar": true,
           "args": true
         }

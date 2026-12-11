@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { isSkillFolderName, type SkillActionResult, type SkillEntry, type SkillManagerState, type SkillUpdateStatus } from "@jidoka/shared";
+import { isSkillFolderName, type SkillActionResult, type SkillEntry, type SkillManagerState, type SkillUpdateStatus } from "@nakhoda/shared";
 import { BookOpen, Download, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../api";
 
@@ -8,9 +8,9 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
 /** skillshare names a skill by its folder, which may differ from the SKILL.md name shown. */
 export const skillFolder = (skill: SkillEntry): string => skill.path.split("/").slice(-2, -1)[0] ?? skill.name;
 
-/** Jidoka can act on skillshare skills whose folder skillshare accepts by name, and on its own skills folder. */
+/** Nakhoda can act on skillshare skills whose folder skillshare accepts by name, and on its own skills folder. */
 export const canRemove = (skill: SkillEntry): boolean =>
-  (skill.source === "skillshare" && isSkillFolderName(skillFolder(skill))) || skill.source === "jidoka";
+  (skill.source === "skillshare" && isSkillFolderName(skillFolder(skill))) || skill.source === "nakhoda";
 
 const STATUS_LABEL: Record<string, string> = {
   update_available: "update available",
@@ -140,7 +140,7 @@ export function SkillsPanel() {
         <code className="text-slate-300">~/.agents/skills</code>, <code className="text-slate-300">~/.gemini/config/skills</code>
         {manager ? (
           <>
-            {" "}and <code className="text-slate-300">{manager.jidokaSkillsDir}</code>
+            {" "}and <code className="text-slate-300">{manager.nakhodaSkillsDir}</code>
           </>
         ) : null}
         . Skills in <code className="text-slate-300">~/.agents</code> and <code className="text-slate-300">~/.gemini</code>{" "}
@@ -174,7 +174,7 @@ export function SkillsPanel() {
       {manager && !manager.skillshare && (
         <div className="mb-3 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-200">
           {manager.error ?? "skillshare is unavailable"}: add, update and sync need it. Skills in{" "}
-          <code>{manager.jidokaSkillsDir}</code> can still be removed.
+          <code>{manager.nakhodaSkillsDir}</code> can still be removed.
         </div>
       )}
       {notice && <div className="mb-3 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 text-xs text-emerald-200">{notice}</div>}

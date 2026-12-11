@@ -1,5 +1,5 @@
-import type { AgentEngine } from "@jidoka/shared";
-import type { JidokaHarness } from "./harness.js";
+import type { AgentEngine } from "@nakhoda/shared";
+import type { NakhodaHarness } from "./harness.js";
 import { ValidationError, parseEngine } from "./runtime/engines.js";
 import { TemplateNotFoundError, assertTemplateSlug, type TemplateInput } from "./templates.js";
 import { errorMessage, logEvent } from "./log.js";
@@ -52,7 +52,7 @@ export function optionalTemplateSlug(value: unknown): string | undefined {
  * Callers have already passed the bearer/Origin checks.
  */
 export async function handleKnowledgeRoute(
-  harness: JidokaHarness,
+  harness: NakhodaHarness,
   method: string,
   url: URL,
   readBody: () => Promise<Record<string, unknown>>,
@@ -70,7 +70,7 @@ export async function handleKnowledgeRoute(
 }
 
 async function routeKnowledge(
-  harness: JidokaHarness,
+  harness: NakhodaHarness,
   method: string,
   url: URL,
   readBody: () => Promise<Record<string, unknown>>
@@ -132,9 +132,9 @@ async function routeKnowledge(
 
 const NOT_HANDLED = Symbol("not-handled");
 
-/** Control-socket counterparts used by the `jidoka` CLI; NOT_HANDLED lets server.ts fall through. */
+/** Control-socket counterparts used by the `nakhoda` CLI; NOT_HANDLED lets server.ts fall through. */
 export async function handleKnowledgeSocketCommand(
-  harness: JidokaHarness,
+  harness: NakhodaHarness,
   cmd: string,
   args: Record<string, unknown>
 ): Promise<unknown> {
@@ -147,7 +147,7 @@ export async function handleKnowledgeSocketCommand(
       return harness.memory.read(parseMemoryKind(args.kind ?? "MEMORY"));
     case "memory.path": {
       const kind = parseMemoryKind(args.kind ?? "MEMORY");
-      // Ensures the file exists so `$EDITOR "$(jidoka memory edit-path)"` opens real content.
+      // Ensures the file exists so `$EDITOR "$(nakhoda memory edit-path)"` opens real content.
       await harness.memory.read(kind);
       return { path: harness.memory.pathFor(kind) };
     }

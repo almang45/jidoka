@@ -4,7 +4,7 @@ import type {
   DeliveryChannelsState,
   ScheduleNotifyOn,
   ScheduledPrompt,
-} from "@jidoka/shared";
+} from "@nakhoda/shared";
 import { Clock, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { ChannelsPanel } from "./ChannelsPanel";

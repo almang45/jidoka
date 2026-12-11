@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { Workspace } from "@jidoka/shared";
+import type { Workspace } from "@nakhoda/shared";
 import type { ChatTurnCallbacks } from "../src/runtime/chatRunner.js";
 
 // The real module, not the mock: importing it normally from inside its own vi.mock factory deadlocks.

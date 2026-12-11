@@ -7,8 +7,8 @@ export default defineConfig({
   resolve: {
     // Resolve the workspace package from source so tests don't depend on a prior `pnpm build`.
     alias: [
-      { find: /^@jidoka\/shared\/paths$/, replacement: sharedSrc("paths.ts") },
-      { find: /^@jidoka\/shared$/, replacement: sharedSrc("index.ts") },
+      { find: /^@nakhoda\/shared\/paths$/, replacement: sharedSrc("paths.ts") },
+      { find: /^@nakhoda\/shared$/, replacement: sharedSrc("index.ts") },
     ],
   },
   esbuild: { jsx: "automatic" },

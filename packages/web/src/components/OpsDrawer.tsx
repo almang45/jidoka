@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AgentEngine, OpsSnapshot, RuntimeBackend } from "@jidoka/shared";
+import type { AgentEngine, OpsSnapshot, RuntimeBackend } from "@nakhoda/shared";
 import {
   Bot,
   Briefcase,
@@ -75,7 +75,7 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
             {(ops?.worktrees ?? []).length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-800 p-4 text-center text-slate-500">
                 No <code className="text-slate-300">.claude/worktrees</code> or{" "}
-                <code className="text-slate-300">.jidoka/worktrees</code> repos discovered under your workspace roots.
+                <code className="text-slate-300">.nakhoda/worktrees</code> repos discovered under your workspace roots.
               </div>
             ) : (
               ops!.worktrees.map((repo) => (
@@ -97,9 +97,9 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-200 truncate">
                             {w.branch || w.head}
-                            {w.jidoka && (
+                            {w.nakhoda && (
                               <span className="rounded bg-emerald-500/15 px-1 text-[9px] uppercase text-emerald-300">
-                                jidoka
+                                nakhoda
                               </span>
                             )}
                           </div>
@@ -185,7 +185,7 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
                 {ops?.botsUnavailableReason ?? (
                   <>
                     No launchd (macOS) or systemd user (Linux) bots found. Configure prefixes via{" "}
-                    <code className="text-slate-300">JIDOKA_BOT_PREFIXES</code>.
+                    <code className="text-slate-300">NAKHODA_BOT_PREFIXES</code>.
                   </>
                 )}
               </div>

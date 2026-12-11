@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerEvent, Space, Workspace } from "@jidoka/shared";
+import type { ServerEvent, Space, Workspace } from "@nakhoda/shared";
 
 vi.mock("../src/api", () => ({
   getWsBase: () => "ws://test",
@@ -105,7 +105,7 @@ describe("App spaces", () => {
     expect(screen.queryByRole("region")).toBeNull();
     expect(within(sidebar()).queryByText("a")).toBeNull();
     expect(screen.getByTestId("pane").textContent).toBe("b");
-    expect(window.localStorage.getItem("jidoka.spaceFilter")).toBe("sp-2");
+    expect(window.localStorage.getItem("nakhoda.spaceFilter")).toBe("sp-2");
 
     fireEvent.keyDown(window, { altKey: true, code: "Digit1", key: "¡" });
     expect(screen.getByTestId("pane").textContent).toBe("a");
@@ -128,7 +128,7 @@ describe("App spaces", () => {
   });
 
   it("jumps to urgent work in another space with Alt+U", () => {
-    window.localStorage.setItem("jidoka.spaceFilter", "sp-1");
+    window.localStorage.setItem("nakhoda.spaceFilter", "sp-1");
     render(<App />);
     FakeSocket.last?.emit(snapshot([ws("a", { spaceId: "sp-1" }), ws("b", { spaceId: "sp-2", status: "blocked" })], [work, pro]));
     expect(screen.getByTestId("pane").textContent).toBe("a");
@@ -139,7 +139,7 @@ describe("App spaces", () => {
   });
 
   it("falls back to All when the viewed space is deleted elsewhere", () => {
-    window.localStorage.setItem("jidoka.spaceFilter", "sp-2");
+    window.localStorage.setItem("nakhoda.spaceFilter", "sp-2");
     render(<App />);
     FakeSocket.last?.emit(snapshot([ws("a", { spaceId: "sp-1" })], [work, pro]));
     expect(screen.getByText("Nothing in this space yet.", { exact: false })).toBeTruthy();
@@ -149,7 +149,7 @@ describe("App spaces", () => {
   });
 
   it("creates workspaces in the viewed space by default", async () => {
-    window.localStorage.setItem("jidoka.spaceFilter", "sp-2");
+    window.localStorage.setItem("nakhoda.spaceFilter", "sp-2");
     render(<App />);
     FakeSocket.last?.emit(snapshot([], [work, pro]));
     fireEvent.click(screen.getByText("welcome-create"));
@@ -176,7 +176,7 @@ describe("App spaces", () => {
   });
 
   it("opens the space dialog for new and existing spaces", () => {
-    window.localStorage.setItem("jidoka.spaceFilter", "sp-1");
+    window.localStorage.setItem("nakhoda.spaceFilter", "sp-1");
     render(<App />);
     FakeSocket.last?.emit(snapshot([ws("a", { spaceId: "sp-1" })], [work]));
     fireEvent.click(screen.getByLabelText("Edit space Work"));
