@@ -146,6 +146,33 @@ export interface SkillEntry {
   source: "skillshare" | "agents" | "gemini" | "jidoka";
 }
 
+/** Whether skills can be managed from the UI: skillshare's CLI, plus Jidoka's own skills folder. */
+export interface SkillManagerState {
+  skillshare: boolean;
+  /** Why skillshare actions are unavailable. */
+  error?: string;
+  /** Folder that holds Jidoka's own skills (removable from the UI). */
+  jidokaSkillsDir: string;
+}
+
+/** Update state of one skillshare-installed skill, from `skillshare check`. */
+export interface SkillUpdateStatus {
+  name: string;
+  /** skillshare's status, e.g. "up_to_date", "update_available", "modified". */
+  status: string;
+  message?: string;
+}
+
+export type SkillAction = "install" | "uninstall" | "update" | "sync" | "remove";
+
+export interface SkillActionResult {
+  action: SkillAction;
+  /** One-line outcome for the UI. */
+  message: string;
+  /** Whether `skillshare sync` ran afterwards, so the change reached every target. */
+  synced: boolean;
+}
+
 // ---- Role templates, shared memory and transcript search ----
 
 /** A reusable agent role stored as `<dataDir>/templates/<slug>.md` (frontmatter + instructions body). */

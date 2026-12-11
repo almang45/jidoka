@@ -4,13 +4,13 @@ import type {
   DeliveryChannelsState,
   ScheduleNotifyOn,
   ScheduledPrompt,
-  SkillEntry,
 } from "@jidoka/shared";
-import { BookOpen, Clock, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { Clock, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { ChannelsPanel } from "./ChannelsPanel";
 import { EngineSelect, engineLabel } from "./EngineSelect";
 import { ScheduleEditor, useScheduleEdits } from "./ScheduleEditor";
+import { SkillsPanel } from "./SkillsPanel";
 
 interface Props {
   schedules: ScheduledPrompt[];
@@ -56,7 +56,6 @@ function ScheduleRunInfo({ s }: { s: ScheduledPrompt }) {
 }
 
 export function SchedulesSkillsView({ schedules, accounts, defaultAccount }: Props) {
-  const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [name, setName] = useState("");
   const [cron, setCron] = useState("0 9 * * 1-5");
   const [prompt, setPrompt] = useState("");
@@ -68,13 +67,6 @@ export function SchedulesSkillsView({ schedules, accounts, defaultAccount }: Pro
   const [actionError, setActionError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const { view: shownSchedules, submit: submitEdit } = useScheduleEdits(schedules);
-
-  useEffect(() => {
-    api
-      .getSkills()
-      .then(setSkills)
-      .catch((err: unknown) => console.warn("[skills] load failed", err));
-  }, []);
 
   const loadChannels = useCallback((reload: boolean) => {
     api
@@ -268,40 +260,7 @@ export function SchedulesSkillsView({ schedules, accounts, defaultAccount }: Pro
       <div className="flex flex-col gap-5">
         <ChannelsPanel state={channels} loadError={channelsError} onReload={() => loadChannels(true)} />
 
-        {/* Right: Skills Library */}
-        <div className="flex flex-col rounded-xl border border-slate-800 bg-[#0e131d] p-4">
-          <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2 mb-1">
-            <BookOpen className="h-4 w-4 text-emerald-400" /> Installed Skills (Skillshare + Agents)
-          </h2>
-          <p className="text-xs text-slate-400 mb-4">
-            Unified index from <code className="text-slate-300">~/.config/skillshare/skills</code>,{" "}
-            <code className="text-slate-300">~/.agents/skills</code>, and{" "}
-            <code className="text-slate-300">~/.gemini/config/skills</code>.
-          </p>
-
-          <div className="space-y-2 overflow-y-auto">
-            {skills.length === 0 ? (
-              <div className="text-center text-xs text-slate-500 py-8">
-                No skills discovered yet.
-              </div>
-            ) : (
-              skills.map((sk) => (
-                <div
-                  key={sk.path}
-                  className="rounded-lg border border-slate-800 bg-[#121826] p-3 text-xs"
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-semibold text-slate-100 font-mono">{sk.name}</span>
-                    <span className="rounded bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                      {sk.source}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 line-clamp-2">{sk.description}</p>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+        <SkillsPanel />
       </div>
     </div>
   );
