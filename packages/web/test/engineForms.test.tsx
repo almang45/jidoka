@@ -33,39 +33,39 @@ afterEach(cleanup);
 
 describe("account choices in engine forms", () => {
   it("Hire Crew offers each profile and hires on the picked one", async () => {
-    render(<CrewBoard crew={[]} jobs={[]} onOpenWorkspace={vi.fn()} accounts={["alm", "gdn"]} />);
+    render(<CrewBoard crew={[]} jobs={[]} onOpenWorkspace={vi.fn()} accounts={["personal", "work"]} />);
     fireEvent.click(screen.getByRole("button", { name: /Hire Crew/ }));
     const engine = screen.getByLabelText("Engine");
     expect([...engine.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual([
       "claude",
-      "claude:alm",
-      "claude:gdn",
+      "claude:personal",
+      "claude:work",
       "agy",
     ]);
-    fireEvent.change(engine, { target: { value: "claude:gdn" } });
+    fireEvent.change(engine, { target: { value: "claude:work" } });
     fireEvent.change(screen.getByPlaceholderText(/Name/), { target: { value: "Budi" } });
     fireEvent.click(screen.getByRole("button", { name: "Hire Crew Member" }));
-    await waitFor(() => expect(api.hireCrew).toHaveBeenCalledWith(expect.objectContaining({ name: "Budi", engine: "claude:gdn" })));
+    await waitFor(() => expect(api.hireCrew).toHaveBeenCalledWith(expect.objectContaining({ name: "Budi", engine: "claude:work" })));
   });
 
   it("the schedule form adds on the picked profile", async () => {
-    render(<SchedulesSkillsView schedules={[]} accounts={["alm"]} />);
+    render(<SchedulesSkillsView schedules={[]} accounts={["personal"]} />);
     fireEvent.change(screen.getByPlaceholderText(/Schedule name/), { target: { value: "triage" } });
     fireEvent.change(screen.getByPlaceholderText(/Prompt to execute/), { target: { value: "check PRs" } });
-    fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "claude:alm" } });
+    fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "claude:personal" } });
     fireEvent.click(screen.getByRole("button", { name: /Add Schedule/ }));
     await waitFor(() =>
-      expect(api.addSchedule).toHaveBeenCalledWith(expect.objectContaining({ name: "triage", engine: "claude:alm" }))
+      expect(api.addSchedule).toHaveBeenCalledWith(expect.objectContaining({ name: "triage", engine: "claude:personal" }))
     );
   });
 
   it("the schedule editor keeps a vanished profile and sends a changed engine", async () => {
     const onSubmit = vi.fn(async () => undefined);
-    render(<ScheduleEditor schedule={schedule} channels={[]} accounts={["alm"]} onSubmit={onSubmit} onClose={vi.fn()} />);
+    render(<ScheduleEditor schedule={schedule} channels={[]} accounts={["personal"]} onSubmit={onSubmit} onClose={vi.fn()} />);
     const engine = screen.getByLabelText("Engine");
     expect((engine as HTMLSelectElement).value).toBe("claude:old");
-    fireEvent.change(engine, { target: { value: "claude:alm" } });
+    fireEvent.change(engine, { target: { value: "claude:personal" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ engine: "claude:alm" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ engine: "claude:personal" }));
   });
 });

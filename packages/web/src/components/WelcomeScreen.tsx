@@ -39,7 +39,9 @@ export function welcomeLaunchers(account: string): Launcher[] {
 }
 
 export function WelcomeScreen({ accounts, onCreate }: Readonly<Props>) {
-  const [account, setAccount] = useState("");
+  const [picked, setPicked] = useState("");
+  // A profile that dropped out of discovery falls back to the default instead of launching a missing CLAUDE_CONFIG_DIR.
+  const account = accounts.includes(picked) ? picked : "";
   const [error, setError] = useState<string | null>(null);
 
   const launch = async (engine: AgentEngine, backend: RuntimeBackend) => {
@@ -66,7 +68,7 @@ export function WelcomeScreen({ accounts, onCreate }: Readonly<Props>) {
           Claude account
           <select
             value={account}
-            onChange={(e) => setAccount(e.target.value)}
+            onChange={(e) => setPicked(e.target.value)}
             className="rounded border border-slate-700 bg-black/40 px-2 py-1 text-slate-100"
           >
             <option value="">default</option>

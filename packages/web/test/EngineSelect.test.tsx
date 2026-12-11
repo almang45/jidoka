@@ -7,7 +7,7 @@ afterEach(cleanup);
 describe("engineLabel", () => {
   it.each([
     ["claude", "Claude (default account)"],
-    ["claude:alm", "Claude (alm)"],
+    ["claude:personal", "Claude (personal)"],
     ["agy", "Antigravity CLI (agy)"],
     ["shell", "Raw Shell"],
   ] as const)("labels %s", (engine, label) => {
@@ -21,17 +21,17 @@ describe("engineLabel", () => {
 
 describe("engineChoices", () => {
   it("lists claude, every profile, then agy; shell only when asked", () => {
-    expect(engineChoices({ accounts: ["alm", "gdn"] }).map((c) => c.value)).toEqual([
+    expect(engineChoices({ accounts: ["personal", "work"] }).map((c) => c.value)).toEqual([
       "claude",
-      "claude:alm",
-      "claude:gdn",
+      "claude:personal",
+      "claude:work",
       "agy",
     ]);
     expect(engineChoices({ accounts: [], shell: true, agy: false }).map((c) => c.value)).toEqual(["claude", "shell"]);
   });
 
   it("keeps a saved engine whose profile is no longer discovered", () => {
-    expect(engineChoices({ accounts: ["alm"] }, "claude:old")[0]).toEqual({
+    expect(engineChoices({ accounts: ["personal"] }, "claude:old")[0]).toEqual({
       value: "claude:old",
       label: "Claude (old)",
     });
@@ -41,15 +41,15 @@ describe("engineChoices", () => {
 describe("EngineSelect", () => {
   it("renders the choices and reports the picked engine", () => {
     const onChange = vi.fn();
-    render(<EngineSelect value="claude" onChange={onChange} accounts={["alm"]} shell ariaLabel="Engine" />);
+    render(<EngineSelect value="claude" onChange={onChange} accounts={["personal"]} shell ariaLabel="Engine" />);
     const select = screen.getByLabelText("Engine");
     expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
       "Claude (default account)",
-      "Claude (alm)",
+      "Claude (personal)",
       "Antigravity CLI (agy)",
       "Raw Shell",
     ]);
-    fireEvent.change(select, { target: { value: "claude:alm" } });
-    expect(onChange).toHaveBeenCalledWith("claude:alm");
+    fireEvent.change(select, { target: { value: "claude:personal" } });
+    expect(onChange).toHaveBeenCalledWith("claude:personal");
   });
 });

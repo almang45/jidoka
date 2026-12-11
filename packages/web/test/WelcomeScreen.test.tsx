@@ -6,9 +6,9 @@ afterEach(cleanup);
 
 describe("welcomeLaunchers", () => {
   it("puts the picked account on both Claude launchers only", () => {
-    expect(welcomeLaunchers("gdn").map((l) => [l.engine, l.backend])).toEqual([
-      ["claude:gdn", "tmux"],
-      ["claude:gdn", "chat"],
+    expect(welcomeLaunchers("work").map((l) => [l.engine, l.backend])).toEqual([
+      ["claude:work", "tmux"],
+      ["claude:work", "chat"],
       ["agy", "tmux"],
       ["shell", "tmux"],
     ]);
@@ -24,14 +24,24 @@ describe("WelcomeScreen", () => {
 
   it("launches with the picked account and explains Tmux vs Chat", async () => {
     const onCreate = vi.fn(async () => undefined);
-    render(<WelcomeScreen accounts={["alm", "gdn"]} onCreate={onCreate} />);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "alm" } });
-    const chat = screen.getByRole("button", { name: "+ Claude Chat (alm)" });
+    render(<WelcomeScreen accounts={["personal", "work"]} onCreate={onCreate} />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "personal" } });
+    const chat = screen.getByRole("button", { name: "+ Claude Chat (personal)" });
     expect(chat.getAttribute("title")).toMatch(/tools that need permission are refused/);
     fireEvent.click(chat);
-    await waitFor(() => expect(onCreate).toHaveBeenCalledWith("claude:alm", "chat"));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith("claude:personal", "chat"));
     fireEvent.click(screen.getByRole("button", { name: "+ Tmux Shell" }));
     await waitFor(() => expect(onCreate).toHaveBeenLastCalledWith("shell", "tmux"));
+  });
+
+  it("falls back to the default when the picked profile is no longer discovered", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    const { rerender } = render(<WelcomeScreen accounts={["personal", "work"]} onCreate={onCreate} />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "work" } });
+    rerender(<WelcomeScreen accounts={["personal"]} onCreate={onCreate} />);
+    expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "+ Claude Tmux" }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith("claude", "tmux"));
   });
 
   it("shows a failed launch instead of dropping it", async () => {
