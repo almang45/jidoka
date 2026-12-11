@@ -1,33 +1,15 @@
 #!/usr/bin/env node
 import net from "node:net";
 import path from "node:path";
-import type { ChildWaitResult, ReportResult, StatusExplanation, Workspace } from "@jidoka/shared";
+import type { StatusExplanation, Workspace } from "@jidoka/shared";
 import { resolveCliSocketPath } from "@jidoka/shared/paths";
 import { runHook } from "./hook.js";
+import { formatTreeLines, runReport, runWait } from "./hierarchyCommands.js";
 
 // Same resolver as the daemon's DataStore, so both agree on JIDOKA_DATA and the XDG rules.
 const SOCKET_PATH = resolveCliSocketPath();
 // Non-waiting commands answer quickly; `ops` refreshes kubectl/gcloud/gh and is the slowest.
 const REQUEST_TIMEOUT_MS = 60_000;
-// Same convention as timeout(1), so scripts can tell "children still running" from real failures.
-const EXIT_WAIT_TIMED_OUT = 124;
-
-/** Parents first, each followed by its subtree, so `list` reads as the agent tree. */
-function treeOrder(list: Workspace[]): Array<{ ws: Workspace; depth: number }> {
-  const ids = new Set(list.map((w) => w.id));
-  const out: Array<{ ws: Workspace; depth: number }> = [];
-  const seen = new Set<string>();
-  const visit = (ws: Workspace, depth: number): void => {
-    if (seen.has(ws.id)) return;
-    seen.add(ws.id);
-    out.push({ ws, depth });
-    for (const child of list.filter((w) => w.parentId === ws.id)) visit(child, depth + 1);
-  };
-  for (const ws of list) if (!ws.parentId || !ids.has(ws.parentId)) visit(ws, 0);
-  // Anything unreachable from a root (a cycle) is still listed rather than hidden.
-  for (const ws of list) visit(ws, 0);
-  return out;
-}
 
 function callSocket(
   cmd: string,
@@ -135,12 +117,7 @@ async function main(): Promise<void> {
       console.log("No active workspaces.");
       return;
     }
-    for (const { ws: w, depth } of treeOrder(list)) {
-      const branch = depth > 0 ? `${"  ".repeat(depth - 1)}└ ` : "";
-      console.log(
-        `${w.id.padEnd(14)} ${w.status.padEnd(9)} ${w.engine.padEnd(12)} ${w.backend.padEnd(6)} ${branch}${w.name} — ${w.activity}`
-      );
-    }
+    for (const line of formatTreeLines(list)) console.log(line);
     return;
   }
 
@@ -259,44 +236,16 @@ async function main(): Promise<void> {
     return;
   }
 
+  const consoleIo = { log: (line: string) => console.log(line), error: (line: string) => console.error(line) };
+
   if (cmd === "report") {
-    const message = argv.slice(1).join(" ").trim();
-    if (!message) throw new Error("Missing <message>");
-    if (!fromWorkspace) throw new Error("jidoka report must run inside a Jidoka workspace (JIDOKA_WORKSPACE is unset)");
-    const res = (await callSocket("report", { message, fromWorkspace })) as ReportResult;
-    console.log(res.queued ? `Queued for ${res.parentId} (parent is mid-turn or was interrupted)` : `Reported to ${res.parentId}`);
+    await runReport(argv.slice(1), fromWorkspace, callSocket, consoleIo);
     return;
   }
 
   if (cmd === "wait") {
-    let children: string | undefined;
-    let timeout: number | undefined;
-    let target: string | undefined;
-    for (let i = 1; i < argv.length; i++) {
-      const a = argv[i];
-      if (a === "--children" && argv[i + 1]) children = argv[++i];
-      else if (a === "--timeout" && argv[i + 1]) timeout = Number(argv[++i]);
-      else if (a.startsWith("-")) throw new Error(`Unknown option: ${a}`);
-      else target = a;
-    }
-    if (children !== "any" && children !== "all") throw new Error("Usage: jidoka wait --children any|all [--timeout SEC] [target]");
-    // Infinity/NaN serialize to null in JSON, which the daemon reads as "no timeout": reject them here.
-    if (timeout !== undefined && !(Number.isFinite(timeout) && timeout > 0)) {
-      throw new Error("Usage: jidoka wait --children any|all [--timeout SEC] [target] (--timeout must be a finite positive number of seconds)");
-    }
-    const res = (await callSocket(
-      "wait",
-      { children, timeout, target, fromWorkspace },
-      { wait: true }
-    )) as ChildWaitResult;
-    if (res.children.length === 0) console.log(`${res.parentId} has no children.`);
-    for (const c of res.children) {
-      console.log(`${c.id.padEnd(14)} ${(c.outcome ?? "pending").padEnd(8)} ${c.status.padEnd(9)} ${c.name}`);
-    }
-    if (res.timedOut) {
-      console.error(`Timed out waiting for ${children} children of ${res.parentId}`);
-      process.exit(EXIT_WAIT_TIMED_OUT);
-    }
+    const code = await runWait(argv.slice(1), fromWorkspace, callSocket, consoleIo);
+    if (code !== 0) process.exit(code);
     return;
   }
 
