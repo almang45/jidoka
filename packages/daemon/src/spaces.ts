@@ -8,7 +8,7 @@ export const MAX_SPACES = 32;
 const MAX_NAME_LENGTH = 40;
 const SPACE_KEYS = new Set(["name", "color", "account"]);
 // Control and bidi-override characters would let a name spoof the sidebar or the CLI listing.
-const UNSAFE_NAME_CHARS = /[\p{Cc}‪-‮⁦-⁩]/u;
+const UNSAFE_NAME_CHARS = /[\p{Cc}\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
 
 export interface SpaceInput {
   name?: string;

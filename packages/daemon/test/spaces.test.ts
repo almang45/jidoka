@@ -66,7 +66,7 @@ afterEach(async () => {
 describe("space validation", () => {
   it("trims names and rejects empty, long or control-character names", () => {
     expect(parseSpaceName("  Work  ")).toBe("Work");
-    for (const bad of ["", "   ", "x".repeat(41), "a\u0007b", "a‮b", 5]) {
+    for (const bad of ["", "   ", "x".repeat(41), "a\u0007b", "a\u202Eb", 5]) {
       expect(() => parseSpaceName(bad)).toThrow(ValidationError);
     }
   });
