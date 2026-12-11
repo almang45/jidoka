@@ -1,4 +1,4 @@
-import type { Checkpoint, RollbackResult, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
+import type { ChangedFile, ChangeStatus, Checkpoint, FileDiff, RollbackResult, Workspace, WorkspaceChanges, WorkspaceRemovalResult } from "@jidoka/shared";
 
 export type SocketCall = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
 
@@ -7,7 +7,7 @@ export interface CliOutput {
   error(line: string): void;
 }
 
-export const GIT_COMMANDS: ReadonlySet<string> = new Set(["checkpoint", "checkpoints", "rollback"]);
+export const GIT_COMMANDS: ReadonlySet<string> = new Set(["checkpoint", "checkpoints", "rollback", "changes", "diff"]);
 
 // The daemon gives one git step up to 120s and a rollback or worktree launch chains several.
 export const GIT_REQUEST_TIMEOUT_MS = 600_000;
@@ -29,7 +29,51 @@ export function formatCheckpoint(cp: Checkpoint): string {
   return `#${String(cp.id).padEnd(4)} ${new Date(cp.createdAt).toISOString()} ${cp.commit.slice(0, 10)} ${cp.label}`;
 }
 
-/** `jidoka checkpoint|checkpoints|rollback ...`; argv[0] is the command name. */
+const STATUS_LETTER: Record<ChangeStatus, string> = {
+  added: "A",
+  modified: "M",
+  deleted: "D",
+  untracked: "?",
+  conflicted: "U",
+  typechange: "T",
+};
+
+function changeCounts(f: ChangedFile): string {
+  if (f.binary) return "binary";
+  if (f.additions === null) return "large";
+  return `+${f.additions} -${f.deletions ?? 0}`;
+}
+
+export function formatChange(f: ChangedFile): string {
+  return `${STATUS_LETTER[f.status]} ${changeCounts(f).padEnd(12)} ${f.path}`;
+}
+
+function printDiff(d: FileDiff, out: CliOutput): void {
+  if (d.binary) out.log(`Binary file ${d.path} changed`);
+  else if (d.diff) out.log(d.diff.replace(/\n$/, ""));
+  else if (d.truncated) out.log(`${d.path}: too large to show`);
+  if (d.truncated && d.diff) out.error(`warning: diff of ${d.path} truncated`);
+}
+
+async function runChanges(argv: readonly string[], call: SocketCall, out: CliOutput): Promise<void> {
+  const target = requireTarget(argv);
+  const changes = (await call("changes", { target })) as WorkspaceChanges;
+  if (!changes.isRepo) {
+    out.log("Not a git repository.");
+    return;
+  }
+  const where = `${changes.branch ?? "detached"}${changes.head ? ` @ ${changes.head}` : " (no commits)"}`;
+  if (argv[0] === "changes") {
+    out.log(changes.files.length === 0 ? `No uncommitted changes on ${where}.` : `${changes.files.length} changed on ${where}:`);
+    for (const f of changes.files) out.log(formatChange(f));
+  } else {
+    const paths = argv.length > 2 ? argv.slice(2) : changes.files.map((f) => f.path);
+    for (const file of paths) printDiff((await call("diff", { target, path: file })) as FileDiff, out);
+  }
+  if (changes.truncated) out.error("warning: more files changed than listed");
+}
+
+/** `jidoka checkpoint|checkpoints|rollback|changes|diff ...`; argv[0] is the command name. */
 export async function runGitCommand(argv: readonly string[], call: SocketCall, out: CliOutput): Promise<void> {
   const cmd = argv[0];
   if (cmd === "checkpoint") {
@@ -55,6 +99,10 @@ export async function runGitCommand(argv: readonly string[], call: SocketCall, o
         `Undo with: jidoka rollback ${target} ${res.preRollback.id}`
     );
     for (const skipped of res.skippedPaths ?? []) out.error(`warning: left untouched: ${skipped}`);
+    return;
+  }
+  if (cmd === "changes" || cmd === "diff") {
+    await runChanges(argv, call, out);
     return;
   }
   throw new Error(`Not a git command: ${cmd}`);

@@ -116,6 +116,16 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }
 
+const MAX_PATH_LENGTH = 4096;
+
+/** A repo-relative path, kept verbatim: file names may start or end with spaces. */
+function parseDiffPath(value: unknown): string {
+  if (typeof value !== "string" || value === "" || value.length > MAX_PATH_LENGTH || value.includes("\0")) {
+    throw new ValidationError("path must be a non-empty repository-relative path");
+  }
+  return value;
+}
+
 function parseOptionalBool(value: unknown, field: string): boolean {
   if (value === undefined || value === null) return false;
   if (typeof value === "boolean") return value;
@@ -334,6 +344,14 @@ export async function startServer(options: {
 
         if (!action && req.method === "DELETE") {
           sendJson(res, 200, await harness.removeWorkspace(id));
+          return;
+        }
+        if (action === "changes" && req.method === "GET") {
+          sendJson(res, 200, await harness.workspaceChanges(id));
+          return;
+        }
+        if (action === "diff" && req.method === "GET") {
+          sendJson(res, 200, await harness.workspaceFileDiff(id, parseDiffPath(url.searchParams.get("path") ?? undefined)));
           return;
         }
         if (action === "checkpoints" && req.method === "GET") {
@@ -1059,6 +1077,10 @@ async function handleSocketCommand(
       return harness.checkpointWorkspace(String(args.target || ""), normalizeLabel(args.label, "manual"));
     case "checkpoints":
       return harness.listWorkspaceCheckpoints(String(args.target || ""));
+    case "changes":
+      return harness.workspaceChanges(String(args.target || ""));
+    case "diff":
+      return harness.workspaceFileDiff(String(args.target || ""), parseDiffPath(args.path));
     case "rollback":
       return harness.rollbackWorkspace(String(args.target || ""), parseCheckpointId(args.checkpoint), {
         force: parseOptionalBool(args.force, "force"),

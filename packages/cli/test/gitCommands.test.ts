@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Checkpoint, RollbackResult, Workspace } from "@jidoka/shared";
+import type { Checkpoint, FileDiff, RollbackResult, Workspace, WorkspaceChanges } from "@jidoka/shared";
 import {
   GIT_COMMANDS,
   GIT_REQUEST_TIMEOUT_MS,
+  formatChange,
   formatCheckpoint,
   reportRemoval,
   reportWorktree,
@@ -27,7 +28,7 @@ function harness(reply: unknown) {
 
 describe("jidoka checkpoint / checkpoints / rollback", () => {
   it("knows exactly its commands", () => {
-    expect([...GIT_COMMANDS].sort((a, b) => a.localeCompare(b))).toEqual(["checkpoint", "checkpoints", "rollback"]);
+    expect([...GIT_COMMANDS].sort((a, b) => a.localeCompare(b))).toEqual(["changes", "checkpoint", "checkpoints", "diff", "rollback"]);
   });
 
   it("checkpoint sends the joined label and prints the new id", async () => {
@@ -108,5 +109,71 @@ describe("worktree reporting", () => {
     reportRemoval({ ok: true }, out);
     reportRemoval({ ok: true, warning: "Kept worktree /r/x" }, out);
     expect(out.error.mock.calls).toEqual([["warning: Kept worktree /r/x"]]);
+  });
+});
+
+describe("jidoka changes / diff", () => {
+  const changes: WorkspaceChanges = {
+    isRepo: true,
+    branch: "main",
+    head: "abc1234",
+    truncated: true,
+    files: [
+      { path: "src/a.ts", status: "modified", additions: 3, deletions: 1, binary: false },
+      { path: "logo.png", status: "untracked", additions: null, deletions: 0, binary: true },
+    ],
+  };
+  const diffs: Record<string, FileDiff> = {
+    "src/a.ts": { path: "src/a.ts", status: "modified", diff: "@@ -1 +1 @@\n-a\n+b\n", binary: false, truncated: true },
+    "logo.png": { path: "logo.png", status: "untracked", diff: "", binary: true, truncated: false },
+    "big.txt": { path: "big.txt", status: "untracked", diff: "", binary: false, truncated: true },
+  };
+  const fake = (reply: WorkspaceChanges) => {
+    const call = vi.fn(async (cmd: string, args: Record<string, unknown>): Promise<unknown> =>
+      cmd === "changes" ? reply : diffs[String(args.path)]
+    );
+    const out = { log: vi.fn((_line: string): void => undefined), error: vi.fn((_line: string): void => undefined) };
+    return { call, out };
+  };
+
+  it("formats status letters and counts", () => {
+    expect(formatChange(changes.files[0])).toBe("M +3 -1        src/a.ts");
+    expect(formatChange(changes.files[1])).toBe("? binary       logo.png");
+    expect(formatChange({ path: "big.txt", status: "untracked", additions: null, deletions: 0, binary: false })).toBe(
+      "? large        big.txt"
+    );
+    expect(formatChange(changes.files[1])).toBe("? binary       logo.png");
+  });
+
+  it("lists changes with the branch and warns when the list is cut", async () => {
+    const { call, out } = fake(changes);
+    await runGitCommand(["changes", "ws-1"], call, out);
+    expect(out.log.mock.calls.map((c) => c[0])).toEqual([
+      "2 changed on main @ abc1234:",
+      "M +3 -1        src/a.ts",
+      "? binary       logo.png",
+    ]);
+    expect(out.error).toHaveBeenCalledWith("warning: more files changed than listed");
+  });
+
+  it("reports a clean tree, an unborn branch and a non-repository", async () => {
+    const clean = fake({ ...changes, branch: null, head: null, files: [], truncated: false });
+    await runGitCommand(["changes", "ws-1"], clean.call, clean.out);
+    expect(clean.out.log).toHaveBeenCalledWith("No uncommitted changes on detached (no commits).");
+    const none = fake({ ...changes, isRepo: false });
+    await runGitCommand(["diff", "ws-1"], none.call, none.out);
+    expect(none.out.log).toHaveBeenCalledWith("Not a git repository.");
+  });
+
+  it("prints every changed file's diff, or only the named ones", async () => {
+    const all = fake({ ...changes, truncated: false });
+    await runGitCommand(["diff", "ws-1"], all.call, all.out);
+    expect(all.out.log.mock.calls.map((c) => c[0])).toEqual(["@@ -1 +1 @@\n-a\n+b", "Binary file logo.png changed"]);
+    expect(all.out.error).toHaveBeenCalledWith("warning: diff of src/a.ts truncated");
+
+    const one = fake({ ...changes, truncated: false });
+    await runGitCommand(["diff", "ws-1", "big.txt"], one.call, one.out);
+    expect(one.call).toHaveBeenCalledWith("diff", { target: "ws-1", path: "big.txt" });
+    expect(one.out.log).toHaveBeenCalledWith("big.txt: too large to show");
   });
 });

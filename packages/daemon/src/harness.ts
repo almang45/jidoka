@@ -7,6 +7,8 @@ import type {
   JidokaSettings,
   ChatMessage,
   Checkpoint,
+  FileDiff,
+  WorkspaceChanges,
   CrewJob,
   CrewMember,
   CrewPersonality,
@@ -48,6 +50,7 @@ import { parseSettingsPatch, resolveDefaultEngine } from "./settings.js";
 import { SpaceService, herdrSpaceName, settingsForSpace } from "./spaces.js";
 import { prepareCliBinDir } from "./cliBin.js";
 import { removeJidokaWorktree } from "./git/worktree.js";
+import { fileDiff, listChanges } from "./git/changes.js";
 import { createCheckpoint, listCheckpoints, restoreCheckpoint } from "./git/checkpoints.js";
 import { autoCheckpoint, jidokaWorktreeRepos, prepareWorktree, releaseWorkspaceGit } from "./git/workspaceGit.js";
 import { TemplateStore } from "./templates.js";
@@ -922,6 +925,15 @@ export class JidokaHarness {
   async checkpointWorkspace(idOrName: string, label: string): Promise<Checkpoint> {
     const ws = this.requireWorkspace(idOrName);
     return createCheckpoint(ws.cwd, ws.id, label);
+  }
+
+  /** Uncommitted changes (staged, unstaged and untracked) in the workspace's repository, against HEAD. */
+  async workspaceChanges(idOrName: string): Promise<WorkspaceChanges> {
+    return listChanges(this.requireWorkspace(idOrName).cwd);
+  }
+
+  async workspaceFileDiff(idOrName: string, file: string): Promise<FileDiff> {
+    return fileDiff(this.requireWorkspace(idOrName).cwd, file);
   }
 
   async listWorkspaceCheckpoints(idOrName: string): Promise<Checkpoint[]> {
