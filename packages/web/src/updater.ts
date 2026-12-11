@@ -61,3 +61,25 @@ export const tauriUpdater: Updater = {
     await relaunch();
   },
 };
+
+// Must match OPEN_SETTINGS_EVENT in src-tauri/src/lib.rs (app menu and tray "Settings…").
+export const OPEN_SETTINGS_EVENT = "nakhoda://open-settings";
+
+/** Runs a user-requested update check through the banner, the same flow as the menu's "Check for Updates…". */
+export async function requestUpdateCheck(): Promise<void> {
+  const { emit } = await import("@tauri-apps/api/event");
+  await emit(UPDATE_CHECK_EVENT);
+}
+
+/** Subscribes to "Settings…" from the native menus; returns the unsubscribe function. */
+export async function onOpenSettings(listener: () => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen(OPEN_SETTINGS_EVENT, () => listener());
+}
+
+/** Desktop app version, or null in the browser. */
+export async function desktopVersion(): Promise<string | null> {
+  if (!isDesktop()) return null;
+  const { getVersion } = await import("@tauri-apps/api/app");
+  return getVersion();
+}

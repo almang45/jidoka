@@ -116,7 +116,7 @@ describe("DataStore", () => {
       crew: [],
       jobs: [{ id: "job-1" }],
       schedules: [],
-      settings: { defaultClaudeAccount: null, workdirs: [] },
+      settings: { defaultClaudeAccount: null, workdirs: [], disabledMods: [] },
     });
   });
 

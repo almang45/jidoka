@@ -16,6 +16,7 @@ import {
   Brain,
   Clock,
   Plus,
+  Settings,
   Terminal,
   Users,
   X,
@@ -49,9 +50,10 @@ import {
 } from "./spaceView";
 import { MemoryView } from "./components/MemoryView";
 import { UpdateBanner } from "./components/UpdateBanner";
-import { isDesktop } from "./updater";
+import { isDesktop, onOpenSettings } from "./updater";
+import { SettingsView } from "./components/SettingsView";
 
-type NavMode = "workspace" | "crew" | "schedules" | "memory";
+type NavMode = "workspace" | "crew" | "schedules" | "memory" | "settings";
 
 function UnauthorizedScreen() {
   return (
@@ -124,6 +126,24 @@ export function App() {
   /** Space new workspaces land in: the one being viewed, if any. */
   const currentSpaceId = spaces.some((s) => s.id === spaceFilter) ? spaceFilter : undefined;
 
+
+  // "Settings…" in the macOS app menu (⌘,) and the tray.
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    onOpenSettings(() => setNav("settings")).then(
+      (stop) => {
+        if (cancelled) stop();
+        else unlisten = stop;
+      },
+      (err: unknown) => console.warn(JSON.stringify({ component: "settings", event: "menu_listen_failed", error: String(err) }))
+    );
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!showNew) return;
@@ -441,6 +461,19 @@ export function App() {
               <Brain className="h-3.5 w-3.5" /> Memory & Search
             </span>
           </button>
+
+          <button
+            onClick={() => setNav("settings")}
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 font-medium ${
+              nav === "settings"
+                ? "bg-indigo-600/20 text-indigo-200"
+                : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Settings className="h-3.5 w-3.5" /> Settings
+            </span>
+          </button>
         </div>
 
         {/* Live Workspaces List (cmux sidebar with status dots & orange notification rings) */}
@@ -508,6 +541,8 @@ export function App() {
               />
             ) : nav === "schedules" ? (
               <SchedulesSkillsView schedules={schedules} accounts={accounts} defaultAccount={defaultAccount} />
+            ) : nav === "settings" ? (
+              <SettingsView ops={ops} onOpsUpdated={setOps} />
             ) : nav === "memory" ? (
               <MemoryView
                 onOpenWorkspace={(id) => {

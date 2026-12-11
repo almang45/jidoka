@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { AgentEngine, NakhodaSettings } from "@nakhoda/shared";
+import { BUILTIN_MODS, type AgentEngine, type BuiltinModId, type NakhodaSettings } from "@nakhoda/shared";
 import { CLAUDE_PROFILE_PATTERN, ValidationError } from "./runtime/engines.js";
 import { errorMessage, logEvent } from "./log.js";
 
@@ -9,7 +9,7 @@ const MAX_WORKDIRS = 50;
 const MAX_PATH_CHARS = 4096;
 
 export function defaultSettings(): NakhodaSettings {
-  return { defaultClaudeAccount: null, workdirs: [] };
+  return { defaultClaudeAccount: null, workdirs: [], disabledMods: [] };
 }
 
 /** An absolute, normalized directory path (a leading ~ means home), or null when the value is unusable. */
@@ -22,6 +22,15 @@ export function normalizeWorkdir(value: unknown): string | null {
   const resolved = path.resolve(expanded);
   // Keep a trailing-slash-free form so the same folder is never listed twice.
   return resolved.length > 1 ? resolved.replace(/\/+$/, "") : resolved;
+}
+
+function isBuiltinMod(value: unknown): value is BuiltinModId {
+  return typeof value === "string" && (BUILTIN_MODS as readonly string[]).includes(value);
+}
+
+/** Kept in BUILTIN_MODS order so the stored list does not depend on the order mods were switched off. */
+function sortedMods(values: BuiltinModId[]): BuiltinModId[] {
+  return BUILTIN_MODS.filter((id) => values.includes(id));
 }
 
 function uniqueWorkdirs(values: string[]): string[] {
@@ -48,10 +57,17 @@ export function normalizeSettings(raw: unknown): NakhodaSettings {
   } else if (workdirs !== undefined) {
     logEvent("warn", "settings", "invalid_workdirs_dropped", { type: typeof workdirs });
   }
+  const disabled = (raw as Record<string, unknown>).disabledMods;
+  if (Array.isArray(disabled)) {
+    // An id from a newer build is dropped, not kept, so the list only holds mods this build can switch.
+    settings.disabledMods = sortedMods(disabled.filter(isBuiltinMod));
+  } else if (disabled !== undefined) {
+    logEvent("warn", "settings", "invalid_disabled_mods_dropped", { type: typeof disabled });
+  }
   return settings;
 }
 
-const SETTINGS_KEYS = new Set(["defaultClaudeAccount", "workdirs"]);
+const SETTINGS_KEYS = new Set(["defaultClaudeAccount", "workdirs", "disabledMods"]);
 
 /**
  * Validates a settings PATCH body. `defaultClaudeAccount` takes a discovered profile name, or
@@ -63,7 +79,17 @@ export function parseSettingsPatch(body: Record<string, unknown>, accounts: stri
   const patch: Partial<NakhodaSettings> = {};
   if ("defaultClaudeAccount" in body) patch.defaultClaudeAccount = parseDefaultAccount(body.defaultClaudeAccount, accounts);
   if ("workdirs" in body) patch.workdirs = parseWorkdirs(body.workdirs);
+  if ("disabledMods" in body) patch.disabledMods = parseDisabledMods(body.disabledMods);
   return patch;
+}
+
+function parseDisabledMods(value: unknown): BuiltinModId[] {
+  if (!Array.isArray(value)) throw new ValidationError("disabledMods must be an array of mod ids");
+  const unknown = value.filter((v) => !isBuiltinMod(v));
+  if (unknown.length > 0) {
+    throw new ValidationError(`Unknown mod: ${unknown.map(String).join(", ")} (known: ${BUILTIN_MODS.join(", ")})`);
+  }
+  return sortedMods(value as BuiltinModId[]);
 }
 
 function parseDefaultAccount(value: unknown, accounts: string[]): string | null {

@@ -343,7 +343,10 @@ export class NakhodaHarness {
 
   private opsSnapshot(): Promise<OpsSnapshot> {
     const state = this.store.getState();
-    return this.ops.snapshot(state.workspaces, { defaultAccount: state.settings.defaultClaudeAccount });
+    return this.ops.snapshot(state.workspaces, {
+      defaultAccount: state.settings.defaultClaudeAccount,
+      disabledMods: state.settings.disabledMods,
+    });
   }
 
   getSettings(): NakhodaSettings {
@@ -361,13 +364,14 @@ export class NakhodaHarness {
     logEvent("info", "settings", "settings_updated", {
       ...(patch.defaultClaudeAccount === undefined ? {} : { defaultClaudeAccount: patch.defaultClaudeAccount }),
       ...(patch.workdirs ? { workdirs: patch.workdirs.length } : {}),
+      ...(patch.disabledMods ? { disabledMods: patch.disabledMods } : {}),
     });
     await this.refreshOps();
     return this.getSettings();
   }
 
   async refreshOps(forceWorktrees = false): Promise<OpsSnapshot> {
-    if (forceWorktrees) {
+    if (forceWorktrees && !this.store.getState().settings.disabledMods.includes("worktrees")) {
       await this.ops.readWorktrees(true, nakhodaWorktreeRepos(this.store.getState().workspaces));
     }
     this.opsCache = await this.opsSnapshot();

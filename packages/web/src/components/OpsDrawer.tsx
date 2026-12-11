@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AgentEngine, OpsSnapshot, RuntimeBackend } from "@nakhoda/shared";
+import type { AgentEngine, BuiltinModId, OpsSnapshot, RuntimeBackend } from "@nakhoda/shared";
 import {
   Bot,
   Briefcase,
@@ -23,23 +23,31 @@ interface Props {
   }) => void;
 }
 
+type DrawerTab = "worktrees" | "jobs" | "bots";
+
+const TAB_MOD: Record<DrawerTab, BuiltinModId> = { worktrees: "worktrees", jobs: "bgJobs", bots: "bots" };
+
 export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) {
-  const [tab, setTab] = useState<"worktrees" | "jobs" | "bots">("worktrees");
+  const [picked, setPicked] = useState<DrawerTab>("worktrees");
+  const off = new Set(ops?.disabledMods ?? []);
+  const tabs = (
+    [
+      ["worktrees", "Worktrees", GitBranch, ops?.worktrees.length ?? 0],
+      ["jobs", "Bg Jobs", Briefcase, ops?.bgJobs.length ?? 0],
+      ["bots", "Bots", Bot, ops?.bots.length ?? 0],
+    ] as const
+  ).filter(([key]) => !off.has(TAB_MOD[key]));
+  // A tab whose mod was switched off falls back to the first one still on.
+  const tab: DrawerTab | undefined = tabs.some(([key]) => key === picked) ? picked : tabs[0]?.[0];
 
   return (
     <aside className="flex h-full w-96 shrink-0 flex-col border-l border-slate-800 bg-[#0d111a] text-xs">
       <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2.5">
         <div className="flex items-center gap-1">
-          {(
-            [
-              ["worktrees", "Worktrees", GitBranch, ops?.worktrees.length ?? 0],
-              ["jobs", "Bg Jobs", Briefcase, ops?.bgJobs.length ?? 0],
-              ["bots", "Bots", Bot, ops?.bots.length ?? 0],
-            ] as const
-          ).map(([key, label, Icon, count]) => (
+          {tabs.map(([key, label, Icon, count]) => (
             <button
               key={key}
-              onClick={() => setTab(key)}
+              onClick={() => setPicked(key)}
               className={`flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 font-medium transition ${
                 tab === key
                   ? "bg-indigo-600/25 text-indigo-200 border border-indigo-500/40"
@@ -70,6 +78,9 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+        {tab === undefined && (
+          <p className="text-slate-500">Every Ops mod is off. Switch them on in Settings → Mods.</p>
+        )}
         {tab === "worktrees" && (
           <>
             {(ops?.worktrees ?? []).length === 0 ? (
@@ -219,7 +230,7 @@ export function OpsDrawer({ ops, onClose, onRefresh, onSpawnWorkspace }: Props) 
 
       {/* Quick link to open skills */}
       <div className="border-t border-slate-800 px-3 py-2 text-[11px] text-slate-500 flex items-center justify-between">
-        <span>Andon bridge: ~/.cache/claude-andon</span>
+        <span>{off.has("andon") ? "Andon bridge off" : "Andon bridge: ~/.cache/claude-andon"}</span>
         <button
           onClick={() => api.refreshOps(true)}
           className="text-indigo-400 hover:text-indigo-300"
