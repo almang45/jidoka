@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   AgentEngine,
   CrewJob,
@@ -29,6 +29,7 @@ import { SchedulesSkillsView } from "./components/SchedulesSkillsView";
 import { OpsDrawer } from "./components/OpsDrawer";
 import { ApprovalPrompt } from "./components/ApprovalPrompt";
 import { maybeOsNotify, requestOsNotifyPermissionOnFirstGesture } from "./osNotify";
+import { childStatusSummary, flattenWorkspaceTree } from "./workspaceTree";
 
 type NavMode = "workspace" | "crew" | "schedules";
 
@@ -61,6 +62,8 @@ function UnauthorizedScreen() {
 export function App() {
   const unauthorized = useAuthState() === "unauthorized";
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  // Sidebar rendering and Alt+Up/Down must walk the same pre-order tree, not the daemon's flat order.
+  const treeRows = useMemo(() => flattenWorkspaceTree(workspaces), [workspaces]);
   const [crew, setCrew] = useState<CrewMember[]>([]);
   const [jobs, setJobs] = useState<CrewJob[]>([]);
   const [schedules, setSchedules] = useState<ScheduledPrompt[]>([]);
@@ -172,10 +175,10 @@ export function App() {
         }
       } else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         e.preventDefault();
-        if (workspaces.length === 0) return;
-        const idx = workspaces.findIndex((w) => w.id === activeId);
+        if (treeRows.length === 0) return;
+        const idx = treeRows.findIndex((r) => r.workspace.id === activeId);
         const delta = e.key === "ArrowUp" ? -1 : 1;
-        const next = workspaces[(idx + delta + workspaces.length) % workspaces.length];
+        const next = treeRows[(idx + delta + treeRows.length) % treeRows.length]?.workspace;
         if (next) {
           setActiveId(next.id);
           setNav("workspace");
@@ -184,7 +187,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [workspaces, activeId]);
+  }, [workspaces, treeRows, activeId]);
 
   const handleSelectWorkspace = (w: Workspace, asSecondary = false) => {
     setNav("workspace");
@@ -350,13 +353,14 @@ export function App() {
               No active workspaces. Click <span className="text-indigo-400">+</span> to spawn one.
             </div>
           ) : (
-            workspaces.map((w) => {
+            treeRows.map(({ workspace: w, depth, children }) => {
               const isSelected = nav === "workspace" && activeWs?.id === w.id;
               const isSecond = nav === "workspace" && splitMode && secondaryWs?.id === w.id;
               return (
                 <div key={w.id}>
                 <button
                   onClick={(e) => handleSelectWorkspace(w, e.shiftKey)}
+                  style={depth > 0 ? { marginLeft: `${Math.min(depth, 4) * 0.75}rem`, width: `calc(100% - ${Math.min(depth, 4) * 0.75}rem)` } : undefined}
                   className={`group flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
                     w.needsAttention || w.status === "blocked"
                       ? "border border-orange-500/60 bg-orange-500/10"
@@ -389,6 +393,14 @@ export function App() {
                       )}
                       <span className="truncate">{w.activity}</span>
                     </div>
+                    {children.length > 0 && (
+                      <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-500">
+                        {children.map((c) => (
+                          <span key={c.id} title={`${c.name}: ${c.status}`} className={`h-1.5 w-1.5 rounded-full ${statusDotClass(c)}`} />
+                        ))}
+                        <span className="ml-0.5 truncate">{childStatusSummary(children)}</span>
+                      </div>
+                    )}
                   </div>
                 </button>
                 {(w.pendingApprovals ?? []).map((ap) => (

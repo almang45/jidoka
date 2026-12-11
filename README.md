@@ -30,6 +30,7 @@ Jidoka is **tmux-only**: tmux is its single terminal runtime and it does not she
   - **Infra Chip**: Live `kubectl` context/namespace + `gcloud` project indicator that flashes **red** on prod (`prod`/`prd`/`production`, excluding `nonprod`/`preprod`), with one-click switcher.
   - **Ops Drawer**: Git `.claude/worktrees` board, Claude background jobs, and bots (`launchd` jobs on macOS, systemd user units on Linux).
 - **Inter-Agent Control Socket & CLI**: Unix domain socket (mode `0600`, see [Data & socket paths](#data--socket-paths)) so every agent can spawn, message, read, and coordinate sibling agents.
+- **Parent/Child Agents**: agents spawned from inside a workspace become its children (nested in the sidebar with a status summary on the parent). Children `report` to their parent, the parent gets a tagged note when a child is blocked/done/errored/exits, `wait --children any|all` blocks daemon-side, and killing a parent kills its subtree.
 
 ## Quick Start
 
@@ -99,6 +100,33 @@ node packages/cli/dist/index.js notify "Build & tests passed"
 node packages/cli/dist/index.js job add "Fix auth bug" "Check token refresh" --crew crew-concierge
 node packages/cli/dist/index.js ops
 ```
+
+### Agent trees
+
+```bash
+jidoka new --name tests --engine claude "Run the test suite"   # inside a workspace: child of it
+jidoka new --parent lead --no-notify --outlive-parent ...       # explicit parent, no auto notes, survives the parent
+jidoka report "Tests pass on main"                              # child -> parent, delivered as "[from tests] ..."
+jidoka wait --children all --timeout 600                        # exit 124 on timeout, summary on stdout
+```
+
+- `jidoka new` inside a workspace (`JIDOKA_WORKSPACE` set) creates a child of it; `--parent <target>` picks one
+  explicitly and `--no-parent` opts out. Trees are capped at `JIDOKA_MAX_TREE_DEPTH` levels (default 4, root
+  included) and `JIDOKA_MAX_CHILDREN` children per parent (default 10).
+- When a child settles in `blocked`, `done` or `error` (debounced 1.5 s, once per transition) or exits (killed or
+  tmux session ended), its parent receives one `[from <child>] status: …` note through the normal send path. Notes
+  to a chat parent that is mid-turn are queued and delivered together when its turn ends. After a parent is
+  interrupted, its notes are held until a new turn is started by other means (e.g. you send it a message) and go
+  out when that turn ends, so a note never restarts what you just stopped. `--no-notify` silences these automatic
+  notes; `jidoka report` is always delivered. A `shell` parent never receives notes (they would run as commands):
+  automatic notes are skipped and `jidoka report` to it fails; `wait --children` still works.
+- `jidoka wait --children any|all [--timeout SEC] [target]` waits on the children that exist when it starts
+  (default target: the calling workspace) until any/all are `done`, `error` or exited. It is a daemon-side waiter
+  woken by status events, removed when the CLI disconnects. It fails if the parent is killed while waiting.
+  `--timeout` must be a finite positive number of seconds.
+- Killing a workspace kills its descendants depth-first; children started with `--outlive-parent` are re-parented
+  to the root (`parentId: null`) and logged as `orphan_reparented`.
+- Child agents get `JIDOKA_PARENT`; Claude agents get a one-paragraph system-prompt note about `report`/`wait`.
 
 ## Configuration
 

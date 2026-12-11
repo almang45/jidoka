@@ -4,6 +4,7 @@ import path from "node:path";
 import type { StatusExplanation, Workspace } from "@jidoka/shared";
 import { resolveCliSocketPath } from "@jidoka/shared/paths";
 import { runHook } from "./hook.js";
+import { formatTreeLines, runReport, runWait } from "./hierarchyCommands.js";
 
 // Same resolver as the daemon's DataStore, so both agree on JIDOKA_DATA and the XDG rules.
 const SOCKET_PATH = resolveCliSocketPath();
@@ -80,7 +81,12 @@ function usage(): void {
 
 Usage:
   jidoka list
-  jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR] [prompt]
+  jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR]
+             [--parent TARGET | --no-parent] [--no-notify] [--outlive-parent] [prompt]
+                            inside a workspace the new agent is its child unless --no-parent
+  jidoka report <message>   send a message to this workspace's parent, tagged [from <name>]
+  jidoka wait --children any|all [--timeout SEC] [target]
+                            block until any/all children are done, errored or exited (exit 124 on timeout)
   jidoka send <target> [--wait] <message>
   jidoka read <target> [--screen] [-n N]
   jidoka explain <target>   why a workspace has its status (hook event or screen rule, and when)
@@ -111,11 +117,7 @@ async function main(): Promise<void> {
       console.log("No active workspaces.");
       return;
     }
-    for (const w of list) {
-      console.log(
-        `${w.id.padEnd(14)} ${w.status.padEnd(9)} ${w.engine.padEnd(12)} ${w.backend.padEnd(6)} ${w.name} — ${w.activity}`
-      );
-    }
+    for (const line of formatTreeLines(list)) console.log(line);
     return;
   }
 
@@ -124,6 +126,10 @@ async function main(): Promise<void> {
     let engine = "claude";
     let backend: string | undefined;
     let cwd = process.cwd();
+    let parent: string | undefined;
+    let noParent = false;
+    let notify = true;
+    let outliveParent = false;
     const rest: string[] = [];
 
     for (let i = 1; i < argv.length; i++) {
@@ -133,12 +139,29 @@ async function main(): Promise<void> {
       else if (a === "--backend" && argv[i + 1]) backend = argv[++i];
       else if (a === "--terminal") backend = "tmux";
       else if (a === "--cwd" && argv[i + 1]) cwd = path.resolve(argv[++i]);
+      else if (a === "--parent" && argv[i + 1]) parent = argv[++i];
+      else if (a === "--no-parent") noParent = true;
+      else if (a === "--no-notify") notify = false;
+      else if (a === "--outlive-parent") outliveParent = true;
       else rest.push(a);
     }
+    if (parent && noParent) throw new Error("--parent and --no-parent are mutually exclusive");
+    // Agents spawning agents build a tree by default; the env var is what marks "inside a workspace".
+    if (!parent && !noParent) parent = fromWorkspace || undefined;
 
     const prompt = rest.join(" ").trim() || undefined;
-    const ws = (await callSocket("new", { name, engine, backend, cwd, prompt })) as Workspace;
-    console.log(`Created ${ws.id} (${ws.name}) [${ws.engine} / ${ws.backend}]`);
+    const ws = (await callSocket("new", {
+      name,
+      engine,
+      backend,
+      cwd,
+      prompt,
+      parent,
+      notify,
+      outliveParent,
+    })) as Workspace;
+    const parentNote = ws.parentId ? ` child of ${ws.parentId}` : "";
+    console.log(`Created ${ws.id} (${ws.name}) [${ws.engine} / ${ws.backend}]${parentNote}`);
     return;
   }
 
@@ -210,6 +233,19 @@ async function main(): Promise<void> {
     for (const ap of info.pendingApprovals) {
       console.log(`pending:  ${ap.toolName}: ${ap.inputSummary} (expires ${new Date(ap.expiresAt).toISOString()})`);
     }
+    return;
+  }
+
+  const consoleIo = { log: (line: string) => console.log(line), error: (line: string) => console.error(line) };
+
+  if (cmd === "report") {
+    await runReport(argv.slice(1), fromWorkspace, callSocket, consoleIo);
+    return;
+  }
+
+  if (cmd === "wait") {
+    const code = await runWait(argv.slice(1), fromWorkspace, callSocket, consoleIo);
+    if (code !== 0) process.exit(code);
     return;
   }
 

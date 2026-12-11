@@ -23,8 +23,10 @@ import {
   ValidationError,
   claudeProfileFromEngine,
   engineCommand,
+  isClaudeEngine,
   sessionEnv,
 } from "./runtime/engines.js";
+import { AgentHierarchy, hierarchyPromptNote } from "./hierarchy.js";
 import { OpsManager } from "./ops/index.js";
 import { errorMessage, logEvent } from "./log.js";
 import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
@@ -64,6 +66,7 @@ export class JidokaHarness {
   readonly chat = new ChatRunner();
   readonly ops = new OpsManager();
   readonly agentStatus: AgentStatusService;
+  readonly hierarchy: AgentHierarchy;
   private scheduler: PromptScheduler;
   private listeners = new Set<EventListener>();
   private opsCache: OpsSnapshot | null = null;
@@ -91,6 +94,19 @@ export class JidokaHarness {
         await this.triggerSchedule(sched.id);
       }
     );
+    this.hierarchy = new AgentHierarchy({
+      workspaces: () => this.store.getState().workspaces,
+      findWorkspace: (ref) => this.findWorkspace(ref),
+      deliver: async (parentId, text, fromName) => {
+        await this.sendMessage(parentId, text, { fromWorkspace: fromName });
+      },
+      touch: (ws) => {
+        ws.updatedAt = Date.now();
+        this.store.scheduleSave();
+        this.emit({ type: "workspace_updated", workspace: ws });
+      },
+    });
+    this.subscribe((event) => this.hierarchy.onEvent(event));
   }
 
   async init(): Promise<void> {
@@ -99,6 +115,7 @@ export class JidokaHarness {
     await this.agentStatus.prepare(this.store.dataDir);
     await killLegacyHerdrViewerSessions(this.tmux, this.store.getState().workspaces);
     this.reconcileAfterRestart();
+    this.hierarchy.baseline();
     await this.syncExternalTerminals();
     this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
     this.scheduler.start();
@@ -176,6 +193,7 @@ export class JidokaHarness {
   stop(): void {
     this.stopped = true;
     this.scheduler.stop();
+    this.hierarchy.stop();
     if (this.opsTimer) clearTimeout(this.opsTimer);
     if (this.statusTimer) clearTimeout(this.statusTimer);
     this.agentStatus.stop();
@@ -285,6 +303,13 @@ export class JidokaHarness {
     if (touched.size > 0) {
       this.store.scheduleSave();
     }
+    this.hierarchy.observeTmuxLiveness(new Set(tmuxByName.keys()));
+  }
+
+  /** Interactive Claude gets the tree note on its command line; chat turns get it in sendMessage. */
+  private agentCommand(ws: Pick<Workspace, "engine" | "parentId">): string[] {
+    const command = engineCommand(ws.engine, { claudeSettingsPath: this.agentStatus.claudeSettingsPath });
+    return isClaudeEngine(ws.engine) ? [...command, "--append-system-prompt", hierarchyPromptNote(ws)] : command;
   }
 
   findWorkspace(idOrName: string): Workspace | undefined {
@@ -303,7 +328,12 @@ export class JidokaHarness {
     prompt?: string;
     crewId?: string;
     jobId?: string;
+    /** Parent workspace id or name; validated against depth and fan-out limits. */
+    parent?: string;
+    notifyParent?: boolean;
+    outliveParent?: boolean;
   }): Promise<Workspace> {
+    const parent = opts.parent ? this.hierarchy.resolveParent(opts.parent) : null;
     const id = `ws-${crypto.randomBytes(4).toString("hex")}`;
     const cwd = opts.cwd || os.homedir();
     const backend: RuntimeBackend =
@@ -323,6 +353,9 @@ export class JidokaHarness {
       needsAttention: false,
       crewId: opts.crewId,
       jobId: opts.jobId,
+      parentId: parent?.id ?? null,
+      ...(parent && opts.notifyParent === false ? { notifyParent: false } : {}),
+      ...(parent && opts.outliveParent ? { outliveParent: true } : {}),
       account: claudeProfileFromEngine(opts.engine) ?? "default",
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -336,6 +369,7 @@ export class JidokaHarness {
         : buildAgentEnv({
             engine: opts.engine,
             workspaceId: id,
+            parentId: ws.parentId,
             socketPath: this.store.socketPath,
             serverUrl: this.serverUrl,
             cliBinDir: this.cliBinDir,
@@ -346,14 +380,25 @@ export class JidokaHarness {
       await this.tmux.createSession({
         sessionName,
         cwd,
-        command: engineCommand(opts.engine, { claudeSettingsPath: this.agentStatus.claudeSettingsPath }),
+        command: this.agentCommand(ws),
         sessionEnv: sessionEnv(agentEnv),
       });
       ws.externalRef = sessionName;
       ws.activity = `tmux · ${opts.engine}`;
     }
 
+    if (parent) {
+      // Re-check after the await: a concurrent create may have used the last child slot or killed the parent.
+      try {
+        this.hierarchy.resolveParent(parent.id);
+      } catch (err) {
+        if (ws.externalRef) await this.tmux.killSession(ws.externalRef);
+        throw err;
+      }
+    }
+
     this.store.getState().workspaces.unshift(ws);
+    if (ws.externalRef) this.hierarchy.markSessionStarted(ws.id);
     this.store.scheduleSave();
     this.emit({ type: "workspace_updated", workspace: ws });
 
@@ -402,7 +447,7 @@ export class JidokaHarness {
     let systemPrompt =
       `You are running inside Jidoka Harness (workspace "${ws.name}", id "${ws.id}"). ` +
       `You can orchestrate other agents with the \`jidoka\` CLI: list, new, send (add --wait to block for the reply), ` +
-      `read, interrupt, kill, notify, crew, job add, ops.`;
+      `read, interrupt, kill, notify, report, wait, crew, job add, ops. ${hierarchyPromptNote(ws)}`;
 
     if (ws.crewId) {
       const member = this.store.getState().crew.find((c) => c.id === ws.crewId);
@@ -536,6 +581,8 @@ export class JidokaHarness {
   async interruptWorkspace(idOrName: string): Promise<void> {
     const ws = this.findWorkspace(idOrName);
     if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
+    // Before interrupting: the interrupt's own status events must not flush queued child notes.
+    this.hierarchy.holdNotesAfterInterrupt(ws.id);
     if (ws.backend === "tmux" && ws.externalRef) {
       await this.tmux.interrupt(ws.externalRef);
     } else {
@@ -558,6 +605,7 @@ export class JidokaHarness {
     const agentEnv = buildAgentEnv({
       engine: ws.engine,
       workspaceId: ws.id,
+      parentId: ws.parentId,
       socketPath: this.store.socketPath,
       serverUrl: this.serverUrl,
       cliBinDir: this.cliBinDir,
@@ -568,7 +616,7 @@ export class JidokaHarness {
     const created = await this.tmux.ensureSession({
       sessionName,
       cwd,
-      command: engineCommand(ws.engine, { claudeSettingsPath: this.agentStatus.claudeSettingsPath }),
+      command: this.agentCommand(ws),
       sessionEnv: sessionEnv(agentEnv),
     });
     if (created || ws.externalRef !== sessionName) {
@@ -576,15 +624,21 @@ export class JidokaHarness {
       ws.externalRef = sessionName;
       ws.activity = `tmux · ${ws.engine}`;
       ws.updatedAt = Date.now();
+      this.hierarchy.markSessionStarted(ws.id);
       this.store.scheduleSave();
       this.emit({ type: "workspace_updated", workspace: ws });
     }
     return { sessionName, created };
   }
 
+  /** Kills ws and its descendants (except --outlive-parent children, which become roots). */
   async removeWorkspace(idOrName: string): Promise<void> {
     const ws = this.findWorkspace(idOrName);
     if (!ws) return;
+    await this.hierarchy.removeTree(ws, (w) => this.removeSingleWorkspace(w));
+  }
+
+  private async removeSingleWorkspace(ws: Workspace): Promise<void> {
     if (ws.backend === "tmux" && ws.externalRef) {
       await this.tmux.killSession(ws.externalRef);
     } else {

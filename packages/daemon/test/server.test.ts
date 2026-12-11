@@ -114,6 +114,34 @@ describe("server error mapping", () => {
     expect(reply).toEqual({ ok: false, error: expect.stringMatching(/engine/) });
   });
 
+  it("control socket creates children, reports, and cleans up a wait when the client disconnects", async () => {
+    const sock = server.harness.store.socketPath;
+    const parent = await socketCommand(sock, { cmd: "new", args: { engine: "claude", backend: "tmux", name: "boss" } });
+    const parentId = (parent.data as { id: string }).id;
+    const child = await socketCommand(sock, {
+      cmd: "new",
+      args: { engine: "shell", name: "kid", parent: "boss", notify: false, outliveParent: true },
+    });
+    expect(child.data).toMatchObject({ parentId, notifyParent: false, outliveParent: true });
+
+    const orphanReport = await socketCommand(sock, { cmd: "report", args: { message: "hi" } });
+    expect(orphanReport.ok).toBe(false);
+    expect(String(orphanReport.error)).toMatch(/JIDOKA_WORKSPACE/);
+    await expect(
+      socketCommand(sock, { cmd: "report", args: { message: "hi", fromWorkspace: "kid" } })
+    ).resolves.toEqual({ ok: true, data: { parentId, queued: false } });
+    const badWait = await socketCommand(sock, { cmd: "wait", args: { children: "some", target: "boss" } });
+    expect(badWait.ok).toBe(false);
+    expect(String(badWait.error)).toMatch(/any, all/);
+
+    const conn = net.createConnection(sock);
+    await new Promise<void>((resolve) => conn.once("connect", resolve));
+    conn.write(`${JSON.stringify({ cmd: "wait", args: { children: "all", fromWorkspace: parentId } })}\n`);
+    await vi.waitFor(() => expect(server.harness.hierarchy.pendingWaiterCount()).toBe(1));
+    conn.destroy();
+    await vi.waitFor(() => expect(server.harness.hierarchy.pendingWaiterCount()).toBe(0));
+  });
+
   it("close() flushes state even with a debounced save pending", async () => {
     server.harness.store.getState().schedules.push({
       id: "sched-at-shutdown",
