@@ -41,6 +41,7 @@ import { errorMessage, logEvent } from "./log.js";
 import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
 import { AgentStatusService, type HookReply } from "./agentStatus/statusService.js";
 import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
+import { SkillManager } from "./ops/skillManager.js";
 import { HerdrClient, HerdrUnavailableError, herdrWorkspaceName, parseHerdrAddress } from "./herdr.js";
 import { parseSettingsPatch, resolveDefaultEngine } from "./settings.js";
 import { prepareCliBinDir } from "./cliBin.js";
@@ -107,6 +108,7 @@ export class JidokaHarness {
   readonly ops = new OpsManager();
   /** Replaceable in tests; only the explicit Herdr import ever runs hc. */
   herdr = new HerdrClient();
+  skills: SkillManager;
   // Addresses being imported: the duplicate check runs before several awaits, so concurrent imports need a reservation.
   private readonly herdrImports = new Set<string>();
   readonly agentStatus: AgentStatusService;
@@ -139,6 +141,7 @@ export class JidokaHarness {
       },
       notify: (title, body, level, workspaceId) => this.notify(title, body, level, workspaceId, true),
     });
+    this.skills = new SkillManager(this.store.dataDir);
     this.templates = new TemplateStore(path.join(this.store.dataDir, "templates"));
     this.memory = new MemoryStore(this.store.memoryDir);
     this.transcripts = new TranscriptStore(path.join(this.store.dataDir, "transcripts"));

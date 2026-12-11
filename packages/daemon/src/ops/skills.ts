@@ -32,8 +32,7 @@ function extractFrontmatter(content: string): { name?: string; description?: str
   return { name, description: desc };
 }
 
-export async function discoverSkills(jidokaDataDir: string): Promise<SkillEntry[]> {
-  const home = os.homedir();
+export async function discoverSkills(jidokaDataDir: string, home: string = os.homedir()): Promise<SkillEntry[]> {
   const roots: SkillRoot[] = [
     { dir: path.join(home, ".config", "skillshare", "skills"), source: "skillshare" },
     { dir: path.join(home, ".agents", "skills"), source: "agents" },

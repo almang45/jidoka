@@ -7,6 +7,7 @@ vi.mock("../src/api", () => ({
     listTemplates: vi.fn(async () => []),
     hireCrew: vi.fn(async () => ({})),
     getSkills: vi.fn(async () => []),
+    getSkillManager: vi.fn(async () => ({ skillshare: false, jidokaSkillsDir: "/data/skills" })),
     getChannels: vi.fn(async () => ({ channels: [], configPath: "/x/channels.json", errors: [] })),
     addSchedule: vi.fn(async () => ({})),
     updateSchedule: vi.fn(async () => ({})),

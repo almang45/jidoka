@@ -14,6 +14,7 @@ import { ChatBusyError } from "./runtime/chatRunner.js";
 import { errorCode, errorMessage, logEvent } from "./log.js";
 import { ValidationError, parseBackend, parseEngine } from "./runtime/engines.js";
 import { discoverSkills } from "./ops/skills.js";
+import { SkillNotFoundError, SkillshareCommandError, SkillshareUnavailableError } from "./ops/skillManager.js";
 import { WaitAbortedError, parseWaitMode, parseWaitTimeout } from "./hierarchy.js";
 import { CheckpointError, normalizeLabel, parseCheckpointId } from "./git/checkpoints.js";
 import { configureGitSshAuthSock } from "./git/sshAuthSock.js";
@@ -584,6 +585,30 @@ export async function startServer(options: {
         return;
       }
 
+      if (pathname === "/api/skills/manager" && req.method === "GET") {
+        sendJson(res, 200, await harness.skills.state());
+        return;
+      }
+
+      if (pathname === "/api/skills/check" && req.method === "POST") {
+        sendJson(res, 200, await harness.skills.check());
+        return;
+      }
+
+      const skillAction = pathname.match(/^\/api\/skills\/(install|update|sync|remove)$/);
+      if (skillAction && req.method === "POST") {
+        const body = await readBody(req);
+        const skills = harness.skills;
+        const handlers = {
+          install: () => skills.install(body.source),
+          update: () => skills.update(body.name),
+          sync: () => skills.sync(),
+          remove: () => skills.remove(body.name),
+        };
+        sendJson(res, 200, await handlers[skillAction[1] as keyof typeof handlers]());
+        return;
+      }
+
       const knowledge = await handleKnowledgeRoute(
         harness,
         req.method ?? "GET",
@@ -668,6 +693,18 @@ export async function startServer(options: {
     } catch (err) {
       if (err instanceof ScheduleBusyError) {
         sendJson(res, 409, { error: err.message, code: "schedule_busy" });
+        return;
+      }
+      if (err instanceof SkillshareUnavailableError) {
+        sendJson(res, 503, { error: err.message, code: "skillshare_unavailable" });
+        return;
+      }
+      if (err instanceof SkillshareCommandError) {
+        sendJson(res, 422, { error: err.message, code: "skillshare_failed" });
+        return;
+      }
+      if (err instanceof SkillNotFoundError) {
+        sendJson(res, 404, { error: err.message });
         return;
       }
       if (err instanceof HerdrUnavailableError) {

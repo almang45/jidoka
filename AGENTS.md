@@ -15,7 +15,7 @@ This file documents the architecture, build commands, conventions, and inter-age
 
 Supported platforms: **macOS and Linux only** (Windows is permanently out of scope). Requires **tmux >= 3.2**.
 
-Jidoka is **tmux-only**. It never shells out to the Hermes Agent binary, and runs Herdr's `hc` only for the explicit **Import from Herdr** action (`packages/daemon/src/herdr.ts`: `hc ls --json` to list live terminals, then a normal tmux workspace whose command is `<abs hc> attach <address>`, with the address validated against `^[A-Za-z0-9_-]{1,32}$`; the Herdr terminal itself is never modified); features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces are removed and logged once as a `warn` event listing ids/names, and on every start any leftover `jdh-*` herdr viewer session on the `jidoka` tmux socket is killed best-effort (logged, never fatal).
+Jidoka is **tmux-only**. It never shells out to the Hermes Agent binary, and runs Herdr's `hc` only for the explicit **Import from Herdr** action (`packages/daemon/src/herdr.ts`: `hc ls --json` to list live terminals, then a normal tmux workspace whose command is `<abs hc> attach <address>`, with the address validated against `^[A-Za-z0-9_-]{1,32}$`; the Herdr terminal itself is never modified). The `skillshare` CLI runs only from the Skills panel's explicit actions (`ops/skillManager.ts`: always `-g --json`, stdin closed, one process at a time, sources rejected when they start with `-`, names restricted to folder names because skillshare expands globs); features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces are removed and logged once as a `warn` event listing ids/names, and on every start any leftover `jdh-*` herdr viewer session on the `jidoka` tmux socket is killed best-effort (logged, never fatal).
 
 ## Repository Structure
 
@@ -30,7 +30,7 @@ jidoka/
 │   │   └── src/
 │   │       ├── runtime/         # engines.ts, tmux.ts, tmuxControl.ts + controlProtocol.ts, chatRunner.ts
 │   │       ├── agentStatus/     # Claude hooks (settings file, payload validation, status mapping), screen rules, approvals
-│   │       ├── ops/             # index.ts (Account Guard, Infra, Andon, Worktrees, BgJobs), bots.ts (launchd/systemd), skills.ts
+│   │       ├── ops/             # index.ts (Account Guard, Infra, Andon, Worktrees, BgJobs), bots.ts (launchd/systemd), skills.ts (discovery), skillManager.ts (skillshare CLI actions)
 │   │       ├── git/             # gitExec.ts (execFile wrapper), worktree.ts (.jidoka/worktrees), checkpoints.ts (refs/jidoka/checkpoints, rollback), workspaceGit.ts, repoLock.ts (per-repo mutex), sshAuthSock.ts (JIDOKA_SSH_AUTH_SOCK)
 │   │       ├── harness.ts       # Core state machine & event emitter
 │   │       ├── scheduler.ts     # 5-field cron prompt scheduler

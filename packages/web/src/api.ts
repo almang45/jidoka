@@ -15,7 +15,10 @@ import type {
   RuntimeBackend,
   ScheduleNotifyOn,
   ScheduledPrompt,
+  SkillActionResult,
   SkillEntry,
+  SkillManagerState,
+  SkillUpdateStatus,
   StatusExplanation,
   TranscriptSearchHit,
   Workspace,
@@ -251,6 +254,22 @@ export const api = {
     }),
 
   getSkills: () => req<SkillEntry[]>("/api/skills"),
+
+  getSkillManager: () => req<SkillManagerState>("/api/skills/manager"),
+
+  checkSkillUpdates: () => req<SkillUpdateStatus[]>("/api/skills/check", { method: "POST" }),
+
+  installSkill: (source: string) =>
+    req<SkillActionResult>("/api/skills/install", { method: "POST", body: JSON.stringify({ source }) }),
+
+  /** Omit name to update every skill skillshare can update. */
+  updateSkills: (name?: string) =>
+    req<SkillActionResult>("/api/skills/update", { method: "POST", body: JSON.stringify(name ? { name } : {}) }),
+
+  syncSkills: () => req<SkillActionResult>("/api/skills/sync", { method: "POST" }),
+
+  removeSkill: (name: string) =>
+    req<SkillActionResult>("/api/skills/remove", { method: "POST", body: JSON.stringify({ name }) }),
 
   getSettings: () => req<JidokaSettings>("/api/settings"),
 
