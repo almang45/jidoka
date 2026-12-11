@@ -157,11 +157,12 @@ describe("listChanges / fileDiff", { timeout: 30_000 }, () => {
     expect(await fileDiff(repo, "huge.txt")).toMatchObject({ binary: false, truncated: true, diff: "" });
   });
 
-  it("does not block on an untracked FIFO", async () => {
+  it("never serves a FIFO: git does not list one as a change", async () => {
     await write("seed.txt", "s\n");
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "init");
     execFileSync("mkfifo", [path.join(repo, "pipe")]);
-    expect(await fileDiff(repo, "pipe")).toMatchObject({ binary: true, diff: "" });
+    expect((await listChanges(repo)).files).toEqual([]);
+    await expect(fileDiff(repo, "pipe")).rejects.toBeInstanceOf(NotFoundError);
   });
 });
