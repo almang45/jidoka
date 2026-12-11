@@ -57,7 +57,7 @@ describe("applyPaneTitles", () => {
 
   it("keeps a raw shell's own name but titles a Herdr import", () => {
     const shell = ws("s", { engine: "shell" });
-    const herdr = ws("h", { engine: "shell", herdr: { address: "t2t" } as Workspace["herdr"] });
+    const herdr = ws("h", { engine: "shell", herdr: { address: "t2t" } });
     const changed = applyPaneTitles(
       [shell, herdr],
       [
