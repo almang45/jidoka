@@ -7,13 +7,10 @@ import type { ChatTurnCallbacks } from "../src/runtime/chatRunner.js";
 import type { PersistedState } from "../src/store.js";
 import type { MockChatRunner } from "./runtimeMocks.js";
 
-// External runtimes are replaced wholesale: no tmux, herdr, hc or agent CLI is ever spawned.
+// External runtimes are replaced wholesale: no tmux or agent CLI is ever spawned.
 vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/runtime/tmux.js")>()),
   TmuxBackend: (await import("./runtimeMocks.js")).MockTmuxBackend,
-}));
-vi.mock("../src/runtime/herdr.js", async () => ({
-  HerdrBackend: (await import("./runtimeMocks.js")).MockHerdrBackend,
 }));
 vi.mock("../src/runtime/chatRunner.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/runtime/chatRunner.js")>()),
@@ -23,7 +20,7 @@ vi.mock("../src/ops/index.js", async () => ({
   OpsManager: (await import("./runtimeMocks.js")).MockOpsManager,
 }));
 
-const { JidokaHarness, herdrViewerSessionName } = await import("../src/harness.js");
+const { JidokaHarness } = await import("../src/harness.js");
 const { CronValidationError } = await import("../src/scheduler.js");
 const { ChatBusyError } = await import("../src/runtime/chatRunner.js");
 const { ValidationError } = await import("../src/runtime/engines.js");
@@ -140,30 +137,19 @@ describe("JidokaHarness", () => {
   });
 
   describe("external terminal sync", () => {
-    it("marks ended tmux sessions idle and imports live herdr terminals", async () => {
+    it("marks ended tmux sessions idle", async () => {
       const ws = await harness.createWorkspace({ engine: "shell", name: "term" });
       ws.status = "working";
       await harness.store.flush();
-      vi.mocked(harness.herdr.isAvailable).mockResolvedValue(true);
-      vi.mocked(harness.herdr.listTerminals).mockResolvedValue([
-        { address: "a1", name: "agent", program: "claude", cwd: dir, status: "blocked" },
-        { address: "", name: "skip", program: "x", cwd: dir, status: "idle" },
-      ] as never);
 
       await harness.init();
 
       expect(harness.findWorkspace(ws.id)).toMatchObject({ status: "idle", activity: "Session ended" });
-      expect(harness.findWorkspace("hc-a1")).toMatchObject({
-        backend: "herdr",
-        engine: "claude",
-        status: "blocked",
-        needsAttention: true,
-      });
-      expect(harness.store.getState().workspaces).toHaveLength(2);
+      expect(harness.store.getState().workspaces).toHaveLength(1);
       await expect(harness.getSnapshot()).resolves.toMatchObject({ type: "snapshot", ops: { stub: true } });
     });
 
-    it("tracks tmux activity, idles quiet tmux turns and follows herdr status", async () => {
+    it("tracks tmux activity, and idles quiet tmux turns", async () => {
       const ws = await harness.createWorkspace({ engine: "shell", name: "term" });
       await harness.sendMessage(ws.id, "make");
       await harness.store.flush();
@@ -171,42 +157,16 @@ describe("JidokaHarness", () => {
       vi.mocked(harness.tmux.listSessions).mockResolvedValue([
         { name: ref, currentCommand: "make", activity: Date.now() },
       ] as never);
-      vi.mocked(harness.herdr.isAvailable).mockResolvedValue(true);
-      vi.mocked(harness.herdr.listTerminals).mockResolvedValue([
-        { address: "a1", name: "agy", program: "agy", cwd: dir, status: "working" },
-      ] as never);
       await harness.init();
       expect(harness.findWorkspace(ws.id)).toMatchObject({ activity: "tmux · make", status: "working" });
-      expect(harness.findWorkspace("hc-a1")).toMatchObject({ engine: "agy", status: "working" });
 
       // 30s of quiet output means the sent tmux turn is done.
       vi.mocked(harness.tmux.listSessions).mockResolvedValue([
         { name: ref, currentCommand: "make", activity: Date.now() - 31_000 },
       ] as never);
-      vi.mocked(harness.herdr.listTerminals).mockResolvedValue([
-        { address: "a1", name: "agy", program: "agy", cwd: dir, status: "done" },
-      ] as never);
       await vi.advanceTimersByTimeAsync(15_000);
       expect(harness.findWorkspace(ws.id)?.status).toBe("idle");
-      expect(harness.findWorkspace("hc-a1")?.status).toBe("done");
       expect(eventsOf("ops_updated").length).toBeGreaterThan(0);
-    });
-
-    it("keeps vanished herdr terminals but stops showing them as live", async () => {
-      vi.mocked(harness.herdr.isAvailable).mockResolvedValue(true);
-      vi.mocked(harness.herdr.listTerminals).mockResolvedValue([
-        { address: "a1", name: "x", program: "hermes", cwd: dir, status: "blocked" },
-      ] as never);
-      await harness.init();
-      expect(harness.findWorkspace("hc-a1")).toMatchObject({ engine: "hermes", needsAttention: true });
-
-      vi.mocked(harness.herdr.listTerminals).mockResolvedValue([]);
-      await vi.advanceTimersByTimeAsync(15_000);
-      expect(harness.findWorkspace("hc-a1")).toMatchObject({
-        status: "idle",
-        activity: "Terminal ended",
-        needsAttention: false,
-      });
     });
 
     it("logs and survives a failing ops poll", async () => {
@@ -217,7 +177,20 @@ describe("JidokaHarness", () => {
       expect(String(errSpy.mock.calls[0][0])).toContain('"event":"ops_poll_failed"');
       // The poll reschedules itself after a failure.
       await vi.advanceTimersByTimeAsync(15_000);
-      expect(harness.tmux.listSessions).toHaveBeenCalledTimes(3);
+      // init: legacy viewer sweep + sync; then the failed poll and its retry.
+      expect(harness.tmux.listSessions).toHaveBeenCalledTimes(4);
+    });
+
+    it("kills leftover herdr viewer sessions at startup", async () => {
+      const ws = await harness.createWorkspace({ engine: "shell", name: "term" });
+      vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      vi.mocked(harness.tmux.listSessions).mockResolvedValue([
+        { name: "jdh-hc-a1", currentCommand: "hc", activity: 0 },
+        { name: ws.externalRef!, currentCommand: "", activity: 0 },
+      ] as never);
+      await harness.init();
+      expect(harness.tmux.killSession).toHaveBeenCalledTimes(1);
+      expect(harness.tmux.killSession).toHaveBeenCalledWith("jdh-hc-a1");
     });
   });
 
@@ -245,15 +218,6 @@ describe("JidokaHarness", () => {
       expect(Object.keys(opts.sessionEnv ?? {}).every((k) => /^(PATH|JIDOKA_|CLAUDE_CONFIG_DIR)/.test(k))).toBe(true);
     });
 
-    it("spawns a herdr terminal with the full agent env", async () => {
-      const ws = await harness.createWorkspace({ engine: "claude:work", backend: "herdr", name: "h" });
-      expect(ws).toMatchObject({ externalRef: "hc-addr-1", activity: "herdr · hc-addr-1" });
-      const opts = vi.mocked(harness.herdr.spawn).mock.calls[0][0];
-      expect(opts).toMatchObject({ name: "h", cwd: os.homedir() });
-      expect(opts.env).toMatchObject({ JIDOKA_WORKSPACE: ws.id, CLAUDE_CONFIG_DIR: expect.stringContaining(".claude-work") });
-      expect(opts.sessionEnv).toMatchObject({ JIDOKA_WORKSPACE: ws.id });
-    });
-
     it("propagates backend failures without registering the workspace", async () => {
       vi.mocked(harness.tmux.createSession).mockRejectedValue(new Error("no tmux"));
       await expect(harness.createWorkspace({ engine: "shell" })).rejects.toThrow("no tmux");
@@ -275,7 +239,6 @@ describe("JidokaHarness", () => {
 
     it.each([
       ["tmux", "shell", "sendText", "Sent to tmux"],
-      ["herdr", "agy", "send", "Sent to herdr"],
     ] as const)("sendMessage via %s marks the workspace working", async (backend, engine, method, activity) => {
       const ws = await harness.createWorkspace({ engine, backend });
       const result = await harness.sendMessage(ws.name, "do it", { fromWorkspace: "boss" });
@@ -283,8 +246,7 @@ describe("JidokaHarness", () => {
       expect(result.workspace).toBe(ws);
       expect(ws).toMatchObject({ status: "working", activity, unread: 0 });
       expect(ws.messages.at(-1)).toMatchObject({ role: "user", content: "[from boss] do it", fromWorkspace: "boss" });
-      const target = backend === "tmux" ? harness.tmux : harness.herdr;
-      expect((target as unknown as Record<string, unknown>)[method]).toHaveBeenCalled();
+      expect((harness.tmux as unknown as Record<string, unknown>)[method]).toHaveBeenCalled();
       expect(chat().runTurn).not.toHaveBeenCalled();
     });
 
@@ -362,7 +324,6 @@ describe("JidokaHarness", () => {
 
     it.each([
       ["tmux", "shell"],
-      ["herdr", "agy"],
       ["chat", "claude"],
     ] as const)("interruptWorkspace on %s returns it to idle", async (backend, engine) => {
       const ws = await harness.createWorkspace({ engine, backend });
@@ -372,7 +333,6 @@ describe("JidokaHarness", () => {
       await harness.interruptWorkspace(ws.id);
       expect(ws).toMatchObject({ status: "idle", activity: "Interrupted" });
       if (backend === "tmux") expect(harness.tmux.interrupt).toHaveBeenCalledWith(ws.externalRef);
-      if (backend === "herdr") expect(harness.herdr.interrupt).toHaveBeenCalledWith(ws.externalRef);
       if (backend === "chat") expect(harness.chat.interrupt).toHaveBeenCalledWith(ws.id);
     });
 
@@ -392,18 +352,6 @@ describe("JidokaHarness", () => {
       if (backend === "chat") expect(harness.chat.interrupt).toHaveBeenCalledWith(ws.id);
     });
 
-    it.each([
-      [true, 1],
-      [false, 0],
-    ])("removeWorkspace on herdr kills the terminal and its viewer session (viewer exists: %s)", async (exists, kills) => {
-      const ws = await harness.createWorkspace({ engine: "agy", backend: "herdr" });
-      vi.mocked(harness.tmux.hasSession).mockResolvedValue(exists);
-      await harness.removeWorkspace(ws.id);
-      expect(harness.herdr.kill).toHaveBeenCalledWith("hc-addr-1");
-      expect(harness.tmux.killSession).toHaveBeenCalledTimes(kills);
-      if (kills) expect(harness.tmux.killSession).toHaveBeenCalledWith(herdrViewerSessionName("hc-addr-1"));
-    });
-
     it("removeWorkspace ignores unknown workspaces", async () => {
       await expect(harness.removeWorkspace("nope")).resolves.toBeUndefined();
       expect(eventsOf("workspace_removed")).toEqual([]);
@@ -411,7 +359,6 @@ describe("JidokaHarness", () => {
 
     it("readWorkspace returns screens for terminals and recent messages otherwise", async () => {
       const t = await harness.createWorkspace({ engine: "shell" });
-      const h = await harness.createWorkspace({ engine: "agy", backend: "herdr" });
       const c = await harness.createWorkspace({ engine: "claude" });
       for (let i = 0; i < 3; i++) {
         await harness.sendMessage(c.id, `m${i}`);
@@ -419,7 +366,6 @@ describe("JidokaHarness", () => {
       }
 
       await expect(harness.readWorkspace(t.id, { screen: true })).resolves.toEqual({ screen: "tmux screen" });
-      await expect(harness.readWorkspace(h.id, { screen: true })).resolves.toEqual({ screen: "herdr screen" });
       const read = await harness.readWorkspace(c.id, { screen: true, lastN: 2 });
       expect(read.messages?.map((m) => m.content)).toEqual(["m1", "m2"]);
       await expect(harness.readWorkspace("nope")).rejects.toThrow("Workspace not found");
@@ -488,23 +434,6 @@ describe("JidokaHarness", () => {
       expect(ws.externalRef).toBe(sessionName);
     });
 
-    it("wraps a herdr terminal in an hc attach viewer session", async () => {
-      const ws = await harness.createWorkspace({ engine: "agy", backend: "herdr" });
-      vi.mocked(harness.tmux.ensureSession).mockResolvedValue(true);
-      await expect(harness.ensureTerminalSession(ws)).resolves.toEqual({
-        sessionName: herdrViewerSessionName("hc-addr-1"),
-        created: true,
-      });
-      expect(vi.mocked(harness.tmux.ensureSession).mock.calls[0][0].command).toEqual(["/usr/bin/hc", "attach", "hc-addr-1"]);
-    });
-
-    it("explains why a herdr terminal cannot be attached", async () => {
-      const ws = await harness.createWorkspace({ engine: "agy", backend: "herdr" });
-      vi.mocked(harness.herdr.bin).mockResolvedValue(null);
-      await expect(harness.ensureTerminalSession(ws)).rejects.toThrow("herdr-core (hc) is not installed");
-      delete ws.externalRef;
-      await expect(harness.ensureTerminalSession(ws)).rejects.toThrow(/no terminal address/);
-    });
   });
 
   describe("crew jobs", () => {

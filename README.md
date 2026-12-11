@@ -6,23 +6,24 @@
 
 <p align="center">
   <strong>Unified AI Agent Factory Harness</strong> — automation with a human touch.<br/>
-  Combining <strong>Claude CLI</strong>, <strong>Antigravity CLI</strong>, <strong>Hermes Agent</strong>, <strong>Herdr Core (<code>hc</code>)</strong>, <strong>Tmux</strong>, and <strong>Cmux</strong> in one daemon, Web/PWA UI, and inter-agent CLI.
+  Running <strong>Claude CLI</strong> and <strong>Antigravity CLI</strong> on <strong>Tmux</strong> with a <strong>Cmux</strong>-style UI, in one daemon, Web/PWA UI, and inter-agent CLI.
 </p>
 
 ---
 
 Inspired by [`havban/awak`](https://github.com/havban/awak) and the Japanese lean manufacturing principle of *Jidoka* (stopping the line and lighting the andon when human judgment is needed).
 
+Jidoka is **tmux-only**: tmux is its single terminal runtime and it does not shell out to the Herdr (`hc`) or Hermes Agent binaries. Features inspired by those tools (terminal discovery, persistent agent memory, scheduled prompts, skills) are implemented natively on top of tmux, with more landing in follow-up releases. When upgrading, saved herdr workspaces are removed on first start and their leftover viewer sessions on the `jidoka` tmux socket are killed; both are logged as warnings.
+
 ## Features
 
-- **Multi-Engine Agent Launcher**: Run **Claude CLI** (including auto-discovered multi-account `~/.claude-*` profiles), **Antigravity CLI (`agy`)**, **Hermes Agent (`hermes`)**, or raw shells. Strips `ANTHROPIC_API_KEY` by default so Claude stays on your plan unless `JIDOKA_USE_API_KEY=1`.
+- **Multi-Engine Agent Launcher**: Run **Claude CLI** (including auto-discovered multi-account `~/.claude-*` profiles), **Antigravity CLI (`agy`)**, or raw shells. Strips `ANTHROPIC_API_KEY` by default so Claude stays on your plan unless `JIDOKA_USE_API_KEY=1`.
 - **Multi-Backend Multiplexer**:
   - **Tmux** (`tmux -L jidoka`) persistent sessions & horizontal/vertical splits, streamed to `xterm.js` through a tmux control-mode client (`tmux -C`). Sessions survive page reloads and daemon restarts.
-  - **Herdr Core (`hc`)** live terminal discovery & attachment (`hc attach` runs inside a jidoka tmux session).
   - **Structured Chat Stream** (`claude -p --output-format stream-json --verbose` with `--resume`, tool call accordions, token & cost tracking).
 - **Cmux-Style Workspace UI**: Vertical sidebar with live status dots (`working`, `blocked`, `done`, `idle`, `error`), orange notification rings, unread counters, side-by-side Split View, and keyboard shortcuts (`Alt+U` jump to urgent, `Alt+↑/↓` navigate).
 - **Crew Mode & Kanban Board**: Hire specialized AI crew members with persistent Markdown memory, dispatch sub-agent jobs, and Approve or Send Back with feedback.
-- **Hermes-Style Cron & Skills**: 5-field cron scheduled prompts plus unified discovery of installed skills (`~/.config/skillshare/skills`, `~/.agents/skills`, `~/.gemini/config/skills`).
+- **Scheduled Prompts & Skills**: 5-field cron scheduled prompts plus unified discovery of installed skills (`~/.config/skillshare/skills`, `~/.agents/skills`, `~/.gemini/config/skills`).
 - **Built-In Factory Floor Ops**:
   - **Andon Bridge**: Atomically mirrors live agent status to `~/.cache/claude-andon/sessions/jidoka-*.json` and drives the top-bar lamp.
   - **Account Guard**: Tracks 5h / 7d usage limits across auto-discovered `~/.claude-*` profiles via `session-migrate` state files.

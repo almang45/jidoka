@@ -78,7 +78,7 @@ function usage(): void {
 
 Usage:
   jidoka list
-  jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|hermes|shell] [--backend tmux|herdr|chat] [--cwd DIR] [prompt]
+  jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR] [prompt]
   jidoka send <target> [--wait] <message>
   jidoka read <target> [--screen] [-n N]
   jidoka interrupt <target>

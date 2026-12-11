@@ -2,7 +2,7 @@
   "name": "jidoka",
   "version": "0.1.0",
   "private": true,
-  "description": "Unified AI Agent Harness combining Hermes Agent, Herdr, Claude CLI, Antigravity CLI, Tmux, and Cmux — inspired by havban/awak",
+  "description": "Unified tmux-only AI Agent Harness for Claude CLI and Antigravity CLI with a Cmux-style UI — inspired by havban/awak",
   "keywords": [
     "ai-agents",
     "agent-harness",

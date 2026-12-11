@@ -118,6 +118,34 @@ describe("DataStore", () => {
     });
   });
 
+  it("migrates legacy herdr state once and persists the result", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    await fs.writeFile(
+      path.join(dir, "state.json"),
+      JSON.stringify({
+        workspaces: [
+          { id: "hc-a1", name: "t", engine: "claude", backend: "herdr", messages: [] },
+          { id: "w1", name: "k", engine: "shell", backend: "tmux", messages: [] },
+        ],
+        crew: [],
+        jobs: [],
+        schedules: [],
+      }),
+      "utf8"
+    );
+    const store = new DataStore(dir);
+    await store.init();
+
+    const persisted = await readState();
+    expect(persisted.workspaces.map((w) => w.id)).toEqual(["w1"]);
+    expect(JSON.stringify(persisted)).not.toContain("herdr");
+    const warnings = stderr.mock.calls.length;
+    expect(warnings).toBe(1);
+
+    await new DataStore(dir).init();
+    expect(stderr.mock.calls.length).toBe(warnings);
+  });
+
   it("flushes atomically via a temp file and leaves no temp behind", async () => {
     const store = new DataStore(dir);
     await store.init();

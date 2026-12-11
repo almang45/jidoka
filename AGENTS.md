@@ -8,13 +8,14 @@ This file documents the architecture, build commands, conventions, and inter-age
 
 - **Claude CLI** (`claude` and multi-profile `claude:<profile>` via `CLAUDE_CONFIG_DIR`)
 - **Antigravity CLI** (`agy`)
-- **Hermes Agent** (`hermes` + cron scheduled prompts + persistent memory + skills index)
-- **Herdr Core (`hc`)** (live terminal discovery & attachment)
-- **Tmux** (`tmux -L jidoka` persistent sessions & split panes)
+- **Tmux** (`tmux -L jidoka` persistent sessions & split panes) — the only terminal runtime
+- **Native orchestration** (cron scheduled prompts, persistent crew memory, skills index)
 - **Cmux-style UI** (vertical status sidebar, orange notification rings, side-by-side split view, interactive `xterm.js` streamed from tmux control mode over WebSocket)
 - **Ops Telemetry** (Account Guard 5h/7d usage, Infra Chip for `kubectl`/`gcloud` with prod guard, Andon Bridge to `~/.cache/claude-andon/sessions/`, Worktree Board, Background Jobs, Bots via launchd on macOS / systemd user units on Linux)
 
 Supported platforms: **macOS and Linux only** (Windows is permanently out of scope). Requires **tmux >= 3.2**.
+
+Jidoka is **tmux-only**. It never shells out to the Herdr (`hc`) or Hermes Agent binaries; features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces are removed and logged once as a `warn` event listing ids/names, and on every start any leftover `jdh-*` herdr viewer session on the `jidoka` tmux socket is killed best-effort (logged, never fatal).
 
 ## Repository Structure
 
@@ -27,11 +28,12 @@ jidoka/
 │   ├── shared/                  # @jidoka/shared — TypeScript protocol & domain types
 │   ├── daemon/                  # @jidoka/daemon — HTTP/WS server, Unix control socket, runtimes, ops, crew, scheduler
 │   │   └── src/
-│   │       ├── runtime/         # engines.ts, tmux.ts, tmuxControl.ts + controlProtocol.ts, herdr.ts, chatRunner.ts
+│   │       ├── runtime/         # engines.ts, tmux.ts, tmuxControl.ts + controlProtocol.ts, chatRunner.ts
 │   │       ├── ops/             # index.ts (Account Guard, Infra, Andon, Worktrees, BgJobs), bots.ts (launchd/systemd), skills.ts
 │   │       ├── harness.ts       # Core state machine & event emitter
 │   │       ├── scheduler.ts     # 5-field cron prompt scheduler
 │   │       ├── server.ts        # REST API, static web app, /ws/events, /ws/terminal/:id, Unix socket
+│   │       ├── stateMigration.ts # One-shot removal of legacy herdr state + viewer sessions
 │   │       └── store.ts         # Persistent JSON state & memory files (data dir, see README)
 │   ├── cli/                     # @jidoka/cli — `jidoka` CLI client talking over the Unix control socket
 │   └── web/                     # @jidoka/web — React 19 + Vite + Tailwind v4 + xterm.js PWA

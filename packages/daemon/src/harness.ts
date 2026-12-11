@@ -16,8 +16,7 @@ import type {
   Workspace,
 } from "@jidoka/shared";
 import { DataStore } from "./store.js";
-import { TmuxBackend, sanitizeSessionName } from "./runtime/tmux.js";
-import { HerdrBackend } from "./runtime/herdr.js";
+import { TmuxBackend } from "./runtime/tmux.js";
 import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
 import {
   buildAgentEnv,
@@ -29,6 +28,7 @@ import {
 import { OpsManager } from "./ops/index.js";
 import { errorMessage, logEvent } from "./log.js";
 import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
+import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
 
 export type EventListener = (event: ServerEvent) => void;
 
@@ -37,11 +37,6 @@ const OPS_POLL_MS = 15_000;
 const DEFAULT_MAX_MESSAGES = 500;
 // tmux gives no "agent busy" signal; quiet output for this long means the sent turn is done.
 const TMUX_IDLE_AFTER_MS = 30_000;
-
-/** tmux session that hosts `hc attach` for a herdr terminal, since hc needs a real TTY to attach. */
-export function herdrViewerSessionName(address: string): string {
-  return sanitizeSessionName(`jdh-${address}`);
-}
 
 function tmuxSessionNameFor(workspaceId: string): string {
   return `jd-${workspaceId.slice(-6)}`;
@@ -64,7 +59,6 @@ function maxMessagesPerWorkspace(): number {
 export class JidokaHarness {
   readonly store: DataStore;
   readonly tmux = new TmuxBackend();
-  readonly herdr = new HerdrBackend();
   readonly chat = new ChatRunner();
   readonly ops = new OpsManager();
   private scheduler: PromptScheduler;
@@ -87,6 +81,7 @@ export class JidokaHarness {
 
   async init(): Promise<void> {
     await this.store.init();
+    await killLegacyHerdrViewerSessions(this.tmux, this.store.getState().workspaces);
     this.reconcileAfterRestart();
     await this.syncExternalTerminals();
     this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
@@ -221,7 +216,6 @@ export class JidokaHarness {
     const tmuxByName = new Map(tmuxSessions.map((s) => [s.name, s]));
     const now = Date.now();
 
-    let changed = false;
     const touched = new Set<Workspace>();
     for (const w of state.workspaces) {
       if (w.backend === "tmux" && w.externalRef) {
@@ -246,77 +240,10 @@ export class JidokaHarness {
       }
     }
 
-    // Discover live Herdr Core (hc) terminals so they appear seamlessly in the sidebar!
-    const hcTerms = (await this.herdr.isAvailable()) ? await this.herdr.listTerminals() : null;
-    if (hcTerms) {
-      const liveAddresses = new Set(hcTerms.map((t) => t.address).filter(Boolean));
-      for (const w of state.workspaces) {
-        // Keep vanished terminals visible (the user may have created them) but stop showing them as live.
-        if (w.backend !== "herdr" || !w.externalRef || liveAddresses.has(w.externalRef)) continue;
-        if (w.status !== "idle" || w.activity !== "Terminal ended" || w.needsAttention) {
-          w.status = "idle";
-          w.activity = "Terminal ended";
-          w.needsAttention = false;
-          w.updatedAt = now;
-          touched.add(w);
-        }
-      }
-      for (const t of hcTerms) {
-        if (!t.address) continue;
-        const existing = state.workspaces.find(
-          (w) => w.backend === "herdr" && w.externalRef === t.address
-        );
-        const mappedStatus =
-          t.status === "blocked"
-            ? "blocked"
-            : t.status === "working"
-              ? "working"
-              : t.status === "done"
-                ? "done"
-                : "idle";
-        if (existing) {
-          if (existing.status !== mappedStatus) {
-            existing.status = mappedStatus;
-            existing.needsAttention = mappedStatus === "blocked";
-            existing.updatedAt = Date.now();
-            this.emit({ type: "workspace_updated", workspace: existing });
-            changed = true;
-          }
-        } else {
-          const engine: AgentEngine = t.program?.includes("claude")
-            ? "claude"
-            : t.program?.includes("agy")
-              ? "agy"
-              : t.program?.includes("hermes")
-                ? "hermes"
-                : "shell";
-          const ws: Workspace = {
-            id: `hc-${t.address}`,
-            name: t.name || `hc:${t.address}`,
-            engine,
-            backend: "herdr",
-            cwd: t.cwd || os.homedir(),
-            status: mappedStatus,
-            activity: `herdr · ${t.program || "terminal"}`,
-            unread: 0,
-            needsAttention: mappedStatus === "blocked",
-            externalRef: t.address,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-            messages: [],
-          };
-          state.workspaces.push(ws);
-          this.emit({ type: "workspace_updated", workspace: ws });
-          changed = true;
-        }
-      }
-    }
-
     for (const w of touched) {
       this.emit({ type: "workspace_updated", workspace: w });
     }
-    if (changed || touched.size > 0) {
+    if (touched.size > 0) {
       this.store.scheduleSave();
     }
   }
@@ -384,16 +311,6 @@ export class JidokaHarness {
       });
       ws.externalRef = sessionName;
       ws.activity = `tmux · ${opts.engine}`;
-    } else if (backend === "herdr" && agentEnv) {
-      const addr = await this.herdr.spawn({
-        command: engineCommand(opts.engine),
-        cwd,
-        name,
-        env: agentEnv,
-        sessionEnv: sessionEnv(agentEnv),
-      });
-      ws.externalRef = addr;
-      ws.activity = `herdr · ${addr}`;
     }
 
     this.store.getState().workspaces.unshift(ws);
@@ -438,14 +355,6 @@ export class JidokaHarness {
       await this.tmux.sendText(ws.externalRef, formatted, true);
       ws.status = "working";
       ws.activity = "Sent to tmux";
-      this.emit({ type: "workspace_updated", workspace: ws });
-      return { workspace: ws };
-    }
-
-    if (ws.backend === "herdr" && ws.externalRef) {
-      await this.herdr.send(ws.externalRef, formatted);
-      ws.status = "working";
-      ws.activity = "Sent to herdr";
       this.emit({ type: "workspace_updated", workspace: ws });
       return { workspace: ws };
     }
@@ -571,9 +480,6 @@ export class JidokaHarness {
       if (ws.backend === "tmux" && ws.externalRef) {
         return { screen: await this.tmux.captureScreen(ws.externalRef, 200) };
       }
-      if (ws.backend === "herdr" && ws.externalRef) {
-        return { screen: await this.herdr.read(ws.externalRef) };
-      }
     }
     const n = opts?.lastN ?? 10;
     return { messages: ws.messages.slice(-n) };
@@ -584,8 +490,6 @@ export class JidokaHarness {
     if (!ws) throw new Error(`Workspace not found: ${idOrName}`);
     if (ws.backend === "tmux" && ws.externalRef) {
       await this.tmux.interrupt(ws.externalRef);
-    } else if (ws.backend === "herdr" && ws.externalRef) {
-      await this.herdr.interrupt(ws.externalRef);
     } else {
       this.chat.interrupt(ws.id);
     }
@@ -598,8 +502,7 @@ export class JidokaHarness {
 
   /**
    * Every terminal is a tmux session streamed over control mode: make sure it exists before attaching.
-   * A tmux workspace whose session died (or never got one) is given a fresh one under its stable name;
-   * a herdr terminal is wrapped in a viewer session running `hc attach`.
+   * A tmux workspace whose session died (or never got one) is given a fresh one under its stable name.
    */
   async ensureTerminalSession(ws: Workspace): Promise<{ sessionName: string; created: boolean }> {
     if (ws.backend === "chat") {
@@ -612,20 +515,6 @@ export class JidokaHarness {
       serverUrl: this.serverUrl,
     });
     const cwd = await existingDirOrHome(ws.cwd);
-
-    if (ws.backend === "herdr") {
-      if (!ws.externalRef) throw new ValidationError("herdr workspace has no terminal address");
-      const hc = await this.herdr.bin();
-      if (!hc) throw new Error("herdr-core (hc) is not installed");
-      const sessionName = herdrViewerSessionName(ws.externalRef);
-      const created = await this.tmux.ensureSession({
-        sessionName,
-        cwd,
-        command: [hc, "attach", ws.externalRef],
-        sessionEnv: sessionEnv(agentEnv),
-      });
-      return { sessionName, created };
-    }
 
     const sessionName = ws.externalRef || tmuxSessionNameFor(ws.id);
     const created = await this.tmux.ensureSession({
@@ -650,11 +539,6 @@ export class JidokaHarness {
     if (!ws) return;
     if (ws.backend === "tmux" && ws.externalRef) {
       await this.tmux.killSession(ws.externalRef);
-    } else if (ws.backend === "herdr" && ws.externalRef) {
-      await this.herdr.kill(ws.externalRef);
-      if (await this.tmux.hasSession(herdrViewerSessionName(ws.externalRef))) {
-        await this.tmux.killSession(herdrViewerSessionName(ws.externalRef));
-      }
     } else {
       this.chat.interrupt(ws.id);
     }
@@ -822,7 +706,7 @@ export class JidokaHarness {
     return job;
   }
 
-  // ---- Scheduled Prompts (Hermes-style) ----
+  // ---- Scheduled Prompts ----
 
   addSchedule(opts: {
     name: string;
