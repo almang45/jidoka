@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import net from "node:net";
 import path from "node:path";
-import type { ScheduledPrompt, StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
+import type { ScheduledPrompt, Space, StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
 import { runKnowledgeCommand } from "./knowledge.js";
+import { formatSpaceGroups, runSpaceCommand } from "./spaceCommands.js";
 import { resolveCliSocketPath } from "@jidoka/shared/paths";
 import { runHook } from "./hook.js";
-import { formatTreeLines, runReport, runWait } from "./hierarchyCommands.js";
+import { runReport, runWait } from "./hierarchyCommands.js";
 import { GIT_COMMANDS, reportRemoval, reportWorktree, requestTimeoutMs, runGitCommand } from "./gitCommands.js";
 
 // Same resolver as the daemon's DataStore, so both agree on JIDOKA_DATA and the XDG rules.
@@ -84,8 +85,11 @@ function usage(): void {
 Usage:
   jidoka list
   jidoka new [--name NAME] [--template SLUG] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR] [--worktree]
-             [--parent TARGET | --no-parent] [--no-notify] [--outlive-parent] [prompt]
-                            inside a workspace the new agent is its child unless --no-parent
+             [--space SPACE] [--parent TARGET | --no-parent] [--no-notify] [--outlive-parent] [prompt]
+                            inside a workspace the new agent is its child (and joins its space) unless --no-parent
+  jidoka space [list] | add <name> [--color #hex] [--account NAME] | edit <space> [--name N] [--color #hex] [--account NAME|none]
+  jidoka space rm <space> | move <workspace> <space|none>
+                            group workspaces; a space's account pins plain \`claude\` for workspaces created in it
   jidoka report <message>   send a message to this workspace's parent, tagged [from <name>]
   jidoka wait --children any|all [--timeout SEC] [target]
                             block until any/all children are done, errored or exited (exit 124 on timeout)
@@ -151,12 +155,12 @@ async function main(): Promise<void> {
   const fromWorkspace = process.env.JIDOKA_WORKSPACE;
 
   if (cmd === "list" || cmd === "ls") {
-    const list = (await callSocket("list")) as Workspace[];
+    const [list, spaces] = (await Promise.all([callSocket("list"), callSocket("space.list")])) as [Workspace[], Space[]];
     if (list.length === 0) {
       console.log("No active workspaces.");
       return;
     }
-    for (const line of formatTreeLines(list)) console.log(line);
+    for (const line of formatSpaceGroups(list, spaces)) console.log(line);
     return;
   }
 
@@ -172,6 +176,7 @@ async function main(): Promise<void> {
     let notify = true;
     let outliveParent = false;
     let worktree = false;
+    let space: string | undefined;
     const rest: string[] = [];
 
     for (let i = 1; i < argv.length; i++) {
@@ -187,6 +192,7 @@ async function main(): Promise<void> {
       else if (a === "--no-notify") notify = false;
       else if (a === "--outlive-parent") outliveParent = true;
       else if (a === "--worktree") worktree = true;
+      else if (a === "--space" && argv[i + 1]) space = argv[++i];
       else rest.push(a);
     }
     if (parent && noParent) throw new Error("--parent and --no-parent are mutually exclusive");
@@ -205,6 +211,7 @@ async function main(): Promise<void> {
       outliveParent,
       worktree,
       templateSlug,
+      space,
     })) as Workspace;
     const parentNote = ws.parentId ? ` child of ${ws.parentId}` : "";
     console.log(`Created ${ws.id} (${ws.name}) [${ws.engine} / ${ws.backend}]${parentNote}`);
@@ -348,6 +355,7 @@ async function main(): Promise<void> {
   }
 
   if (await runKnowledgeCommand(argv, callSocket)) return;
+  if (await runSpaceCommand(argv, callSocket, consoleIo)) return;
   if (cmd === "schedule") {
     await scheduleCommand(argv[1], argv[2]);
     return;

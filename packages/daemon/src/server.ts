@@ -31,6 +31,7 @@ import { parseDeliverList, parseNotifyOn } from "./delivery/index.js";
 import { DeliveryError } from "./delivery/transport.js";
 import { ScheduleBusyError } from "./scheduleRuns.js";
 import { HerdrUnavailableError } from "./herdr.js";
+import { handleSpaceRoute, handleSpaceSocketCommand, isSpaceCommandHandled, optionalSpaceRef } from "./spaceRoutes.js";
 import { parseSchedulePatch } from "./scheduleEdit.js";
 import {
   Authenticator,
@@ -308,6 +309,7 @@ export async function startServer(options: {
           parent: optionalString(body.parent),
           worktree: parseOptionalBool(body.worktree, "worktree"),
           templateSlug: optionalTemplateSlug(body.templateSlug),
+          space: optionalSpaceRef(body.space),
         });
         sendJson(res, 201, ws);
         return;
@@ -606,6 +608,12 @@ export async function startServer(options: {
           remove: () => skills.remove(body.name),
         };
         sendJson(res, 200, await handlers[skillAction[1] as keyof typeof handlers]());
+        return;
+      }
+
+      const spaceRoute = await handleSpaceRoute(harness, req.method ?? "GET", pathname, () => readBody(req));
+      if (spaceRoute) {
+        sendJson(res, spaceRoute.status, spaceRoute.data);
         return;
       }
 
@@ -1016,6 +1024,7 @@ async function handleSocketCommand(
         outliveParent: args.outliveParent === true,
         worktree: parseOptionalBool(args.worktree, "worktree"),
         templateSlug: optionalTemplateSlug(args.templateSlug),
+        space: optionalSpaceRef(args.space),
       });
     case "report": {
       const from = optionalString(args.fromWorkspace);
@@ -1092,6 +1101,8 @@ async function handleSocketCommand(
       // The control socket is 0600-gated, so handing the login URL to the local user is safe.
       return { url: login };
     default: {
+      const spaceResult = await handleSpaceSocketCommand(harness, cmd, args);
+      if (isSpaceCommandHandled(spaceResult)) return spaceResult;
       const result = await handleKnowledgeSocketCommand(harness, cmd, args);
       if (isHandled(result)) return result;
       throw new Error(`Unknown socket command: ${cmd}`);

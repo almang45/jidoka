@@ -17,6 +17,7 @@ import type {
   ScheduledPrompt,
   RollbackResult,
   ServerEvent,
+  Space,
   TranscriptSearchHit,
   HerdrLink,
   HerdrTerminalList,
@@ -44,6 +45,7 @@ import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
 import { SkillManager } from "./ops/skillManager.js";
 import { HerdrClient, HerdrUnavailableError, herdrWorkspaceName, parseHerdrAddress } from "./herdr.js";
 import { parseSettingsPatch, resolveDefaultEngine } from "./settings.js";
+import { SpaceService, herdrSpaceName, settingsForSpace } from "./spaces.js";
 import { prepareCliBinDir } from "./cliBin.js";
 import { removeJidokaWorktree } from "./git/worktree.js";
 import { createCheckpoint, listCheckpoints, restoreCheckpoint } from "./git/checkpoints.js";
@@ -113,6 +115,7 @@ export class JidokaHarness {
   private readonly herdrImports = new Set<string>();
   readonly agentStatus: AgentStatusService;
   readonly hierarchy: AgentHierarchy;
+  readonly spaces: SpaceService;
   private scheduler: PromptScheduler;
   readonly delivery: ScheduleDelivery;
   private readonly scheduleRuns: ScheduleRunTracker;
@@ -165,6 +168,13 @@ export class JidokaHarness {
       },
     });
     this.subscribe((event) => this.hierarchy.onEvent(event));
+    this.spaces = new SpaceService({
+      state: () => this.store.getState(),
+      save: () => this.store.scheduleSave(),
+      accounts: () => this.ops.discoverAccounts(),
+      emitSpaces: (spaces) => this.emit({ type: "spaces_updated", spaces }),
+      emitWorkspace: (ws) => this.emit({ type: "workspace_updated", workspace: ws }),
+    });
     this.delivery = new ScheduleDelivery(new ChannelRegistry(this.store.dataDir));
     this.scheduleRuns = new ScheduleRunTracker({
       getWorkspace: (id) => this.store.getState().workspaces.find((w) => w.id === id),
@@ -310,6 +320,7 @@ export class JidokaHarness {
     return {
       type: "snapshot",
       workspaces: s.workspaces,
+      spaces: s.spaces,
       crew: s.crew,
       jobs: s.jobs,
       schedules: s.schedules,
@@ -431,12 +442,15 @@ export class JidokaHarness {
     try {
       const terminal = (await this.herdr.listLive()).find((t) => t.address === target);
       if (!terminal) throw new ValidationError(`No live Herdr terminal ${target}`);
+      // Herdr's space carries over, so imported work lands in the same group it had there.
+      const space = this.spaces.ensureNamed(herdrSpaceName(terminal.where));
       const ws = await this.createWorkspace({
         engine: "shell",
         backend: "tmux",
         name: herdrWorkspaceName(terminal),
         cwd: terminal.cwd ?? undefined,
         herdr: { address: target },
+        space: space?.id,
       });
       logEvent("info", "herdr", "terminal_imported", { address: target, workspaceId: ws.id, agent: terminal.agent });
       return ws;
@@ -449,6 +463,21 @@ export class JidokaHarness {
   private agentCommand(ws: Pick<Workspace, "engine">, contextFile: string): string[] {
     const command = engineCommand(ws.engine, { claudeSettingsPath: this.agentStatus.claudeSettingsPath });
     return withContextFile(ws.engine, command, contextFile);
+  }
+
+  /** A child inherits its parent's space; naming a different one is an error rather than a silent override. */
+  private workspaceSpace(parent: Workspace | null, ref: string | undefined): Space | null {
+    if (!parent) return this.spaces.resolveOptional(ref);
+    const inherited = parent.spaceId ? (this.spaces.find(parent.spaceId) ?? null) : null;
+    if (ref && this.spaces.require(ref).id !== inherited?.id) {
+      throw new ValidationError(`Child agents live in their parent's space (${inherited?.name ?? "no space"})`);
+    }
+    return inherited;
+  }
+
+  /** Moves a root workspace (and its children) to a space, or to "No space" with null. */
+  moveWorkspaceToSpace(idOrName: string, space: string | null): Workspace[] {
+    return this.spaces.move(this.requireWorkspace(idOrName), space);
   }
 
   findWorkspace(idOrName: string): Workspace | undefined {
@@ -481,13 +510,16 @@ export class JidokaHarness {
     templateSlug?: string;
     /** Attach a live Herdr terminal instead of starting an agent (shell engine, tmux backend only). */
     herdr?: HerdrLink;
+    /** Space id or name; a child always joins its parent's space. */
+    space?: string;
   }): Promise<Workspace> {
     const template = opts.templateSlug ? await this.templates.require(opts.templateSlug) : null;
+    const parent = opts.parent ? this.hierarchy.resolveParent(opts.parent) : null;
+    const space = this.workspaceSpace(parent, opts.space);
     const engine = await resolveDefaultEngine(
       opts.engine ?? template?.engine ?? "claude",
-      this.store.getState().settings
+      settingsForSpace(this.store.getState().settings, space)
     );
-    const parent = opts.parent ? this.hierarchy.resolveParent(opts.parent) : null;
     const id = `ws-${crypto.randomBytes(4).toString("hex")}`;
     let cwd = opts.cwd || os.homedir();
     const backend: RuntimeBackend =
@@ -520,6 +552,7 @@ export class JidokaHarness {
       ...(parent && opts.notifyParent === false ? { notifyParent: false } : {}),
       ...(parent && opts.outliveParent ? { outliveParent: true } : {}),
       templateSlug: template?.slug,
+      spaceId: space?.id ?? null,
       ...(opts.herdr ? { herdr: { address: opts.herdr.address } } : {}),
       account: claudeProfileFromEngine(engine) ?? "default",
       worktree,
@@ -573,6 +606,9 @@ export class JidokaHarness {
       }
     }
 
+    // The awaits above leave room for the space to be deleted or the root moved; spaces only fix stored workspaces.
+    if (parent) ws.spaceId = parent.spaceId ?? null;
+    else if (ws.spaceId && this.spaces.find(ws.spaceId)?.id !== ws.spaceId) ws.spaceId = null;
     this.store.getState().workspaces.unshift(ws);
     if (ws.externalRef) this.hierarchy.markSessionStarted(ws.id);
     this.store.scheduleSave();

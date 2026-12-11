@@ -22,6 +22,7 @@ Jidoka is **tmux-only**: tmux is its single terminal runtime and it does not she
   - **Tmux** (`tmux -L jidoka`) persistent sessions & horizontal/vertical splits, streamed to `xterm.js` through a tmux control-mode client (`tmux -C`). Sessions survive page reloads and daemon restarts.
   - **Structured Chat Stream** (`claude -p --output-format stream-json --verbose` with `--resume`, tool call accordions, token & cost tracking).
 - **Cmux-Style Workspace UI**: Vertical sidebar with live status dots (`working`, `blocked`, `done`, `idle`, `error`), orange notification rings, unread counters, side-by-side Split View, and keyboard shortcuts (`Alt+U` jump to urgent, `Alt+↑/↓` navigate).
+- **Spaces**: Group workspaces (e.g. Work / Personal) as chips above the sidebar list: `All` shows one section per space, a space chip shows only its workspaces, and each chip counts its workspaces and marks the ones that need you. `Alt+0` is All, `Alt+1`…`Alt+9` the spaces in order; `Alt+U` jumps to urgent work in any space. A space can pin plain `claude` to an account (its workspaces start on `claude:<account>`, overriding the global default). Right-click a workspace to move it (with its children); children always live in their root's space. Deleting a space moves its workspaces to *No space*. Herdr imports land in a space named after their Herdr space, created on first use. See [Spaces](#spaces).
 - **Crew Mode & Kanban Board**: Hire specialized AI crew members with persistent Markdown memory, dispatch sub-agent jobs, and Approve or Send Back with feedback.
 - **Git Worktrees, Checkpoints & Rollback**: Launch any workspace or crew job in its own `git worktree` (`<repo>/.jidoka/worktrees/<slug>` on branch `jidoka/<slug>`), snapshot its files on job start or on demand, and roll back with an automatic "pre-rollback" checkpoint. See [Worktrees & checkpoints](#worktrees--checkpoints).
 - **Role Templates, Shared Memory & Transcript Search**: Reusable roles in `<data dir>/templates/<slug>.md` (frontmatter: `name`, `description`, `engine`, `skills`, `personality`; body = role instructions; `reviewer`, `implementer` and `researcher` are seeded into an empty dir). `MEMORY.md` (shared facts) and `USER.md` (user profile), 8 KB each, are injected into every agent Jidoka launches together with the role and crew memory. Chat history and tmux scrollback are snapshotted into `<data dir>/transcripts/` and searchable from the **Memory & Search** view or `jidoka search`. See [Role templates, memory & transcripts](#role-templates-memory--transcripts).
@@ -114,6 +115,20 @@ node packages/cli/dist/index.js search "flaky integration test" -n 5
 node packages/cli/dist/index.js schedule list
 node packages/cli/dist/index.js schedule pause|resume|run <id|name>
 ```
+
+### Spaces
+
+```bash
+node packages/cli/dist/index.js space add Work --account work --color '#6366f1'   # colors: the 8 in SPACE_COLORS
+node packages/cli/dist/index.js space                         # list
+node packages/cli/dist/index.js new --space Work --engine claude --backend tmux   # runs as claude:work
+node packages/cli/dist/index.js space move reviewer Personal  # moves reviewer and its children; "none" = No space
+node packages/cli/dist/index.js space edit Work --name Job --account none
+node packages/cli/dist/index.js space rm Job                  # its workspaces move to No space
+node packages/cli/dist/index.js list                          # grouped by space
+```
+
+Spaces are stored in `state.json` (`spaces`, at most 32; each workspace has `spaceId`). REST: `GET`/`POST /api/spaces`, `PATCH`/`DELETE /api/spaces/<id|name>`, `POST /api/workspaces/<id>/space {space: <id|name>|null}`; `POST /api/workspaces` takes `space`. Changes are pushed to clients as `spaces_updated` events. On load, dangling space ids are cleared and children are moved to their root's space.
 
 ### Agent trees
 

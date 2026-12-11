@@ -9,11 +9,11 @@ import type {
   RuntimeBackend,
   ScheduledPrompt,
   ServerEvent,
+  Space,
   Workspace,
 } from "@jidoka/shared";
 import {
   Bell,
-  Bot,
   Brain,
   Clock,
   Plus,
@@ -32,24 +32,26 @@ import { WelcomeScreen } from "./components/WelcomeScreen";
 import { HerdrImportDialog } from "./components/HerdrImportDialog";
 import { SchedulesSkillsView } from "./components/SchedulesSkillsView";
 import { OpsDrawer } from "./components/OpsDrawer";
-import { ApprovalPrompt } from "./components/ApprovalPrompt";
 import { maybeOsNotify, requestOsNotifyPermissionOnFirstGesture } from "./osNotify";
-import { childStatusSummary, flattenWorkspaceTree } from "./workspaceTree";
+import { flattenWorkspaceTree } from "./workspaceTree";
+import { SpaceBar } from "./components/SpaceBar";
+import { SpaceDialog } from "./components/SpaceDialog";
+import { WorkspaceList } from "./components/WorkspaceList";
+import {
+  filterBySpace,
+  filterFor,
+  filterForDigit,
+  loadSpaceFilter,
+  needsYou,
+  saveSpaceFilter,
+  type SpaceFilter,
+  groupRowsBySpace,
+} from "./spaceView";
 import { MemoryView } from "./components/MemoryView";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { isDesktop } from "./updater";
 
 type NavMode = "workspace" | "crew" | "schedules" | "memory";
-
-function statusDotClass(w: Workspace): string {
-  if (w.status === "blocked" || w.needsAttention) {
-    return "bg-orange-400 needs-attention-ring";
-  }
-  if (w.status === "working") return "bg-amber-400 animate-pulse";
-  if (w.status === "done") return "bg-emerald-400";
-  if (w.status === "error") return "bg-rose-500";
-  return "bg-slate-500";
-}
 
 function UnauthorizedScreen() {
   return (
@@ -70,8 +72,23 @@ function UnauthorizedScreen() {
 export function App() {
   const unauthorized = useAuthState() === "unauthorized";
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  // Sidebar rendering and Alt+Up/Down must walk the same pre-order tree, not the daemon's flat order.
-  const treeRows = useMemo(() => flattenWorkspaceTree(workspaces), [workspaces]);
+  const [spaces, setSpaces] = useState<Space[]>([]);
+  const [snapshotLoaded, setSnapshotLoaded] = useState(false);
+  const [storedFilter, setSpaceFilterState] = useState<SpaceFilter>(loadSpaceFilter);
+  // A filter for a deleted space (here or in another window) reads as All once spaces are known.
+  const spaceFilter: SpaceFilter =
+    snapshotLoaded && storedFilter.startsWith("sp-") && !spaces.some((s) => s.id === storedFilter) ? "all" : storedFilter;
+  const [editingSpace, setEditingSpace] = useState<Space | null | undefined>(undefined);
+  const visibleWorkspaces = useMemo(
+    () => filterBySpace(workspaces, spaceFilter, spaces),
+    [workspaces, spaceFilter, spaces]
+  );
+  const groupedBySpace = spaceFilter === "all" && spaces.length > 0;
+  // Sidebar rendering and Alt+Up/Down must walk the same order: the pre-order tree, sectioned by space when grouped.
+  const treeRows = useMemo(() => {
+    const rows = flattenWorkspaceTree(visibleWorkspaces);
+    return groupedBySpace ? groupRowsBySpace(rows, spaces).flatMap((section) => section.rows) : rows;
+  }, [visibleWorkspaces, groupedBySpace, spaces]);
   const [crew, setCrew] = useState<CrewMember[]>([]);
   const [jobs, setJobs] = useState<CrewJob[]>([]);
   const [schedules, setSchedules] = useState<ScheduledPrompt[]>([]);
@@ -97,7 +114,16 @@ export function App() {
   const [newWorktree, setNewWorktree] = useState(false);
   const [newError, setNewError] = useState<string | null>(null);
   const [newTemplate, setNewTemplate] = useState("");
+  const [newSpace, setNewSpace] = useState("");
   const [templates, setTemplates] = useState<RoleTemplate[]>([]);
+
+  const setSpaceFilter = (filter: SpaceFilter) => {
+    setSpaceFilterState(filter);
+    saveSpaceFilter(filter);
+  };
+  /** Space new workspaces land in: the one being viewed, if any. */
+  const currentSpaceId = spaces.some((s) => s.id === spaceFilter) ? spaceFilter : undefined;
+
 
   useEffect(() => {
     if (!showNew) return;
@@ -137,6 +163,8 @@ export function App() {
         const msg = JSON.parse(evt.data as string) as ServerEvent;
         if (msg.type === "snapshot") {
           setWorkspaces(msg.workspaces);
+          setSpaces(msg.spaces);
+          setSnapshotLoaded(true);
           setCrew(msg.crew);
           setJobs(msg.jobs);
           setSchedules(msg.schedules);
@@ -153,6 +181,8 @@ export function App() {
           setWorkspaces((prev) => prev.filter((w) => w.id !== msg.id));
           setActiveId((prev) => (prev === msg.id ? null : prev));
           setSecondaryId((prev) => (prev === msg.id ? null : prev));
+        } else if (msg.type === "spaces_updated") {
+          setSpaces(msg.spaces);
         } else if (msg.type === "crew_updated") {
           setCrew(msg.crew);
         } else if (msg.type === "jobs_updated") {
@@ -189,11 +219,21 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && e.key.toLowerCase() === "u") {
         e.preventDefault();
-        const urgent = workspaces.find((w) => w.needsAttention || w.status === "blocked" || w.unread > 0);
+        // Urgent work in another space is still urgent: jump there, switching the filter if needed.
+        const urgent = visibleWorkspaces.find(needsYou) ?? workspaces.find(needsYou);
         if (urgent) {
+          if (!visibleWorkspaces.includes(urgent)) setSpaceFilter(filterFor(urgent, spaces));
           setActiveId(urgent.id);
           setNav("workspace");
           api.markRead(urgent.id);
+        }
+      } else if (e.altKey && /^Digit\d$/.test(e.code)) {
+        // e.code, not e.key: on macOS Option+digit types a symbol (Option+1 is "¡").
+        const next = filterForDigit(Number(e.code.slice(5)), spaces);
+        if (next) {
+          e.preventDefault();
+          setSpaceFilter(next);
+          setNav("workspace");
         }
       } else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         e.preventDefault();
@@ -209,7 +249,18 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [workspaces, treeRows, activeId]);
+  }, [workspaces, visibleWorkspaces, spaces, treeRows, activeId]);
+
+  /** Shows a workspace, switching the space filter when it lives in another space. */
+  const openWorkspace = (target: Workspace | string) => {
+    const w = typeof target === "string" ? workspaces.find((x) => x.id === target) : target;
+    if (w && spaceFilter !== "all") {
+      const home = filterFor(w, spaces);
+      if (home !== spaceFilter) setSpaceFilter(home);
+    }
+    setActiveId(typeof target === "string" ? target : target.id);
+    setNav("workspace");
+  };
 
   const handleSelectWorkspace = (w: Workspace, asSecondary = false) => {
     setNav("workspace");
@@ -235,25 +286,41 @@ export function App() {
         prompt: newPrompt.trim() || undefined,
         worktree: newWorktree || undefined,
         templateSlug: newTemplate || undefined,
+        space: newSpace || undefined,
       });
     } catch (err) {
       // e.g. "Not inside a git repository" for a worktree launch: keep the form open with the reason.
       setNewError(err instanceof Error ? err.message : String(err));
       return;
     }
-    setActiveId(ws.id);
-    setNav("workspace");
+    openWorkspace(ws);
     setShowNew(false);
     setNewName("");
     setNewPrompt("");
     setNewWorktree(false);
   };
 
-  const activeWs = workspaces.find((w) => w.id === activeId) ?? workspaces[0] ?? null;
+  // Switching space shows that space's workspaces; the selection elsewhere is kept for when you come back.
+  const activeWs = visibleWorkspaces.find((w) => w.id === activeId) ?? visibleWorkspaces[0] ?? null;
   const secondaryWs =
     workspaces.find((w) => w.id === secondaryId) ??
-    workspaces.find((w) => w.id !== activeWs?.id) ??
+    visibleWorkspaces.find((w) => w.id !== activeWs?.id) ??
     null;
+
+  const openNewWorkspace = () => {
+    setNewSpace(currentSpaceId ?? "");
+    setShowNew(true);
+  };
+
+  const moveToSpace = (w: Workspace, spaceId: string | null) => {
+    api.moveWorkspaceToSpace(w.id, spaceId).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      setToasts((prev) => [
+        { id: `move-${w.id}-${Date.now()}`, title: "Could not move workspace", body: message, level: "error" as const, timestamp: Date.now() },
+        ...prev,
+      ].slice(0, 4));
+    });
+  };
 
   const reviewCount = jobs.filter((j) => j.status === "review").length;
 
@@ -264,9 +331,8 @@ export function App() {
           accounts={accounts}
           defaultAccount={defaultAccount}
           onCreate={async (engine, backend) => {
-            const created = await api.createWorkspace({ engine, backend });
-            setActiveId(created.id);
-            setNav("workspace");
+            const created = await api.createWorkspace({ engine, backend, space: currentSpaceId });
+            openWorkspace(created);
           }}
           onImportHerdr={() => setShowHerdr(true)}
         />
@@ -297,7 +363,7 @@ export function App() {
             </span>
           </div>
           <button
-            onClick={() => setShowNew(true)}
+            onClick={openNewWorkspace}
             title="New Agent or Terminal"
             className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-600 text-white hover:bg-indigo-500"
           >
@@ -372,73 +438,37 @@ export function App() {
           <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
             Active Agents & Terminals
           </div>
-          {workspaces.length === 0 ? (
+          <SpaceBar
+            spaces={spaces}
+            workspaces={workspaces}
+            filter={spaceFilter}
+            onFilter={(f) => {
+              setSpaceFilter(f);
+              setNav("workspace");
+            }}
+            onEdit={setEditingSpace}
+          />
+          {visibleWorkspaces.length === 0 ? (
             <div className="px-2 py-4 text-center text-[11px] text-slate-500">
-              No active workspaces. Click <span className="text-indigo-400">+</span> to spawn one.
+              {workspaces.length === 0 ? "No active workspaces." : "Nothing in this space yet."} Click{" "}
+              <span className="text-indigo-400">+</span> to spawn one.
             </div>
           ) : (
-            treeRows.map(({ workspace: w, depth, children }) => {
-              const isSelected = nav === "workspace" && activeWs?.id === w.id;
-              const isSecond = nav === "workspace" && splitMode && secondaryWs?.id === w.id;
-              return (
-                <div key={w.id}>
-                <button
-                  onClick={(e) => handleSelectWorkspace(w, e.shiftKey)}
-                  style={depth > 0 ? { marginLeft: `${Math.min(depth, 4) * 0.75}rem`, width: `calc(100% - ${Math.min(depth, 4) * 0.75}rem)` } : undefined}
-                  className={`group flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
-                    w.needsAttention || w.status === "blocked"
-                      ? "border border-orange-500/60 bg-orange-500/10"
-                      : isSelected
-                        ? "bg-slate-800/90 border border-indigo-500/40"
-                        : isSecond
-                          ? "bg-slate-800/50 border border-cyan-500/30"
-                          : "border border-transparent hover:bg-slate-800/50"
-                  }`}
-                >
-                  <span
-                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${statusDotClass(w)}`}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-xs font-medium text-slate-100">
-                        {w.name}
-                      </span>
-                      {w.unread > 0 && (
-                        <span className="rounded-full bg-indigo-500 px-1.5 text-[10px] font-semibold text-white">
-                          {w.unread}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-400">
-                      {w.backend === "chat" ? (
-                        <Bot className="h-2.5 w-2.5 shrink-0 text-indigo-400" />
-                      ) : (
-                        <Terminal className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
-                      )}
-                      <span className="truncate">{w.activity}</span>
-                    </div>
-                    {children.length > 0 && (
-                      <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-500">
-                        {children.map((c) => (
-                          <span key={c.id} title={`${c.name}: ${c.status}`} className={`h-1.5 w-1.5 rounded-full ${statusDotClass(c)}`} />
-                        ))}
-                        <span className="ml-0.5 truncate">{childStatusSummary(children)}</span>
-                      </div>
-                    )}
-                  </div>
-                </button>
-                {(w.pendingApprovals ?? []).map((ap) => (
-                  <ApprovalPrompt key={ap.id} workspaceId={w.id} approval={ap} />
-                ))}
-                </div>
-              );
-            })
+            <WorkspaceList
+              rows={treeRows}
+              spaces={spaces}
+              grouped={groupedBySpace}
+              selectedId={nav === "workspace" ? (activeWs?.id ?? null) : null}
+              secondaryId={nav === "workspace" && splitMode ? (secondaryWs?.id ?? null) : null}
+              onSelect={handleSelectWorkspace}
+              onMove={moveToSpace}
+            />
           )}
         </div>
 
         {/* Footer Hints */}
         <div className="border-t border-slate-800/90 px-3 py-2 text-[10px] text-slate-500 font-mono flex items-center justify-between">
-          <span>Alt+U urgent · Alt+↑↓ nav</span>
+          <span>Alt+U urgent · Alt+↑↓ nav{spaces.length > 0 ? " · Alt+0-9 space" : ""}</span>
           {splitMode && <span className="text-cyan-400">Shift+click = R</span>}
         </div>
       </aside>
@@ -463,8 +493,7 @@ export function App() {
                 accounts={accounts}
                 defaultAccount={defaultAccount}
                 onOpenWorkspace={(id) => {
-                  setActiveId(id);
-                  setNav("workspace");
+                  openWorkspace(id);
                 }}
               />
             ) : nav === "schedules" ? (
@@ -472,8 +501,7 @@ export function App() {
             ) : nav === "memory" ? (
               <MemoryView
                 onOpenWorkspace={(id) => {
-                  setActiveId(id);
-                  setNav("workspace");
+                  openWorkspace(id);
                 }}
               />
             ) : splitMode ? (
@@ -496,21 +524,31 @@ export function App() {
               onClose={() => setOpsDrawerOpen(false)}
               onRefresh={async () => setOps(await api.refreshOps(true))}
               onSpawnWorkspace={async (opts) => {
-                const ws = await api.createWorkspace(opts);
-                setActiveId(ws.id);
-                setNav("workspace");
+                const ws = await api.createWorkspace({ ...opts, space: currentSpaceId });
+                openWorkspace(ws);
               }}
             />
           )}
         </div>
       </div>
 
+      {editingSpace !== undefined && (
+        <SpaceDialog
+          space={editingSpace}
+          accounts={accounts}
+          memberCount={editingSpace ? workspaces.filter((w) => w.spaceId === editingSpace.id).length : 0}
+          onClose={() => setEditingSpace(undefined)}
+          onSaved={(saved) => {
+            if (saved && !editingSpace) setSpaceFilter(saved.id as SpaceFilter);
+          }}
+        />
+      )}
+
       {showHerdr && (
         <HerdrImportDialog
           onClose={() => setShowHerdr(false)}
           onOpenWorkspace={(id) => {
-            setActiveId(id);
-            setNav("workspace");
+            openWorkspace(id);
           }}
         />
       )}
@@ -588,6 +626,27 @@ export function App() {
                 </select>
               </div>
             </div>
+            {spaces.length > 0 && (
+              <div>
+                <label htmlFor="new-workspace-space" className="block text-[10px] uppercase text-slate-400 mb-1">
+                  Space
+                </label>
+                <select
+                  id="new-workspace-space"
+                  value={newSpace}
+                  onChange={(e) => setNewSpace(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-black/40 px-2.5 py-2 text-slate-100"
+                >
+                  <option value="">No space</option>
+                  {spaces.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name}
+                      {sp.account ? ` (claude: ${sp.account})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <input
               value={newCwd}
               onChange={(e) => setNewCwd(e.target.value)}
@@ -636,8 +695,7 @@ export function App() {
             key={t.id}
             onClick={() => {
               if (t.workspaceId) {
-                setActiveId(t.workspaceId);
-                setNav("workspace");
+                openWorkspace(t.workspaceId);
               }
             }}
             className="cursor-pointer rounded-xl border border-slate-700 bg-[#121826]/95 p-3 shadow-2xl backdrop-blur"
