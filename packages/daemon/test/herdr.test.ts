@@ -28,8 +28,8 @@ const HC_LS = JSON.stringify({
   hidden_finished: 1,
   terminals: [
     { address: "t2p", agent: "claude-code", cwd: "/repo", state: "live", status: "working", where: "Pro / 1" },
-    { address: "t2r", name: "pr661-review", agent: "env", cwd: "/gdn", state: "live", where: "GDN / pr661-review" },
-    { address: "t4", agent: "bash", cwd: "/gdn", state: "finished", where: "GKE / 1" },
+    { address: "t2r", name: "pr123-review", agent: "env", cwd: "/acme", state: "live", where: "ACME / pr123-review" },
+    { address: "t4", agent: "bash", cwd: "/acme", state: "finished", where: "GKE / 1" },
     { address: "bad address", agent: "bash", state: "live" },
     "junk",
     { address: "t9", agent: "bash\u0007\u001b[31m", cwd: "relative/dir", state: "live", where: "  \u0000Term / 2  " },
@@ -40,7 +40,7 @@ describe("parseHerdrList", () => {
   it("keeps live terminals with valid addresses and sanitizes labels", () => {
     expect(parseHerdrList(HC_LS)).toEqual([
       { address: "t2p", name: null, agent: "claude-code", cwd: "/repo", status: "working", where: "Pro / 1" },
-      { address: "t2r", name: "pr661-review", agent: "env", cwd: "/gdn", status: null, where: "GDN / pr661-review" },
+      { address: "t2r", name: "pr123-review", agent: "env", cwd: "/acme", status: null, where: "ACME / pr123-review" },
       { address: "t9", name: null, agent: "bash[31m", cwd: null, status: null, where: "Term / 2" },
     ]);
   });
@@ -61,7 +61,7 @@ describe("parseHerdrList", () => {
 
 describe("herdr helpers", () => {
   it("names workspaces from the hc name, else the location", () => {
-    expect(herdrWorkspaceName({ address: "t2r", name: "pr661-review", where: "GDN / x" })).toBe("pr661-review (t2r)");
+    expect(herdrWorkspaceName({ address: "t2r", name: "pr123-review", where: "ACME / x" })).toBe("pr123-review (t2r)");
     expect(herdrWorkspaceName({ address: "t2p", name: null, where: "Pro / 1" })).toBe("Pro / 1 (t2p)");
     expect(herdrWorkspaceName({ address: "t1", name: null, where: null })).toBe("herdr (t1)");
   });
@@ -128,13 +128,22 @@ describe("Herdr import API", () => {
     vi.restoreAllMocks();
   });
 
+  it("imports one terminal once even when two requests race", async () => {
+    const [a, b] = await Promise.all([importTerminal("t2r"), importTerminal("t2r")]);
+    expect([a.status, b.status].sort()).toEqual([201, 400]);
+    const loser = a.status === 400 ? a : b;
+    expect(((await loser.json()) as { error: string }).error).toMatch(/already (being )?imported/);
+    expect(server.harness.store.getState().workspaces.filter((w) => w.herdr?.address === "t2r")).toHaveLength(1);
+    expect((await importTerminal("t2r")).status).toBe(400);
+  });
+
   it("imports a live terminal as a tmux workspace attached with hc, once", async () => {
     const res = await importTerminal("t2r");
     expect(res.status).toBe(201);
     const ws = (await res.json()) as { id: string; name: string; engine: string; backend: string; cwd: string };
-    expect(ws).toMatchObject({ name: "pr661-review (t2r)", engine: "shell", backend: "tmux", cwd: "/gdn", herdr: { address: "t2r" } });
+    expect(ws).toMatchObject({ name: "pr123-review (t2r)", engine: "shell", backend: "tmux", cwd: "/acme", herdr: { address: "t2r" } });
     expect(tmux().createSession).toHaveBeenLastCalledWith(
-      expect.objectContaining({ command: ["/opt/hc", "attach", "t2r"], cwd: "/gdn" })
+      expect.objectContaining({ command: ["/opt/hc", "attach", "t2r"], cwd: "/acme" })
     );
 
     const list = (await (await api("/api/herdr/terminals")).json()) as { available: boolean; terminals: Array<{ address: string; importedAs: string | null }> };
@@ -144,7 +153,7 @@ describe("Herdr import API", () => {
 
     const again = await importTerminal("t2r");
     expect(again.status).toBe(400);
-    expect(((await again.json()) as { error: string }).error).toMatch(/already imported as "pr661-review \(t2r\)"/);
+    expect(((await again.json()) as { error: string }).error).toMatch(/already imported as "pr123-review \(t2r\)"/);
   });
 
   it("reattaches with hc when the session is recreated", async () => {

@@ -107,6 +107,8 @@ export class JidokaHarness {
   readonly ops = new OpsManager();
   /** Replaceable in tests; only the explicit Herdr import ever runs hc. */
   herdr = new HerdrClient();
+  // Addresses being imported: the duplicate check runs before several awaits, so concurrent imports need a reservation.
+  private readonly herdrImports = new Set<string>();
   readonly agentStatus: AgentStatusService;
   readonly hierarchy: AgentHierarchy;
   private scheduler: PromptScheduler;
@@ -389,7 +391,6 @@ export class JidokaHarness {
     return tmuxSessions;
   }
 
-  /** Claude reads the context file (role, memory, tree note) through the --append-system-prompt wrapper. */
   /** What a workspace's tmux session runs: `hc attach` for a Herdr import, else the agent. */
   private async sessionCommand(ws: Pick<Workspace, "engine" | "herdr">, contextFile: string): Promise<string[]> {
     if (ws.herdr) return this.herdr.attachCommand(ws.herdr.address);
@@ -422,19 +423,26 @@ export class JidokaHarness {
     const target = parseHerdrAddress(address);
     const existing = this.store.getState().workspaces.find((w) => w.herdr?.address === target);
     if (existing) throw new ValidationError(`Herdr terminal ${target} is already imported as "${existing.name}"`);
-    const terminal = (await this.herdr.listLive()).find((t) => t.address === target);
-    if (!terminal) throw new ValidationError(`No live Herdr terminal ${target}`);
-    const ws = await this.createWorkspace({
-      engine: "shell",
-      backend: "tmux",
-      name: herdrWorkspaceName(terminal),
-      cwd: terminal.cwd ?? undefined,
-      herdr: { address: target },
-    });
-    logEvent("info", "herdr", "terminal_imported", { address: target, workspaceId: ws.id, agent: terminal.agent });
-    return ws;
+    if (this.herdrImports.has(target)) throw new ValidationError(`Herdr terminal ${target} is already being imported`);
+    this.herdrImports.add(target);
+    try {
+      const terminal = (await this.herdr.listLive()).find((t) => t.address === target);
+      if (!terminal) throw new ValidationError(`No live Herdr terminal ${target}`);
+      const ws = await this.createWorkspace({
+        engine: "shell",
+        backend: "tmux",
+        name: herdrWorkspaceName(terminal),
+        cwd: terminal.cwd ?? undefined,
+        herdr: { address: target },
+      });
+      logEvent("info", "herdr", "terminal_imported", { address: target, workspaceId: ws.id, agent: terminal.agent });
+      return ws;
+    } finally {
+      this.herdrImports.delete(target);
+    }
   }
 
+  /** Claude reads the context file (role, memory, tree note) through the --append-system-prompt wrapper. */
   private agentCommand(ws: Pick<Workspace, "engine">, contextFile: string): string[] {
     const command = engineCommand(ws.engine, { claudeSettingsPath: this.agentStatus.claudeSettingsPath });
     return withContextFile(ws.engine, command, contextFile);
