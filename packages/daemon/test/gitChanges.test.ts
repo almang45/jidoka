@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -154,5 +155,13 @@ describe("listChanges / fileDiff", { timeout: 30_000 }, () => {
     await write("huge.txt", "x".repeat(300 * 1024));
     expect((await listChanges(repo)).files[0]).toMatchObject({ path: "huge.txt", additions: null });
     expect(await fileDiff(repo, "huge.txt")).toMatchObject({ binary: false, truncated: true, diff: "" });
+  });
+
+  it("does not block on an untracked FIFO", async () => {
+    await write("seed.txt", "s\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "init");
+    execFileSync("mkfifo", [path.join(repo, "pipe")]);
+    expect(await fileDiff(repo, "pipe")).toMatchObject({ binary: true, diff: "" });
   });
 });

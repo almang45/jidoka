@@ -1,7 +1,9 @@
-import fs from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import type { ChangedFile, ChangeStatus, FileDiff, WorkspaceChanges } from "@jidoka/shared";
 import { NotFoundError } from "../knowledgeRoutes.js";
+import { errorCode } from "../log.js";
 import { ValidationError } from "../runtime/engines.js";
 import { runGit, tryGit } from "./gitExec.js";
 import { gitTopLevel } from "./worktree.js";
@@ -75,15 +77,33 @@ function isBinary(buf: Buffer): boolean {
 
 type UntrackedContent = { kind: "text"; text: string } | { kind: "binary" } | { kind: "too_large" };
 
+// O_NOFOLLOW: never read through a symlink; O_NONBLOCK: opening a FIFO must not hang the request.
+const OPEN_FLAGS = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
+
+async function openNoFollow(abs: string): Promise<FileHandle | null> {
+  try {
+    return await fs.open(abs, OPEN_FLAGS);
+  } catch (err) {
+    if (errorCode(err) === "ELOOP") return null;
+    throw err;
+  }
+}
+
+/** Reads through one handle, so the type and size checked are those of the bytes read. */
 async function readUntracked(top: string, rel: string): Promise<UntrackedContent> {
   const abs = insideTop(top, rel);
-  const stat = await fs.lstat(abs);
+  const handle = await openNoFollow(abs);
   // Git stores a symlink as its target; show that rather than following it out of the repo.
-  if (stat.isSymbolicLink()) return { kind: "text", text: await fs.readlink(abs) };
-  if (!stat.isFile()) return { kind: "binary" };
-  if (stat.size > MAX_UNTRACKED_BYTES) return { kind: "too_large" };
-  const buf = await fs.readFile(abs);
-  return isBinary(buf) ? { kind: "binary" } : { kind: "text", text: buf.toString("utf8") };
+  if (!handle) return { kind: "text", text: await fs.readlink(abs) };
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) return { kind: "binary" };
+    if (stat.size > MAX_UNTRACKED_BYTES) return { kind: "too_large" };
+    const buf = await handle.readFile();
+    return isBinary(buf) ? { kind: "binary" } : { kind: "text", text: buf.toString("utf8") };
+  } finally {
+    await handle.close();
+  }
 }
 
 function splitLines(text: string): string[] {
