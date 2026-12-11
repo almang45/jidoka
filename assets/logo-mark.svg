@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><filter id="glow" x="-250%" y="-250%" width="600%" height="600%"><feGaussianBlur stdDeviation="10"/></filter></defs>
+<g transform="translate(-23.2,-248.6) scale(1.55)">
+<circle cx="390" cy="230" r="23" fill="#F59E0B" opacity=".28" filter="url(#glow)"/>
+
+  <!-- amber masthead lamp -->
+  <circle cx="390" cy="230" r="11" fill="#F59E0B"/>
+  <!-- upright mast -->
+  <rect x="382" y="250" width="16" height="404" rx="7" fill="#E5E7EB"/>
+  <!-- bold right-facing chevron sail; deliberately separated from mast -->
+  <path d="M414 270 L660 430 Q669 436 660 444 L414 590 L414 520 L575 430 L414 340 Z" fill="#6366F1" stroke="#6366F1" stroke-linejoin="round" stroke-width="2"/>
+  <!-- right-going trapezoid hull with a gently raked bow -->
+  <path d="M270 690 Q270 684 278 684 L760 684 Q768 684 762 692 L702 758 Q698 763 690 763 L330 763 Q323 763 319 758 L270 698 Q266 692 270 690 Z" fill="#E5E7EB"/>
+
+</g></svg>

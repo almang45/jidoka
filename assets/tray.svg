@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">
+  <!-- Menu bar glyph on the 22 pt grid: the logo's strokes would be sub-pixel here. Linux trays get colour: indigo sail, slate mast and hull (readable on light and dark panels). -->
+  <rect x="4.5" y="2" width="2" height="14" rx=".6" fill="#64748B"/>
+  <path d="M8 3 L17.5 9.5 L8 16 V12.6 L12.6 9.5 L8 6.4 Z" fill="#6366F1"/>
+  <path d="M1.5 17.5 H20.5 L18 20.5 H4 Z" fill="#64748B"/>
+</svg>

@@ -4,6 +4,7 @@ use std::sync::{
     Mutex,
 };
 use tauri::{
+    image::Image,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     AppHandle, Emitter, Manager, RunEvent, State, Url,
@@ -14,6 +15,23 @@ use tauri_plugin_shell::{
 };
 
 struct DaemonState(Mutex<Option<CommandChild>>);
+
+// macOS menu bar icons are template images (alpha only) so they follow light/dark mode and highlight.
+#[cfg(target_os = "macos")]
+const TRAY_ICON: &[u8] = include_bytes!("../icons/tray-template.png");
+#[cfg(not(target_os = "macos"))]
+const TRAY_ICON: &[u8] = include_bytes!("../icons/tray.png");
+
+/// The dedicated tray icon, else the window icon so the tray still appears.
+fn tray_icon(app: &tauri::App) -> Option<Image<'static>> {
+    match Image::from_bytes(TRAY_ICON) {
+        Ok(icon) => Some(icon),
+        Err(err) => {
+            eprintln!("[nakhoda] cannot decode the tray icon, using the app icon: {err}");
+            app.default_window_icon().cloned().map(Image::to_owned)
+        }
+    }
+}
 
 /// Whether the updater plugin loaded; the web UI only checks for updates when it did.
 struct UpdaterEnabled(AtomicBool);
@@ -197,9 +215,13 @@ pub fn run() {
             let quit_i = MenuItem::with_id(app, "quit", "Quit Nakhoda", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &update_i, &quit_i])?;
 
-            if let Some(icon) = app.default_window_icon().cloned() {
-                let _ = TrayIconBuilder::new()
-                    .icon(icon)
+            if let Some(icon) = tray_icon(app) {
+                let builder = if cfg!(target_os = "macos") {
+                    TrayIconBuilder::new().icon_templated(icon)
+                } else {
+                    TrayIconBuilder::new().icon(icon)
+                };
+                let tray = builder
                     .menu(&menu)
                     .tooltip("Nakhoda — AI Agent Harness")
                     .on_menu_event(|app, event| match event.id.as_ref() {
@@ -225,6 +247,9 @@ pub fn run() {
                         _ => {}
                     })
                     .build(app);
+                if let Err(err) = tray {
+                    eprintln!("[nakhoda] failed to create the tray icon: {err}");
+                }
             }
 
             Ok(())
