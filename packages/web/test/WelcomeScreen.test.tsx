@@ -34,12 +34,22 @@ describe("WelcomeScreen", () => {
     await waitFor(() => expect(onCreate).toHaveBeenLastCalledWith("shell", "tmux"));
   });
 
-  it("falls back to the default when the picked profile is no longer discovered", async () => {
+  it("falls back to the default account when the picked profile is no longer discovered", async () => {
+    const onCreate = vi.fn(async () => undefined);
+    const { rerender } = render(<WelcomeScreen accounts={["personal", "work"]} defaultAccount="personal" onCreate={onCreate} />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "work" } });
+    rerender(<WelcomeScreen accounts={["personal"]} defaultAccount="personal" onCreate={onCreate} />);
+    expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("personal");
+    fireEvent.click(screen.getByRole("button", { name: "+ Claude Tmux (personal)" }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith("claude:personal", "tmux"));
+  });
+
+  it("starts on the first profile without a default, and on plain claude without any", async () => {
     const onCreate = vi.fn(async () => undefined);
     const { rerender } = render(<WelcomeScreen accounts={["personal", "work"]} onCreate={onCreate} />);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "work" } });
-    rerender(<WelcomeScreen accounts={["personal"]} onCreate={onCreate} />);
-    expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("");
+    expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("personal");
+    rerender(<WelcomeScreen accounts={[]} onCreate={onCreate} />);
+    expect(screen.queryByRole("combobox")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "+ Claude Tmux" }));
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith("claude", "tmux"));
   });
@@ -53,9 +63,10 @@ describe("WelcomeScreen", () => {
     expect(onImportHerdr).toHaveBeenCalledOnce();
   });
 
-  it("names the default account on the default choice", () => {
-    render(<WelcomeScreen accounts={["personal"]} defaultAccount="personal" onCreate={vi.fn()} />);
-    expect(screen.getByRole("option", { name: "default (personal)" })).toBeTruthy();
+  it("marks the default account and offers no separate default choice", () => {
+    render(<WelcomeScreen accounts={["personal", "work"]} defaultAccount="work" onCreate={vi.fn()} />);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["personal", "work (default)"]);
+    expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("work");
   });
 
   it("shows a failed launch instead of dropping it", async () => {

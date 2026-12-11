@@ -36,6 +36,8 @@ export interface TmuxSessionInfo {
   activity: number;
   cwd: string;
   currentCommand: string;
+  /** Title the program set with an OSC 0/2 escape; tmux defaults it to the host name. */
+  title?: string;
 }
 
 /** Env for every tmux client we spawn, control-mode attaches included. */
@@ -188,13 +190,14 @@ export class TmuxBackend {
       const out = await this.run([
         "list-sessions",
         "-F",
-        "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_activity}\t#{pane_current_path}\t#{pane_current_command}",
+        "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_activity}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_title}",
       ]);
       return out
         .split("\n")
         .filter(Boolean)
         .map((line) => {
-          const [name, windows, attached, activity, cwd, currentCommand] = line.split("\t");
+          // The title goes last and may itself hold tabs.
+          const [name, windows, attached, activity, cwd, currentCommand, ...title] = line.split("\t");
           return {
             name,
             windows: Number(windows) || 1,
@@ -202,6 +205,7 @@ export class TmuxBackend {
             activity: (Number(activity) || 0) * 1000,
             cwd: cwd || "",
             currentCommand: currentCommand || "",
+            title: title.join("\t"),
           };
         });
     } catch {

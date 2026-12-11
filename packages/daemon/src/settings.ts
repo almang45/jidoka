@@ -5,8 +5,27 @@ import type { AgentEngine, NakhodaSettings } from "@nakhoda/shared";
 import { CLAUDE_PROFILE_PATTERN, ValidationError } from "./runtime/engines.js";
 import { errorMessage, logEvent } from "./log.js";
 
+const MAX_WORKDIRS = 50;
+const MAX_PATH_CHARS = 4096;
+
 export function defaultSettings(): NakhodaSettings {
-  return { defaultClaudeAccount: null };
+  return { defaultClaudeAccount: null, workdirs: [] };
+}
+
+/** An absolute, normalized directory path (a leading ~ means home), or null when the value is unusable. */
+export function normalizeWorkdir(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_PATH_CHARS || trimmed.includes("\0")) return null;
+  const expanded = trimmed === "~" || trimmed.startsWith("~/") ? path.join(os.homedir(), trimmed.slice(1)) : trimmed;
+  if (!path.isAbsolute(expanded)) return null;
+  const resolved = path.resolve(expanded);
+  // Keep a trailing-slash-free form so the same folder is never listed twice.
+  return resolved.length > 1 ? resolved.replace(/\/+$/, "") : resolved;
+}
+
+function uniqueWorkdirs(values: string[]): string[] {
+  return [...new Set(values)].slice(0, MAX_WORKDIRS);
 }
 
 /** Settings read from state.json; an invalid value is dropped (and logged) rather than failing startup. */
@@ -19,19 +38,36 @@ export function normalizeSettings(raw: unknown): NakhodaSettings {
   } else if (account !== undefined && account !== null) {
     logEvent("warn", "settings", "invalid_default_account_dropped", { type: typeof account });
   }
+  const workdirs = (raw as Record<string, unknown>).workdirs;
+  if (Array.isArray(workdirs)) {
+    const valid = workdirs.map(normalizeWorkdir).filter((w): w is string => w !== null);
+    if (valid.length !== workdirs.length) {
+      logEvent("warn", "settings", "invalid_workdirs_dropped", { dropped: workdirs.length - valid.length });
+    }
+    settings.workdirs = uniqueWorkdirs(valid);
+  } else if (workdirs !== undefined) {
+    logEvent("warn", "settings", "invalid_workdirs_dropped", { type: typeof workdirs });
+  }
   return settings;
 }
 
+const SETTINGS_KEYS = new Set(["defaultClaudeAccount", "workdirs"]);
+
 /**
  * Validates a settings PATCH body. `defaultClaudeAccount` takes a discovered profile name, or
- * null/"" to go back to inheriting the daemon's CLAUDE_CONFIG_DIR.
+ * null/"" to go back to inheriting the daemon's CLAUDE_CONFIG_DIR. `workdirs` replaces the whole list.
  */
 export function parseSettingsPatch(body: Record<string, unknown>, accounts: string[]): Partial<NakhodaSettings> {
-  const unknownKeys = Object.keys(body).filter((k) => k !== "defaultClaudeAccount");
+  const unknownKeys = Object.keys(body).filter((k) => !SETTINGS_KEYS.has(k));
   if (unknownKeys.length > 0) throw new ValidationError(`Unknown setting: ${unknownKeys.join(", ")}`);
-  if (!("defaultClaudeAccount" in body)) return {};
-  const value = body.defaultClaudeAccount;
-  if (value === null || value === "") return { defaultClaudeAccount: null };
+  const patch: Partial<NakhodaSettings> = {};
+  if ("defaultClaudeAccount" in body) patch.defaultClaudeAccount = parseDefaultAccount(body.defaultClaudeAccount, accounts);
+  if ("workdirs" in body) patch.workdirs = parseWorkdirs(body.workdirs);
+  return patch;
+}
+
+function parseDefaultAccount(value: unknown, accounts: string[]): string | null {
+  if (value === null || value === "") return null;
   if (typeof value !== "string" || !CLAUDE_PROFILE_PATTERN.test(value)) {
     throw new ValidationError("defaultClaudeAccount must be a profile name ([A-Za-z0-9_-], max 64) or null");
   }
@@ -39,7 +75,34 @@ export function parseSettingsPatch(body: Record<string, unknown>, accounts: stri
     const known = accounts.length > 0 ? accounts.join(", ") : "none detected";
     throw new ValidationError(`Unknown Claude account "${value}" (detected: ${known})`);
   }
-  return { defaultClaudeAccount: value };
+  return value;
+}
+
+function parseWorkdirs(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new ValidationError("workdirs must be an array of absolute paths");
+  if (value.length > MAX_WORKDIRS) throw new ValidationError(`workdirs holds at most ${MAX_WORKDIRS} entries`);
+  return uniqueWorkdirs(
+    value.map((entry) => {
+      const dir = normalizeWorkdir(entry);
+      if (!dir) throw new ValidationError("Each workdir must be an absolute path (or start with ~/)");
+      return dir;
+    })
+  );
+}
+
+/** Rejects a workdir that is not an existing directory, so the launch form never offers a dead entry. */
+export async function assertWorkdirsExist(workdirs: string[], previous: string[]): Promise<void> {
+  for (const dir of workdirs) {
+    // Already-registered entries may be on an unmounted volume; only new ones must exist now.
+    if (previous.includes(dir)) continue;
+    let isDir = false;
+    try {
+      isDir = (await fs.stat(dir)).isDirectory();
+    } catch (err) {
+      throw new ValidationError(`Workdir ${dir} is not accessible: ${errorMessage(err)}`);
+    }
+    if (!isDir) throw new ValidationError(`Workdir ${dir} is not a directory`);
+  }
 }
 
 /** The config dir a profile maps to; matches engines.ts. */
@@ -51,7 +114,10 @@ export function claudeProfileDir(profile: string): string {
  * Pins plain `claude` to the default account at creation time, so the workspace shows (and keeps)
  * the account it really runs on. A default whose directory has since vanished is skipped with a warning.
  */
-export async function resolveDefaultEngine(engine: AgentEngine, settings: NakhodaSettings): Promise<AgentEngine> {
+export async function resolveDefaultEngine(
+  engine: AgentEngine,
+  settings: Pick<NakhodaSettings, "defaultClaudeAccount">
+): Promise<AgentEngine> {
   const account = settings.defaultClaudeAccount;
   if (engine !== "claude" || !account) return engine;
   try {

@@ -10,6 +10,7 @@ import { findKeyHandler, isMacPlatform } from "../terminalSearch";
 import { ChangesPanel } from "./ChangesPanel";
 import { CheckpointsButton } from "./CheckpointsButton";
 import { TerminalSearchBar } from "./TerminalSearchBar";
+import { workspaceLabel } from "../workspaceTree";
 
 const IS_MAC = typeof navigator !== "undefined" && isMacPlatform(navigator.userAgent);
 // Matches kept highlighted; past it the count reads "N+".
@@ -128,7 +129,9 @@ export function TerminalPane({ workspace, onDelete }: Props) {
       <div className="flex items-center justify-between border-b border-slate-800/80 bg-[#0e121a] px-3 py-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
           <TerminalIcon className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
-          <span className="font-medium text-slate-100 truncate">{workspace.name}</span>
+          <span className="font-medium text-slate-100 truncate" title={workspace.title ? workspace.name : undefined}>
+            {workspaceLabel(workspace)}
+          </span>
           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-slate-300">
             {workspace.backend}
           </span>

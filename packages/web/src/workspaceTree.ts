@@ -40,3 +40,8 @@ export function childStatusSummary(children: Workspace[]): string {
   const label = children.length === 1 ? "1 child" : `${children.length} children`;
   return [label, ...parts].join(" · ");
 }
+
+/** What the sidebar and pane header call a workspace: the session name its agent set, else its own name. */
+export function workspaceLabel(w: Pick<Workspace, "name" | "title">): string {
+  return w.title ?? w.name;
+}

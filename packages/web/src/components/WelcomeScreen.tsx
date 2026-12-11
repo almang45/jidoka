@@ -44,8 +44,9 @@ export function welcomeLaunchers(account: string): Launcher[] {
 
 export function WelcomeScreen({ accounts, defaultAccount = null, onCreate, onImportHerdr }: Readonly<Props>) {
   const [picked, setPicked] = useState("");
-  // A profile that dropped out of discovery falls back to the default instead of launching a missing CLAUDE_CONFIG_DIR.
-  const account = accounts.includes(picked) ? picked : "";
+  // Unpicked, or a profile that dropped out of discovery: the default account, else the first profile ("" without any).
+  const fallback = defaultAccount && accounts.includes(defaultAccount) ? defaultAccount : (accounts[0] ?? "");
+  const account = accounts.includes(picked) ? picked : fallback;
   const [error, setError] = useState<string | null>(null);
 
   const launch = async (engine: AgentEngine, backend: RuntimeBackend) => {
@@ -75,10 +76,9 @@ export function WelcomeScreen({ accounts, defaultAccount = null, onCreate, onImp
             onChange={(e) => setPicked(e.target.value)}
             className="rounded border border-slate-700 bg-black/40 px-2 py-1 text-slate-100"
           >
-            <option value="">{defaultAccount ? `default (${defaultAccount})` : "default"}</option>
             {accounts.map((acc) => (
               <option key={acc} value={acc}>
-                {acc}
+                {acc === defaultAccount ? `${acc} (default)` : acc}
               </option>
             ))}
           </select>

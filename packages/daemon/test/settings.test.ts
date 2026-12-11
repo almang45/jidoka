@@ -16,7 +16,7 @@ vi.mock("../src/ops/index.js", async () => ({
   OpsManager: (await import("./runtimeMocks.js")).MockOpsManager,
 }));
 
-const { normalizeSettings, parseSettingsPatch, resolveDefaultEngine, defaultSettings } = await import(
+const { assertWorkdirsExist, normalizeSettings, normalizeWorkdir, parseSettingsPatch, resolveDefaultEngine, defaultSettings } = await import(
   "../src/settings.js"
 );
 const { ValidationError } = await import("../src/runtime/engines.js");
@@ -47,9 +47,35 @@ describe("normalizeSettings", () => {
   });
 
   it("keeps a valid profile and drops an invalid one", () => {
-    expect(normalizeSettings({ defaultClaudeAccount: "personal" })).toEqual({ defaultClaudeAccount: "personal" });
-    expect(normalizeSettings({ defaultClaudeAccount: "../etc" })).toEqual({ defaultClaudeAccount: null });
-    expect(normalizeSettings({ defaultClaudeAccount: 7 })).toEqual({ defaultClaudeAccount: null });
+    expect(normalizeSettings({ defaultClaudeAccount: "personal" })).toEqual({ defaultClaudeAccount: "personal", workdirs: [] });
+    expect(normalizeSettings({ defaultClaudeAccount: "../etc" })).toEqual({ defaultClaudeAccount: null, workdirs: [] });
+    expect(normalizeSettings({ defaultClaudeAccount: 7 })).toEqual({ defaultClaudeAccount: null, workdirs: [] });
+  });
+
+  it("keeps valid workdirs, normalized and unique, and drops the rest", () => {
+    expect(
+      normalizeSettings({ workdirs: ["/repo/a/", "/repo/a", "relative", 3, "~/b", "/repo/../c"] }).workdirs
+    ).toEqual(["/repo/a", path.join(os.homedir(), "b"), "/c"]);
+    expect(normalizeSettings({ workdirs: "/repo" }).workdirs).toEqual([]);
+  });
+});
+
+describe("normalizeWorkdir", () => {
+  it.each([
+    ["/a/b/", "/a/b"],
+    ["/", "/"],
+    ["  /x  ", "/x"],
+    ["rel/path", null],
+    ["~user/x", null],
+    ["", null],
+    ["/a\0b", null],
+    [42, null],
+  ] as const)("%j -> %j", (input, expected) => {
+    expect(normalizeWorkdir(input)).toBe(expected);
+  });
+
+  it("expands ~ to home", () => {
+    expect(normalizeWorkdir("~")).toBe(os.homedir());
   });
 });
 
@@ -98,18 +124,47 @@ describe("resolveDefaultEngine", () => {
   });
 });
 
+describe("parseSettingsPatch workdirs", () => {
+  it("replaces the list, normalized, and leaves the account alone", () => {
+    expect(parseSettingsPatch({ workdirs: ["/a/", "/a", "/b"] }, [])).toEqual({ workdirs: ["/a", "/b"] });
+  });
+
+  it.each([
+    [{ workdirs: "/a" }, /array of absolute paths/],
+    [{ workdirs: ["rel"] }, /absolute path/],
+    [{ workdirs: Array.from({ length: 51 }, (_, i) => `/d${i}`) }, /at most 50/],
+  ])("rejects %j", (body, message) => {
+    expect(() => parseSettingsPatch(body, [])).toThrow(message);
+  });
+});
+
+describe("assertWorkdirsExist", () => {
+  it("accepts existing directories and already-registered entries, rejects new missing ones and files", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-workdirs-"));
+    try {
+      const file = path.join(dir, "f.txt");
+      await fs.writeFile(file, "x");
+      await expect(assertWorkdirsExist([dir, "/gone/old"], ["/gone/old"])).resolves.toBeUndefined();
+      await expect(assertWorkdirsExist([path.join(dir, "missing")], [])).rejects.toThrow(/is not accessible/);
+      await expect(assertWorkdirsExist([file], [])).rejects.toThrow(/is not a directory/);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("settings persistence", () => {
   it("round-trips through state.json and normalizes what it loads", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-settings-"));
     try {
       const store = new DataStore(dir);
       await store.init();
-      expect(store.getState().settings).toEqual({ defaultClaudeAccount: null });
+      expect(store.getState().settings).toEqual({ defaultClaudeAccount: null, workdirs: [] });
       store.getState().settings.defaultClaudeAccount = "personal";
       await store.flush();
       const reloaded = new DataStore(dir);
       await reloaded.init();
-      expect(reloaded.getState().settings).toEqual({ defaultClaudeAccount: "personal" });
+      expect(reloaded.getState().settings).toEqual({ defaultClaudeAccount: "personal", workdirs: [] });
 
       const file = path.join(dir, "state.json");
       const raw = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>;
@@ -117,7 +172,7 @@ describe("settings persistence", () => {
       await fs.writeFile(file, JSON.stringify(raw));
       const sanitized = new DataStore(dir);
       await sanitized.init();
-      expect(sanitized.getState().settings).toEqual({ defaultClaudeAccount: null });
+      expect(sanitized.getState().settings).toEqual({ defaultClaudeAccount: null, workdirs: [] });
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -155,7 +210,7 @@ describe("settings API", () => {
   });
 
   it("GET returns defaults; PATCH validates, persists and refreshes ops with the default", async () => {
-    expect(await (await api("/api/settings")).json()).toEqual({ defaultClaudeAccount: null });
+    expect(await (await api("/api/settings")).json()).toEqual({ defaultClaudeAccount: null, workdirs: [] });
 
     const bad = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ defaultClaudeAccount: "other" }) });
     expect(bad.status).toBe(400);
@@ -163,12 +218,24 @@ describe("settings API", () => {
 
     const ok = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ defaultClaudeAccount: "personal" }) });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ defaultClaudeAccount: "personal" });
+    expect(await ok.json()).toEqual({ defaultClaudeAccount: "personal", workdirs: [] });
     expect(server.harness.store.getState().settings.defaultClaudeAccount).toBe("personal");
     expect(ops().snapshot).toHaveBeenLastCalledWith(expect.any(Array), { defaultAccount: "personal" });
 
     const cleared = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ defaultClaudeAccount: null }) });
-    expect(await cleared.json()).toEqual({ defaultClaudeAccount: null });
+    expect(await cleared.json()).toEqual({ defaultClaudeAccount: null, workdirs: [] });
+  });
+
+  it("PATCH registers existing workdirs and rejects a missing one", async () => {
+    const ok = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ workdirs: [`${dir}/`] }) });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { workdirs: string[] }).workdirs).toEqual([dir]);
+    expect(server.harness.store.getState().settings.workdirs).toEqual([dir]);
+
+    const bad = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ workdirs: [dir, `${dir}/missing`] }) });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: string }).error).toMatch(/is not accessible/);
+    expect(server.harness.store.getState().settings.workdirs).toEqual([dir]);
   });
 
   it("new plain-claude workspaces are pinned to the default; explicit engines are kept", async () => {

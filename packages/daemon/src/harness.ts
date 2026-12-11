@@ -30,6 +30,7 @@ import type {
 import { DataStore } from "./store.js";
 import { TmuxBackend, type TmuxSessionInfo } from "./runtime/tmux.js";
 import { ChatBusyError, ChatRunner } from "./runtime/chatRunner.js";
+import { applyPaneTitles } from "./runtime/paneTitle.js";
 import {
   buildAgentEnv,
   ValidationError,
@@ -46,7 +47,7 @@ import { AgentStatusService, type HookReply } from "./agentStatus/statusService.
 import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
 import { SkillManager } from "./ops/skillManager.js";
 import { HerdrClient, HerdrUnavailableError, herdrWorkspaceName, parseHerdrAddress } from "./herdr.js";
-import { parseSettingsPatch, resolveDefaultEngine } from "./settings.js";
+import { assertWorkdirsExist, parseSettingsPatch, resolveDefaultEngine } from "./settings.js";
 import { SpaceService, herdrSpaceName, settingsForSpace } from "./spaces.js";
 import { prepareCliBinDir } from "./cliBin.js";
 import { removeNakhodaWorktree } from "./git/worktree.js";
@@ -211,6 +212,7 @@ export class NakhodaHarness {
   private async pollAgentStatus(): Promise<void> {
     try {
       const sessions = await this.tmux.listSessions();
+      this.syncPaneTitles(sessions);
       // -S 0: the visible pane only; the rules look at what the user would see right now.
       await this.agentStatus.pollScreens(this.store.getState().workspaces, sessions, (name) =>
         this.tmux.captureScreen(name, 0)
@@ -218,6 +220,13 @@ export class NakhodaHarness {
     } catch (err) {
       logEvent("error", "harness", "status_poll_failed", { error: errorMessage(err) });
     }
+  }
+
+  private syncPaneTitles(sessions: TmuxSessionInfo[]): void {
+    const changed = applyPaneTitles(this.store.getState().workspaces, sessions);
+    if (changed.length === 0) return;
+    this.store.scheduleSave();
+    for (const ws of changed) this.emit({ type: "workspace_updated", workspace: ws });
   }
 
   // Self-rescheduling so a slow poll (kubectl, gcloud, find, gh) never overlaps the next one.
@@ -345,9 +354,14 @@ export class NakhodaHarness {
   async updateSettings(body: Record<string, unknown>): Promise<NakhodaSettings> {
     const patch = parseSettingsPatch(body, await this.ops.discoverAccounts());
     const state = this.store.getState();
+    if (patch.workdirs) await assertWorkdirsExist(patch.workdirs, state.settings.workdirs);
     state.settings = { ...state.settings, ...patch };
     this.store.scheduleSave();
-    logEvent("info", "settings", "settings_updated", { ...patch });
+    // Paths can name private folders; log which settings changed, not their values.
+    logEvent("info", "settings", "settings_updated", {
+      ...(patch.defaultClaudeAccount === undefined ? {} : { defaultClaudeAccount: patch.defaultClaudeAccount }),
+      ...(patch.workdirs ? { workdirs: patch.workdirs.length } : {}),
+    });
     await this.refreshOps();
     return this.getSettings();
   }
