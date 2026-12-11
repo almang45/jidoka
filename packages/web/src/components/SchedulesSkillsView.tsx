@@ -9,10 +9,12 @@ import type {
 import { BookOpen, Clock, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { ChannelsPanel } from "./ChannelsPanel";
+import { EngineSelect, engineLabel } from "./EngineSelect";
 import { ScheduleEditor, useScheduleEdits } from "./ScheduleEditor";
 
 interface Props {
   schedules: ScheduledPrompt[];
+  accounts: string[];
 }
 
 const STATUS_STYLE: Record<NonNullable<ScheduledPrompt["lastStatus"]>, string> = {
@@ -52,7 +54,7 @@ function ScheduleRunInfo({ s }: { s: ScheduledPrompt }) {
   );
 }
 
-export function SchedulesSkillsView({ schedules }: Props) {
+export function SchedulesSkillsView({ schedules, accounts }: Props) {
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [name, setName] = useState("");
   const [cron, setCron] = useState("0 9 * * 1-5");
@@ -167,15 +169,15 @@ export function SchedulesSkillsView({ schedules }: Props) {
             )}
           </div>
           <div className="flex items-center justify-between gap-2">
-            <select
+            <EngineSelect
               value={engine}
-              onChange={(e) => setEngine(e.target.value as AgentEngine)}
+              onChange={setEngine}
+              accounts={accounts}
+              shell
+              shellLabel="Shell command"
+              ariaLabel="Engine"
               className="rounded border border-slate-700 bg-black/40 px-2.5 py-1.5 text-slate-200"
-            >
-              <option value="claude">Claude CLI</option>
-              <option value="agy">Antigravity CLI (agy)</option>
-              <option value="shell">Shell command</option>
-            </select>
+            />
             <button
               onClick={() => void handleAdd()}
               className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-500"
@@ -206,7 +208,7 @@ export function SchedulesSkillsView({ schedules }: Props) {
                     <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
                       {s.cron}
                     </span>
-                    <span className="text-[10px] text-slate-400">{s.engine}</span>
+                    <span className="text-[10px] text-slate-400">{engineLabel(s.engine, "Shell command")}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -249,6 +251,7 @@ export function SchedulesSkillsView({ schedules }: Props) {
                   <ScheduleEditor
                     schedule={s}
                     channels={channels?.channels ?? []}
+                    accounts={accounts}
                     onSubmit={(patch) => submitEdit(s.id, patch)}
                     onClose={() => setEditingId(null)}
                   />

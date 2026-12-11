@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type { AgentEngine, DeliveryChannelInfo, ScheduleNotifyOn, ScheduledPrompt } from "@jidoka/shared";
 import { api, type SchedulePatch } from "../api";
+import { EngineSelect } from "./EngineSelect";
 
 const PATCH_KEYS = ["name", "cron", "prompt", "engine", "deliver", "notifyOn"] as const;
 
@@ -68,14 +69,13 @@ export function useScheduleEdits(schedules: ScheduledPrompt[]) {
 interface EditorProps {
   schedule: ScheduledPrompt;
   channels: DeliveryChannelInfo[];
+  accounts: string[];
   onSubmit: (patch: SchedulePatch) => Promise<void>;
   onClose: () => void;
 }
 
-const ENGINES: AgentEngine[] = ["claude", "agy", "shell"];
-
 /** Sends only changed fields so the server validates exactly what the user touched. */
-export function ScheduleEditor({ schedule, channels, onSubmit, onClose }: EditorProps) {
+export function ScheduleEditor({ schedule, channels, accounts, onSubmit, onClose }: EditorProps) {
   const [name, setName] = useState(schedule.name);
   const [cron, setCron] = useState(schedule.cron);
   const [prompt, setPrompt] = useState(schedule.prompt);
@@ -85,7 +85,6 @@ export function ScheduleEditor({ schedule, channels, onSubmit, onClose }: Editor
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const engineOptions = ENGINES.includes(schedule.engine) ? ENGINES : [schedule.engine, ...ENGINES];
   // Keep ids that are no longer configured visible so saving does not silently drop them.
   const channelIds = [...new Set([...channels.map((c) => c.id), ...(schedule.deliver ?? [])])];
 
@@ -127,13 +126,15 @@ export function ScheduleEditor({ schedule, channels, onSubmit, onClose }: Editor
       </div>
       <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} aria-label="Prompt" rows={2} className={`${input} w-full`} />
       <div className="flex flex-wrap items-center gap-3 text-slate-400">
-        <select value={engine} onChange={(e) => setEngine(e.target.value as AgentEngine)} aria-label="Engine" className={input}>
-          {engineOptions.map((e) => (
-            <option key={e} value={e}>
-              {e}
-            </option>
-          ))}
-        </select>
+        <EngineSelect
+          value={engine}
+          onChange={setEngine}
+          accounts={accounts}
+          shell
+          shellLabel="Shell command"
+          ariaLabel="Engine"
+          className={input}
+        />
         <span>Deliver:</span>
         {channelIds.length === 0 && <span className="text-slate-500">no channels configured</span>}
         {channelIds.map((id) => (

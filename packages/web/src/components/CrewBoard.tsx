@@ -9,14 +9,17 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { EngineSelect, engineLabel } from "./EngineSelect";
 
 interface Props {
   crew: CrewMember[];
   jobs: CrewJob[];
   onOpenWorkspace: (workspaceId: string) => void;
+  /** Claude profiles the daemon discovered; each becomes a "Claude (<name>)" engine choice. */
+  accounts: string[];
 }
 
-export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
+export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts }: Props) {
   const [showHire, setShowHire] = useState(false);
   const [showNewJob, setShowNewJob] = useState(false);
   const [memoryCrew, setMemoryCrew] = useState<CrewMember | null>(null);
@@ -204,7 +207,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
                     {m.name}
                   </div>
                   <div className="text-[10px] font-mono text-indigo-300">
-                    {m.engine}
+                    {engineLabel(m.engine)}
                     {m.templateSlug && <span className="text-slate-500"> · {m.templateSlug}</span>}
                   </div>
                 </div>
@@ -396,14 +399,13 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
               rows={3}
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             />
-            <select
+            <EngineSelect
               value={hireEngine}
-              onChange={(e) => setHireEngine(e.target.value as AgentEngine)}
+              onChange={setHireEngine}
+              accounts={accounts}
+              ariaLabel="Engine"
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
-            >
-              <option value="claude">Claude CLI</option>
-              <option value="agy">Antigravity CLI (agy)</option>
-            </select>
+            />
             <input
               value={hireCwd}
               onChange={(e) => setHireCwd(e.target.value)}
@@ -450,7 +452,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace }: Props) {
             >
               {crew.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name} ({c.engine})
+                  {c.name} ({engineLabel(c.engine)})
                 </option>
               ))}
             </select>

@@ -17,7 +17,7 @@ Jidoka is **tmux-only**: tmux is its single terminal runtime and it does not she
 
 ## Features
 
-- **Multi-Engine Agent Launcher**: Run **Claude CLI** (including auto-discovered multi-account `~/.claude-*` profiles), **Antigravity CLI (`agy`)**, or raw shells. Strips `ANTHROPIC_API_KEY` by default so Claude stays on your plan unless `JIDOKA_USE_API_KEY=1`.
+- **Multi-Engine Agent Launcher**: Run **Claude CLI** (including auto-discovered multi-account `~/.claude-*` profiles, offered as "Claude (<profile>)" wherever an engine is picked: welcome screen, New Workspace, Hire Crew, schedules), **Antigravity CLI (`agy`)**, or raw shells. **Claude Tmux** is the interactive Claude Code TUI in tmux (status hooks, web permission approvals, attachable); **Claude Chat** runs headless `claude -p` per message in the web chat, so tools that need permission are refused. Strips `ANTHROPIC_API_KEY` by default so Claude stays on your plan unless `JIDOKA_USE_API_KEY=1`.
 - **Multi-Backend Multiplexer**:
   - **Tmux** (`tmux -L jidoka`) persistent sessions & horizontal/vertical splits, streamed to `xterm.js` through a tmux control-mode client (`tmux -C`). Sessions survive page reloads and daemon restarts.
   - **Structured Chat Stream** (`claude -p --output-format stream-json --verbose` with `--resume`, tool call accordions, token & cost tracking).

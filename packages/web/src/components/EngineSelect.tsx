@@ -1,0 +1,63 @@
+import type { AgentEngine } from "@jidoka/shared";
+
+export interface EngineChoiceOptions {
+  /** Claude profiles discovered by the daemon (~/.claude-<name>, JIDOKA_ACCOUNTS or config.json). */
+  accounts: string[];
+  agy?: boolean;
+  shell?: boolean;
+  shellLabel?: string;
+}
+
+export interface EngineChoice {
+  value: AgentEngine;
+  label: string;
+}
+
+export function engineLabel(engine: AgentEngine, shellLabel = "Raw Shell"): string {
+  if (engine.startsWith("claude:")) return `Claude (${engine.slice("claude:".length)})`;
+  switch (engine) {
+    case "claude":
+      return "Claude (default account)";
+    case "agy":
+      return "Antigravity CLI (agy)";
+    case "shell":
+      return shellLabel;
+    default:
+      return engine;
+  }
+}
+
+export function engineChoices(opts: EngineChoiceOptions, current?: AgentEngine): EngineChoice[] {
+  const values: AgentEngine[] = ["claude", ...opts.accounts.map((acc): AgentEngine => `claude:${acc}`)];
+  if (opts.agy !== false) values.push("agy");
+  if (opts.shell) values.push("shell");
+  // Keep a saved engine selectable even when its profile is no longer discovered.
+  if (current && !values.includes(current)) values.unshift(current);
+  return values.map((value) => ({ value, label: engineLabel(value, opts.shellLabel) }));
+}
+
+interface Props extends EngineChoiceOptions {
+  value: AgentEngine;
+  onChange: (engine: AgentEngine) => void;
+  className?: string;
+  id?: string;
+  ariaLabel?: string;
+}
+
+export function EngineSelect({ value, onChange, className, id, ariaLabel, ...opts }: Readonly<Props>) {
+  return (
+    <select
+      id={id}
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(e) => onChange(e.target.value as AgentEngine)}
+      className={className}
+    >
+      {engineChoices(opts, value).map((c) => (
+        <option key={c.value} value={c.value}>
+          {c.label}
+        </option>
+      ))}
+    </select>
+  );
+}
