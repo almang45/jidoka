@@ -23,6 +23,7 @@ describe("change parsing", () => {
     expect(statusFromCode("A ")).toBe("added");
     expect(statusFromCode("AM")).toBe("added");
     expect(statusFromCode("AD")).toBeNull();
+    expect(statusFromCode(" A")).toBe("added");
     expect(statusFromCode(" D")).toBe("deleted");
     expect(statusFromCode("D ")).toBe("deleted");
     expect(statusFromCode(" T")).toBe("typechange");
@@ -40,8 +41,8 @@ describe("change parsing", () => {
 
   it("parses -z numstat records, with null counts for binaries", () => {
     const counts = parseNumstatZ("3\t1\tsrc/a.ts\0-\t-\timg.png\0garbage\0");
-    expect(counts.get("src/a.ts")).toEqual({ additions: 3, deletions: 1 });
-    expect(counts.get("img.png")).toEqual({ additions: null, deletions: null });
+    expect(counts.get("src/a.ts")).toEqual({ additions: 3, deletions: 1, binary: false });
+    expect(counts.get("img.png")).toEqual({ additions: null, deletions: null, binary: true });
     expect(counts.size).toBe(2);
   });
 
@@ -92,7 +93,7 @@ describe("listChanges / fileDiff", { timeout: 30_000 }, () => {
     git(repo, "add", "first.txt");
     const changes = await listChanges(repo);
     expect(changes).toMatchObject({ isRepo: true, branch: "main", head: null });
-    expect(changes.files).toEqual([{ path: "first.txt", status: "added", additions: 1, deletions: 0 }]);
+    expect(changes.files).toEqual([{ path: "first.txt", status: "added", additions: 1, deletions: 0, binary: false }]);
     expect((await fileDiff(repo, "first.txt")).diff).toContain("+one");
   });
 
@@ -112,11 +113,11 @@ describe("listChanges / fileDiff", { timeout: 30_000 }, () => {
     const changes = await listChanges(repo);
     expect(changes.head).toMatch(/^[0-9a-f]{7,}$/);
     expect(changes.files).toEqual([
-      { path: "bin.dat", status: "modified", additions: null, deletions: null },
-      { path: "blob.bin", status: "untracked", additions: null, deletions: 0 },
-      { path: "drop.txt", status: "deleted", additions: 0, deletions: 1 },
-      { path: "keep.txt", status: "modified", additions: 2, deletions: 1 },
-      { path: "new file.txt", status: "untracked", additions: 2, deletions: 0 },
+      { path: "bin.dat", status: "modified", additions: null, deletions: null, binary: true },
+      { path: "blob.bin", status: "untracked", additions: null, deletions: 0, binary: true },
+      { path: "drop.txt", status: "deleted", additions: 0, deletions: 1, binary: false },
+      { path: "keep.txt", status: "modified", additions: 2, deletions: 1, binary: false },
+      { path: "new file.txt", status: "untracked", additions: 2, deletions: 0, binary: false },
     ]);
 
     const keep = await fileDiff(repo, "keep.txt");
@@ -127,6 +128,18 @@ describe("listChanges / fileDiff", { timeout: 30_000 }, () => {
     expect(await fileDiff(repo, "blob.bin")).toMatchObject({ status: "untracked", binary: true, diff: "" });
     expect((await fileDiff(repo, "new file.txt")).diff).toContain("+++ b/new file.txt");
     expect((await fileDiff(repo, "drop.txt")).diff).toMatch(/^-x$/m);
+  });
+
+  it("lists an intent-to-add file as added, with its diff", async () => {
+    await write("seed.txt", "s\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "init");
+    await write("later.txt", "l1\nl2\n");
+    git(repo, "add", "-N", "later.txt");
+    expect((await listChanges(repo)).files).toEqual([
+      { path: "later.txt", status: "added", additions: 2, deletions: 0, binary: false },
+    ]);
+    expect(await fileDiff(repo, "later.txt")).toMatchObject({ status: "added", binary: false });
   });
 
   it("serves only paths git reports as changed", async () => {
@@ -153,7 +166,7 @@ describe("listChanges / fileDiff", { timeout: 30_000 }, () => {
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "init");
     await write("huge.txt", "x".repeat(300 * 1024));
-    expect((await listChanges(repo)).files[0]).toMatchObject({ path: "huge.txt", additions: null });
+    expect((await listChanges(repo)).files[0]).toMatchObject({ path: "huge.txt", additions: null, binary: false });
     expect(await fileDiff(repo, "huge.txt")).toMatchObject({ binary: false, truncated: true, diff: "" });
   });
 

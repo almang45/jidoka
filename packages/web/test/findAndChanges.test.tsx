@@ -9,8 +9,9 @@ const changes: WorkspaceChanges = {
   head: "abc1234",
   truncated: true,
   files: [
-    { path: "src/a.ts", status: "modified", additions: 1, deletions: 1 },
-    { path: "logo.png", status: "untracked", additions: null, deletions: 0 },
+    { path: "src/a.ts", status: "modified", additions: 1, deletions: 1, binary: false },
+    { path: "logo.png", status: "untracked", additions: null, deletions: 0, binary: true },
+    { path: "huge.log", status: "untracked", additions: null, deletions: 0, binary: false },
   ],
 };
 const diffs: Record<string, FileDiff> = {
@@ -37,7 +38,7 @@ vi.mock("../src/api", () => ({
 
 const { api } = await import("../src/api");
 const { parseDiffLines } = await import("../src/diffView");
-const { isFindShortcut, isMacPlatform, isValidRegex } = await import("../src/terminalSearch");
+const { findKeyHandler, isFindShortcut, isMacPlatform, isValidRegex } = await import("../src/terminalSearch");
 const { TerminalSearchBar } = await import("../src/components/TerminalSearchBar");
 const { ChangesPanel } = await import("../src/components/ChangesPanel");
 
@@ -81,6 +82,22 @@ describe("find shortcut", () => {
     expect(isFindShortcut(key({ ctrlKey: true }), false)).toBe(false);
     expect(isFindShortcut(key({ metaKey: true, altKey: true }), true)).toBe(false);
     expect(isFindShortcut(key({ metaKey: true, key: "g" }), true)).toBe(false);
+  });
+
+  it("opens find and stops the browser's own find bar, passing other keys to the shell", () => {
+    const openFind = vi.fn();
+    const handler = findKeyHandler(true, openFind);
+    const find = new KeyboardEvent("keydown", { key: "f", metaKey: true, cancelable: true });
+    expect(handler(find)).toBe(false);
+    expect(find.defaultPrevented).toBe(true);
+    expect(openFind).toHaveBeenCalledOnce();
+
+    const release = new KeyboardEvent("keyup", { key: "f", metaKey: true, cancelable: true });
+    const typing = new KeyboardEvent("keydown", { key: "f", cancelable: true });
+    expect(handler(release)).toBe(true);
+    expect(handler(typing)).toBe(true);
+    expect(typing.defaultPrevented).toBe(false);
+    expect(openFind).toHaveBeenCalledOnce();
   });
 
   it("detects the platform and validates patterns", () => {
@@ -167,6 +184,7 @@ describe("ChangesPanel", () => {
     expect(screen.getByText("Diff truncated.")).toBeTruthy();
     expect(screen.getByText("More files changed than listed.")).toBeTruthy();
     expect(screen.getByText("bin")).toBeTruthy();
+    expect(screen.getByText("large")).toBeTruthy();
 
     fireEvent.click(screen.getByTitle("untracked: logo.png"));
     await waitFor(() => expect(screen.getByText("Binary file: no text diff.")).toBeTruthy());
@@ -197,10 +215,37 @@ describe("ChangesPanel", () => {
     fireEvent.click(screen.getByTitle("Uncommitted changes in this workspace's repository"));
     await waitFor(() => expect(screen.getByText("daemon down")).toBeTruthy());
 
-    vi.mocked(api.getChanges).mockResolvedValueOnce({ ...changes, files: [{ path: "gone.txt", status: "deleted", additions: 0, deletions: 1 }] });
+    vi.mocked(api.getChanges).mockResolvedValueOnce({ ...changes, files: [{ path: "gone.txt", status: "deleted", additions: 0, deletions: 1, binary: false }] });
     fireEvent.click(screen.getByLabelText("Refresh changes"));
     await waitFor(() => expect(screen.getByText("No uncommitted change to gone.txt")).toBeTruthy());
     expect(screen.getByText("Select a file.")).toBeTruthy();
+  });
+
+  it("keeps the diff of the file picked last when an earlier request answers later", async () => {
+    let answerSlow: (d: FileDiff) => void = () => undefined;
+    vi.mocked(api.getFileDiff).mockImplementationOnce(
+      () => new Promise<FileDiff>((resolve) => (answerSlow = resolve))
+    );
+    render(<ChangesPanel workspace={workspace} />);
+    fireEvent.click(screen.getByTitle("Uncommitted changes in this workspace's repository"));
+    await waitFor(() => expect(api.getFileDiff).toHaveBeenCalledWith("ws-1", "src/a.ts"));
+
+    fireEvent.click(screen.getByTitle("untracked: logo.png"));
+    await waitFor(() => expect(screen.getByText("Binary file: no text diff.")).toBeTruthy());
+    answerSlow(diffs["src/a.ts"]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText("Binary file: no text diff.")).toBeTruthy();
+    expect(screen.queryByText("+new")).toBeNull();
+
+    // A click made while Refresh is loading the list is the selection Refresh keeps.
+    let answerList: (c: WorkspaceChanges) => void = () => undefined;
+    vi.mocked(api.getChanges).mockImplementationOnce(() => new Promise<WorkspaceChanges>((resolve) => (answerList = resolve)));
+    fireEvent.click(screen.getByLabelText("Refresh changes"));
+    fireEvent.click(screen.getByTitle("modified: src/a.ts"));
+    await waitFor(() => expect(screen.getByText("+new")).toBeTruthy());
+    answerList(changes);
+    await waitFor(() => expect(api.getFileDiff).toHaveBeenLastCalledWith("ws-1", "src/a.ts"));
+    expect(screen.getByText("+new")).toBeTruthy();
   });
 
   it("explains an empty diff body", async () => {

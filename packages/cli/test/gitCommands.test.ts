@@ -119,8 +119,8 @@ describe("jidoka changes / diff", () => {
     head: "abc1234",
     truncated: true,
     files: [
-      { path: "src/a.ts", status: "modified", additions: 3, deletions: 1 },
-      { path: "logo.png", status: "untracked", additions: null, deletions: 0 },
+      { path: "src/a.ts", status: "modified", additions: 3, deletions: 1, binary: false },
+      { path: "logo.png", status: "untracked", additions: null, deletions: 0, binary: true },
     ],
   };
   const diffs: Record<string, FileDiff> = {
@@ -138,6 +138,10 @@ describe("jidoka changes / diff", () => {
 
   it("formats status letters and counts", () => {
     expect(formatChange(changes.files[0])).toBe("M +3 -1        src/a.ts");
+    expect(formatChange(changes.files[1])).toBe("? binary       logo.png");
+    expect(formatChange({ path: "big.txt", status: "untracked", additions: null, deletions: 0, binary: false })).toBe(
+      "? large        big.txt"
+    );
     expect(formatChange(changes.files[1])).toBe("? binary       logo.png");
   });
 

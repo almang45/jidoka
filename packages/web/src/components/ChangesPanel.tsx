@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { ChangedFile, ChangeStatus, FileDiff, Workspace, WorkspaceChanges } from "@jidoka/shared";
 import { FileDiff as FileDiffIcon, GitCompare, RefreshCw, X } from "lucide-react";
 import { api } from "../api";
@@ -31,7 +31,8 @@ function errorText(err: unknown): string {
 }
 
 function Counts({ file }: { file: ChangedFile }) {
-  if (file.additions === null) return <span className="text-slate-500">bin</span>;
+  if (file.binary) return <span className="text-slate-500">bin</span>;
+  if (file.additions === null) return <span className="text-slate-500" title="Too large to count">large</span>;
   return (
     <span className="font-mono">
       <span className="text-emerald-400">+{file.additions}</span>{" "}
@@ -72,19 +73,32 @@ export function ChangesPanel({ workspace }: Props) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Only the newest diff request may land: a slow earlier one must not overwrite the file now selected.
+  const diffRequest = useRef(0);
+  // Refresh reads the selection through a ref so a click made while the list loads is kept.
+  const selectedRef = useRef<string | null>(null);
+
+  const select = useCallback((file: string | null) => {
+    selectedRef.current = file;
+    setSelected(file);
+  }, []);
 
   const showDiff = useCallback(
     async (file: string) => {
-      setSelected(file);
+      select(file);
+      const request = ++diffRequest.current;
       try {
-        setDiff(await api.getFileDiff(workspace.id, file));
+        const next = await api.getFileDiff(workspace.id, file);
+        if (request !== diffRequest.current) return;
+        setDiff(next);
         setError(null);
       } catch (err) {
+        if (request !== diffRequest.current) return;
         setDiff(null);
         setError(errorText(err));
       }
     },
-    [workspace.id]
+    [workspace.id, select]
   );
 
   const load = useCallback(async () => {
@@ -93,10 +107,11 @@ export function ChangesPanel({ workspace }: Props) {
       const next = await api.getChanges(workspace.id);
       setChanges(next);
       setError(null);
-      const keep = next.files.find((f) => f.path === selected)?.path ?? next.files[0]?.path ?? null;
+      const keep = next.files.find((f) => f.path === selectedRef.current)?.path ?? next.files[0]?.path ?? null;
       if (keep) await showDiff(keep);
       else {
-        setSelected(null);
+        diffRequest.current++;
+        select(null);
         setDiff(null);
       }
     } catch (err) {
@@ -104,7 +119,7 @@ export function ChangesPanel({ workspace }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [workspace.id, selected, showDiff]);
+  }, [workspace.id, showDiff, select]);
 
   // Fetched on open and on Refresh: a diff of a busy agent's tree is stale within seconds anyway.
   const openPanel = () => {

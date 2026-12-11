@@ -38,9 +38,14 @@ const STATUS_LETTER: Record<ChangeStatus, string> = {
   typechange: "T",
 };
 
+function changeCounts(f: ChangedFile): string {
+  if (f.binary) return "binary";
+  if (f.additions === null) return "large";
+  return `+${f.additions} -${f.deletions ?? 0}`;
+}
+
 export function formatChange(f: ChangedFile): string {
-  const counts = f.additions === null ? "binary" : `+${f.additions} -${f.deletions ?? 0}`;
-  return `${STATUS_LETTER[f.status]} ${counts.padEnd(12)} ${f.path}`;
+  return `${STATUS_LETTER[f.status]} ${changeCounts(f).padEnd(12)} ${f.path}`;
 }
 
 function printDiff(d: FileDiff, out: CliOutput): void {

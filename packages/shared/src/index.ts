@@ -496,9 +496,11 @@ export interface ChangedFile {
   /** Repo-relative, forward slashes. */
   path: string;
   status: ChangeStatus;
-  /** Null for binary files and untracked files too large to count. */
+  /** Null for binary files and untracked files too large or gone before they could be counted. */
   additions: number | null;
   deletions: number | null;
+  /** Git (or the NUL sniff, for untracked files) sees binary content; null counts alone do not mean binary. */
+  binary: boolean;
 }
 
 /** Working tree (staged and unstaged) compared with HEAD. */

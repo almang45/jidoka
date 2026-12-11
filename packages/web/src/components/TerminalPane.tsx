@@ -6,7 +6,7 @@ import type { Workspace } from "@jidoka/shared";
 import { Columns2, Rows2, Search, Square, Terminal as TerminalIcon, Trash2 } from "lucide-react";
 import { api, getWsBase } from "../api";
 import { wsProtocols } from "../auth";
-import { isFindShortcut, isMacPlatform } from "../terminalSearch";
+import { findKeyHandler, isMacPlatform } from "../terminalSearch";
 import { ChangesPanel } from "./ChangesPanel";
 import { CheckpointsButton } from "./CheckpointsButton";
 import { TerminalSearchBar } from "./TerminalSearchBar";
@@ -62,13 +62,7 @@ export function TerminalPane({ workspace, onDelete }: Props) {
     term.loadAddon(search);
     termRef.current = term;
     searchRef.current = search;
-    term.attachCustomKeyEventHandler((e) => {
-      if (e.type === "keydown" && isFindShortcut(e, IS_MAC)) {
-        setSearchOpen(true);
-        return false;
-      }
-      return true;
-    });
+    term.attachCustomKeyEventHandler(findKeyHandler(IS_MAC, () => setSearchOpen(true)));
     term.open(el);
     fit.fit();
 

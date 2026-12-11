@@ -7,6 +7,17 @@ export function isFindShortcut(
   return mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey && !e.metaKey;
 }
 
+/** xterm key handler: opens the find bar on the shortcut; returning false keeps the key from the shell. */
+export function findKeyHandler(mac: boolean, openFind: () => void): (e: KeyboardEvent) => boolean {
+  return (e) => {
+    if (e.type !== "keydown" || !isFindShortcut(e, mac)) return true;
+    // Returning false only stops xterm; without this the browser opens its own find bar too.
+    e.preventDefault();
+    openFind();
+    return false;
+  };
+}
+
 export function isMacPlatform(userAgent: string): boolean {
   return /Mac|iPhone|iPad/.test(userAgent);
 }

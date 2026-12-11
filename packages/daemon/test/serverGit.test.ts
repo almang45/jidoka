@@ -163,7 +163,7 @@ describe("worktree & checkpoint API", { timeout: 30_000 }, () => {
 
     const changes = await api<WorkspaceChanges>(`/api/workspaces/${ws.id}/changes`);
     expect(changes.status).toBe(200);
-    expect(changes.body.files).toEqual([{ path: "f.txt", status: "modified", additions: 1, deletions: 1 }]);
+    expect(changes.body.files).toEqual([{ path: "f.txt", status: "modified", additions: 1, deletions: 1, binary: false }]);
 
     const diff = await api<FileDiff>(`/api/workspaces/${ws.id}/diff?path=${encodeURIComponent("f.txt")}`);
     expect(diff.body.diff).toMatch(/^\+v2$/m);

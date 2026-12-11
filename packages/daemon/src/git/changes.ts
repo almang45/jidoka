@@ -26,7 +26,8 @@ export function statusFromCode(code: string): ChangeStatus | null {
   if (code === "??") return "untracked";
   if (CONFLICT_CODES.has(code)) return "conflicted";
   const [x, y] = [code[0], code[1]];
-  if (x === "A") return y === "D" ? null : "added";
+  // " A" is an intent-to-add (git add -N) file: new in the working tree, nothing staged yet.
+  if (x === "A" || y === "A") return y === "D" ? null : "added";
   if (x === "D" || y === "D") return "deleted";
   if (x === "T" || y === "T") return "typechange";
   return "modified";
@@ -44,14 +45,17 @@ export function parsePorcelainZ(out: string): StatusEntry[] {
   return entries;
 }
 
-export function parseNumstatZ(out: string): Map<string, { additions: number | null; deletions: number | null }> {
-  const counts = new Map<string, { additions: number | null; deletions: number | null }>();
+type Counts = Pick<ChangedFile, "additions" | "deletions" | "binary">;
+
+export function parseNumstatZ(out: string): Map<string, Counts> {
+  const counts = new Map<string, Counts>();
   for (const record of out.split("\0")) {
     const match = /^(-|\d+)\t(-|\d+)\t(.+)$/s.exec(record);
     if (!match) continue;
     counts.set(match[3], {
       additions: match[1] === "-" ? null : Number(match[1]),
       deletions: match[2] === "-" ? null : Number(match[2]),
+      binary: match[1] === "-",
     });
   }
   return counts;
@@ -129,13 +133,16 @@ export function capDiff(diff: string, max = MAX_DIFF_CHARS): { diff: string; tru
   return { diff: diff.slice(0, cut > 0 ? cut + 1 : max), truncated: true };
 }
 
-async function untrackedCounts(top: string, rel: string): Promise<{ additions: number | null; deletions: number | null }> {
+async function untrackedCounts(top: string, rel: string): Promise<Counts> {
   try {
     const content = await readUntracked(top, rel);
-    return { additions: content.kind === "text" ? splitLines(content.text).length : null, deletions: 0 };
-  } catch {
+    if (content.kind === "text") return { additions: splitLines(content.text).length, deletions: 0, binary: false };
+    return { additions: null, deletions: 0, binary: content.kind === "binary" };
+  } catch (err) {
     // The file vanished between status and read: an agent is still writing; counts are cosmetic.
-    return { additions: null, deletions: 0 };
+    const code = errorCode(err);
+    if (code === "ENOENT" || code === "ENOTDIR") return { additions: null, deletions: 0, binary: false };
+    throw err;
   }
 }
 
@@ -159,7 +166,7 @@ export async function listChanges(dir: string): Promise<WorkspaceChanges> {
       ...e,
       ...(e.status === "untracked"
         ? await untrackedCounts(top, e.path)
-        : (numstat.get(e.path) ?? { additions: null, deletions: null })),
+        : (numstat.get(e.path) ?? { additions: null, deletions: null, binary: false })),
     }))
   );
   return {
