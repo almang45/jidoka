@@ -70,12 +70,13 @@ interface EditorProps {
   schedule: ScheduledPrompt;
   channels: DeliveryChannelInfo[];
   accounts: string[];
+  defaultAccount: string | null;
   onSubmit: (patch: SchedulePatch) => Promise<void>;
   onClose: () => void;
 }
 
 /** Sends only changed fields so the server validates exactly what the user touched. */
-export function ScheduleEditor({ schedule, channels, accounts, onSubmit, onClose }: EditorProps) {
+export function ScheduleEditor({ schedule, channels, accounts, defaultAccount, onSubmit, onClose }: EditorProps) {
   const [name, setName] = useState(schedule.name);
   const [cron, setCron] = useState(schedule.cron);
   const [prompt, setPrompt] = useState(schedule.prompt);
@@ -127,6 +128,7 @@ export function ScheduleEditor({ schedule, channels, accounts, onSubmit, onClose
       <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} aria-label="Prompt" rows={2} className={`${input} w-full`} />
       <div className="flex flex-wrap items-center gap-3 text-slate-400">
         <EngineSelect
+          defaultAccount={defaultAccount}
           value={engine}
           onChange={setEngine}
           accounts={accounts}

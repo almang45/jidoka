@@ -33,7 +33,7 @@ afterEach(cleanup);
 
 describe("account choices in engine forms", () => {
   it("Hire Crew offers each profile and hires on the picked one", async () => {
-    render(<CrewBoard crew={[]} jobs={[]} onOpenWorkspace={vi.fn()} accounts={["personal", "work"]} />);
+    render(<CrewBoard crew={[]} jobs={[]} onOpenWorkspace={vi.fn()} accounts={["personal", "work"]} defaultAccount={null} />);
     fireEvent.click(screen.getByRole("button", { name: /Hire Crew/ }));
     const engine = screen.getByLabelText("Engine");
     expect([...engine.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual([
@@ -49,7 +49,7 @@ describe("account choices in engine forms", () => {
   });
 
   it("the schedule form adds on the picked profile", async () => {
-    render(<SchedulesSkillsView schedules={[]} accounts={["personal"]} />);
+    render(<SchedulesSkillsView schedules={[]} accounts={["personal"]} defaultAccount={null} />);
     fireEvent.change(screen.getByPlaceholderText(/Schedule name/), { target: { value: "triage" } });
     fireEvent.change(screen.getByPlaceholderText(/Prompt to execute/), { target: { value: "check PRs" } });
     fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "claude:personal" } });
@@ -61,7 +61,7 @@ describe("account choices in engine forms", () => {
 
   it("the schedule editor keeps a vanished profile and sends a changed engine", async () => {
     const onSubmit = vi.fn(async () => undefined);
-    render(<ScheduleEditor schedule={schedule} channels={[]} accounts={["personal"]} onSubmit={onSubmit} onClose={vi.fn()} />);
+    render(<ScheduleEditor schedule={schedule} channels={[]} accounts={["personal"]} defaultAccount={null} onSubmit={onSubmit} onClose={vi.fn()} />);
     const engine = screen.getByLabelText("Engine");
     expect((engine as HTMLSelectElement).value).toBe("claude:old");
     fireEvent.change(engine, { target: { value: "claude:personal" } });

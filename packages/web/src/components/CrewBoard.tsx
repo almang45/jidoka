@@ -17,9 +17,10 @@ interface Props {
   onOpenWorkspace: (workspaceId: string) => void;
   /** Claude profiles the daemon discovered; each becomes a "Claude (<name>)" engine choice. */
   accounts: string[];
+  defaultAccount: string | null;
 }
 
-export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts }: Props) {
+export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccount }: Props) {
   const [showHire, setShowHire] = useState(false);
   const [showNewJob, setShowNewJob] = useState(false);
   const [memoryCrew, setMemoryCrew] = useState<CrewMember | null>(null);
@@ -400,6 +401,7 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts }: Props) {
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             />
             <EngineSelect
+              defaultAccount={defaultAccount}
               value={hireEngine}
               onChange={setHireEngine}
               accounts={accounts}

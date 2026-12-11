@@ -195,6 +195,17 @@ export interface AccountGuardState {
   activeAccount: string;
   availableAccounts: string[];
   migrationAvailable: boolean;
+  /** Profile plain `claude` launches with; null inherits the daemon's own CLAUDE_CONFIG_DIR. */
+  defaultAccount: string | null;
+}
+
+/** User settings persisted in state.json. */
+export interface JidokaSettings {
+  /**
+   * Claude profile (~/.claude-<name>) that plain `claude` resolves to when a workspace is created.
+   * null keeps plain `claude`, which inherits the daemon's CLAUDE_CONFIG_DIR (else ~/.claude).
+   */
+  defaultClaudeAccount: string | null;
 }
 
 export interface InfraState {

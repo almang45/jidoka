@@ -4,6 +4,8 @@ import type { AgentEngine, RuntimeBackend } from "@jidoka/shared";
 interface Props {
   /** Claude profiles the daemon discovered. */
   accounts: string[];
+  /** Profile plain `claude` resolves to (settings); shown on the "default" choice. */
+  defaultAccount?: string | null;
   onCreate: (engine: AgentEngine, backend: RuntimeBackend) => Promise<void>;
 }
 
@@ -38,7 +40,7 @@ export function welcomeLaunchers(account: string): Launcher[] {
   ];
 }
 
-export function WelcomeScreen({ accounts, onCreate }: Readonly<Props>) {
+export function WelcomeScreen({ accounts, defaultAccount = null, onCreate }: Readonly<Props>) {
   const [picked, setPicked] = useState("");
   // A profile that dropped out of discovery falls back to the default instead of launching a missing CLAUDE_CONFIG_DIR.
   const account = accounts.includes(picked) ? picked : "";
@@ -71,7 +73,7 @@ export function WelcomeScreen({ accounts, onCreate }: Readonly<Props>) {
             onChange={(e) => setPicked(e.target.value)}
             className="rounded border border-slate-700 bg-black/40 px-2 py-1 text-slate-100"
           >
-            <option value="">default</option>
+            <option value="">{defaultAccount ? `default (${defaultAccount})` : "default"}</option>
             {accounts.map((acc) => (
               <option key={acc} value={acc}>
                 {acc}

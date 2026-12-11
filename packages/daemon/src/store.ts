@@ -8,9 +8,11 @@ import { logEvent } from "./log.js";
 import { migrateLegacyState, migrationChanged } from "./stateMigration.js";
 import { normalizeHierarchy } from "./hierarchy.js";
 import { writeFileAtomic } from "./safeFs.js";
+import { defaultSettings, normalizeSettings } from "./settings.js";
 import type {
   CrewJob,
   CrewMember,
+  JidokaSettings,
   ScheduledPrompt,
   Workspace,
 } from "@jidoka/shared";
@@ -20,6 +22,7 @@ export interface PersistedState {
   crew: CrewMember[];
   jobs: CrewJob[];
   schedules: ScheduledPrompt[];
+  settings: JidokaSettings;
 }
 
 export class DataStore {
@@ -32,6 +35,7 @@ export class DataStore {
     crew: [],
     jobs: [],
     schedules: [],
+    settings: defaultSettings(),
   };
   private token = "";
   private saveTimer: NodeJS.Timeout | null = null;
@@ -153,6 +157,7 @@ export class DataStore {
       crew: state.crew ?? [],
       jobs: state.jobs ?? [],
       schedules: state.schedules ?? [],
+      settings: normalizeSettings(state.settings),
     };
   }
 

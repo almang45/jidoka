@@ -44,6 +44,11 @@ describe("WelcomeScreen", () => {
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith("claude", "tmux"));
   });
 
+  it("names the default account on the default choice", () => {
+    render(<WelcomeScreen accounts={["personal"]} defaultAccount="personal" onCreate={vi.fn()} />);
+    expect(screen.getByRole("option", { name: "default (personal)" })).toBeTruthy();
+  });
+
   it("shows a failed launch instead of dropping it", async () => {
     render(<WelcomeScreen accounts={[]} onCreate={vi.fn(async () => Promise.reject(new Error("tmux missing")))} />);
     fireEvent.click(screen.getByRole("button", { name: "+ Claude Tmux" }));

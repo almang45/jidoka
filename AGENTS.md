@@ -110,7 +110,7 @@ Every agent Jidoka launches receives a context built by `packages/daemon/src/age
 - **Keep the repository company-agnostic**: never commit real internal company names, personal usernames, private repo URLs, ticket keys, tokens, or credentials in code, tests, or docs. Use generic placeholders (`acme`, `example.com`, `PROJ-123`).
 - **Local configuration** lives outside the repo in `~/.config/jidoka/config.json` or environment variables:
   - `JIDOKA_DATA`: state/socket directory (default `~/.local/share/jidoka`; on Linux `$XDG_DATA_HOME/jidoka` with the socket in `$XDG_RUNTIME_DIR/jidoka/` when set). Path rules live in `packages/shared/src/paths.ts`, shared by daemon and CLI.
-  - `JIDOKA_ACCOUNTS`: comma-separated Claude profile names (default: auto-discovers `~/.claude-*`)
+  - `JIDOKA_ACCOUNTS`: comma-separated Claude profile names (default: auto-discovers `~/.claude-*`). The default account for plain `claude` is a setting, not an env var: `settings.defaultClaudeAccount` in `state.json` (`packages/daemon/src/settings.ts`), resolved once in `createWorkspace` so the workspace records the account it runs on
   - `JIDOKA_WORKTREE_ROOTS`: colon-separated directories to scan for `.claude/worktrees`
   - `JIDOKA_BOT_PREFIXES`: comma-separated launchd label (macOS) or systemd user unit (Linux) prefixes
   - `JIDOKA_MAX_CHECKPOINTS`: checkpoint refs kept per workspace (default 20)

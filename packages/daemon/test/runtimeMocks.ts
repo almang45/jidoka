@@ -73,4 +73,5 @@ export class MockChatRunner {
 export class MockOpsManager {
   snapshot = vi.fn(async (_workspaces: unknown): Promise<unknown> => ({ stub: true }));
   readWorktrees = vi.fn(async (_force?: boolean): Promise<unknown[]> => []);
+  discoverAccounts = vi.fn(async (): Promise<string[]> => []);
 }

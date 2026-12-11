@@ -3,6 +3,8 @@ import type { AgentEngine } from "@jidoka/shared";
 export interface EngineChoiceOptions {
   /** Claude profiles discovered by the daemon (~/.claude-<name>, JIDOKA_ACCOUNTS or config.json). */
   accounts: string[];
+  /** Profile plain `claude` resolves to (settings); shown in its label. */
+  defaultAccount?: string | null;
   agy?: boolean;
   shell?: boolean;
   shellLabel?: string;
@@ -13,11 +15,11 @@ export interface EngineChoice {
   label: string;
 }
 
-export function engineLabel(engine: AgentEngine, shellLabel = "Raw Shell"): string {
+export function engineLabel(engine: AgentEngine, shellLabel = "Raw Shell", defaultAccount?: string | null): string {
   if (engine.startsWith("claude:")) return `Claude (${engine.slice("claude:".length)})`;
   switch (engine) {
     case "claude":
-      return "Claude (default account)";
+      return defaultAccount ? `Claude (default: ${defaultAccount})` : "Claude (default account)";
     case "agy":
       return "Antigravity CLI (agy)";
     case "shell":
@@ -33,7 +35,7 @@ export function engineChoices(opts: EngineChoiceOptions, current?: AgentEngine):
   if (opts.shell) values.push("shell");
   // Keep a saved engine selectable even when its profile is no longer discovered.
   if (current && !values.includes(current)) values.unshift(current);
-  return values.map((value) => ({ value, label: engineLabel(value, opts.shellLabel) }));
+  return values.map((value) => ({ value, label: engineLabel(value, opts.shellLabel, opts.defaultAccount) }));
 }
 
 interface Props extends EngineChoiceOptions {
