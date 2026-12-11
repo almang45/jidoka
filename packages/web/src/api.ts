@@ -4,12 +4,14 @@ import type {
   Checkpoint,
   CrewJob,
   CrewMember,
+  DeliveryChannelsState,
   MemoryFile,
   MemoryKind,
   OpsSnapshot,
   RoleTemplate,
   RollbackResult,
   RuntimeBackend,
+  ScheduleNotifyOn,
   ScheduledPrompt,
   SkillEntry,
   StatusExplanation,
@@ -18,6 +20,16 @@ import type {
   WorkspaceRemovalResult,
 } from "@jidoka/shared";
 import { UnauthorizedError, authHeaders, markAuthorized, markUnauthorized } from "./auth";
+
+/** Fields editable via PATCH /api/schedules/:id; the daemon validates them like create. */
+export interface SchedulePatch {
+  name?: string;
+  cron?: string;
+  prompt?: string;
+  engine?: AgentEngine;
+  deliver?: string[];
+  notifyOn?: ScheduleNotifyOn;
+}
 
 export function getApiBase(): string {
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
@@ -193,20 +205,36 @@ export const api = {
     prompt: string;
     engine: AgentEngine;
     cwd?: string;
+    deliver?: string[];
+    notifyOn?: ScheduleNotifyOn;
   }) =>
     req<ScheduledPrompt>("/api/schedules", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 
-  toggleSchedule: (id: string, enabled: boolean) =>
-    req<ScheduledPrompt>(`/api/schedules/${encodeURIComponent(id)}/toggle`, {
-      method: "POST",
-      body: JSON.stringify({ enabled }),
-    }),
+  pauseSchedule: (id: string) =>
+    req<ScheduledPrompt>(`/api/schedules/${encodeURIComponent(id)}/pause`, { method: "POST" }),
+
+  resumeSchedule: (id: string) =>
+    req<ScheduledPrompt>(`/api/schedules/${encodeURIComponent(id)}/resume`, { method: "POST" }),
 
   runScheduleNow: (id: string) =>
-    req<{ ok: boolean }>(`/api/schedules/${encodeURIComponent(id)}/run`, {
+    req<ScheduledPrompt>(`/api/schedules/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+    }),
+
+  updateSchedule: (id: string, payload: SchedulePatch) =>
+    req<ScheduledPrompt>(`/api/schedules/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  getChannels: (reload = false) =>
+    req<DeliveryChannelsState>(`/api/channels${reload ? "?reload=1" : ""}`),
+
+  testChannel: (id: string) =>
+    req<{ ok: boolean; attempts: number }>(`/api/channels/${encodeURIComponent(id)}/test`, {
       method: "POST",
     }),
 

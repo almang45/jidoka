@@ -26,6 +26,10 @@ import {
   optionalEngine,
   optionalTemplateSlug,
 } from "./knowledgeRoutes.js";
+import { parseDeliverList, parseNotifyOn } from "./delivery/index.js";
+import { DeliveryError } from "./delivery/transport.js";
+import { ScheduleBusyError } from "./scheduleRuns.js";
+import { parseSchedulePatch } from "./scheduleEdit.js";
 import {
   Authenticator,
   WS_SUBPROTOCOL,
@@ -498,6 +502,8 @@ export async function startServer(options: {
             typeof body.targetWorkspaceId === "string" ? body.targetWorkspaceId : undefined,
           targetCrewId:
             typeof body.targetCrewId === "string" ? body.targetCrewId : undefined,
+          deliver: parseDeliverList(body.deliver),
+          notifyOn: parseNotifyOn(body.notifyOn),
         });
         sendJson(res, 201, sched);
         return;
@@ -512,16 +518,43 @@ export async function startServer(options: {
           sendJson(res, 200, { ok: true });
           return;
         }
+        if (!harness.findSchedule(schedId)) throw new HttpError(404, `Schedule not found: ${schedId}`);
+        if (!action && req.method === "PATCH") {
+          const body = await readBody(req);
+          sendJson(res, 200, harness.updateSchedule(schedId, parseSchedulePatch(body)));
+          return;
+        }
         if (action === "toggle" && req.method === "POST") {
           const body = await readBody(req);
           sendJson(res, 200, harness.toggleSchedule(schedId, Boolean(body.enabled)));
           return;
         }
-        if (action === "run" && req.method === "POST") {
-          await harness.triggerSchedule(schedId);
-          sendJson(res, 200, { ok: true });
+        if ((action === "pause" || action === "resume") && req.method === "POST") {
+          sendJson(res, 200, harness.toggleSchedule(schedId, action === "resume"));
           return;
         }
+        if (action === "run" && req.method === "POST") {
+          sendJson(res, 200, await harness.triggerSchedule(schedId));
+          return;
+        }
+      }
+
+      // ---- Delivery channels (secrets never leave the daemon; only masked targets) ----
+      if (pathname === "/api/channels" && req.method === "GET") {
+        sendJson(res, 200, await harness.delivery.state(url.searchParams.get("reload") === "1"));
+        return;
+      }
+
+      const channelTestMatch = pathname.match(/^\/api\/channels\/([^/]+)\/test$/);
+      if (channelTestMatch && req.method === "POST") {
+        try {
+          const result = await harness.delivery.sendTest(decodeURIComponent(channelTestMatch[1]));
+          sendJson(res, 200, { ok: true, attempts: result.attempts });
+        } catch (err) {
+          if (err instanceof DeliveryError) throw new HttpError(502, `Test delivery failed: ${err.message}`);
+          throw err;
+        }
+        return;
       }
 
       if (pathname === "/api/skills" && req.method === "GET") {
@@ -611,6 +644,10 @@ export async function startServer(options: {
 
       sendJson(res, 404, { error: "Not found" });
     } catch (err) {
+      if (err instanceof ScheduleBusyError) {
+        sendJson(res, 409, { error: err.message, code: "schedule_busy" });
+        return;
+      }
       if (err instanceof HttpError || err instanceof ValidationError) {
         sendJson(res, err instanceof HttpError ? err.status : 400, { error: err.message });
         return;
@@ -975,6 +1012,17 @@ async function handleSocketCommand(
         cwd: typeof args.cwd === "string" ? args.cwd : undefined,
         worktree: parseOptionalBool(args.worktree, "worktree"),
       });
+    case "schedule.list":
+      return harness.store.getState().schedules;
+    case "schedule.pause":
+    case "schedule.resume": {
+      const target = typeof args.target === "string" ? args.target : "";
+      const sched = harness.toggleSchedule(target, cmd === "schedule.resume");
+      if (!sched) throw new Error(`Schedule not found: ${target}`);
+      return sched;
+    }
+    case "schedule.run":
+      return harness.triggerSchedule(typeof args.target === "string" ? args.target : "");
     case "ops":
       return harness.refreshOps();
     case "login-url":

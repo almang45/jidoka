@@ -22,6 +22,7 @@ vi.mock("../src/ops/index.js", async () => ({
 
 const { JidokaHarness } = await import("../src/harness.js");
 const { CronValidationError } = await import("../src/scheduler.js");
+const { ScheduleBusyError } = await import("../src/scheduleRuns.js");
 const { ChatBusyError } = await import("../src/runtime/chatRunner.js");
 const { ValidationError } = await import("../src/runtime/engines.js");
 const { ContextFiles } = await import("../src/agentContext.js");
@@ -644,7 +645,7 @@ describe("JidokaHarness", () => {
       const sched = harness.addSchedule({ ...base, cron: "*/5 * * * *", targetWorkspaceId: ws.id });
       await harness.triggerSchedule(sched.id);
       expect(harness.tmux.sendText).toHaveBeenCalledWith(ws.externalRef, "[scheduled: nightly] summarize", true);
-      expect(sched.lastStatus).toBe("ok");
+      expect(sched.lastStatus).toBe("running");
       expect(sched.runWorkspaceId).toBeUndefined();
       expect(sched.lastRunAt).toBeGreaterThan(0);
     });
@@ -654,22 +655,66 @@ describe("JidokaHarness", () => {
       await harness.triggerSchedule(sched.id);
       const ws = harness.findWorkspace("cron:nightly");
       expect(ws).toMatchObject({ backend: "chat", cwd: "/tmp", status: "working" });
-      expect(sched).toMatchObject({ lastStatus: "ok", runWorkspaceId: ws!.id });
+      expect(sched).toMatchObject({ lastStatus: "running", runWorkspaceId: ws!.id });
       expect(lastTurn().prompt).toBe("summarize");
       lastTurn().cb.onComplete("summary");
+      expect(sched).toMatchObject({ lastStatus: "ok", lastOutput: "summary" });
 
       await harness.triggerSchedule(sched.id);
       expect(harness.store.getState().workspaces).toHaveLength(1);
       expect(lastTurn().workspace.id).toBe(ws!.id);
-      expect(sched.lastStatus).toBe("ok");
+      expect(sched.lastStatus).toBe("running");
     });
 
-    it("trigger skips a fire that would overlap a still-running previous run", async () => {
+    it("trigger refuses a fire that would overlap a still-running previous run", async () => {
       const sched = harness.addSchedule({ ...base, cron: "*/5 * * * *" });
       await harness.triggerSchedule(sched.id);
-      await harness.triggerSchedule(sched.id);
+      await expect(harness.triggerSchedule(sched.id)).rejects.toThrow(ScheduleBusyError);
       expect(chat().runTurn).toHaveBeenCalledTimes(1);
-      expect(sched).toMatchObject({ lastStatus: "error", lastOutput: expect.stringMatching(/already running a turn/) });
+      expect(sched.lastStatus).toBe("running");
+    });
+
+    it("refuses the second of two concurrent triggers without touching the live run", async () => {
+      const sched = harness.addSchedule({ ...base, cron: "*/5 * * * *" });
+      // Untargeted, so the first trigger awaits workspace creation before sending.
+      const first = harness.triggerSchedule(sched.id);
+      const second = harness.triggerSchedule(sched.id);
+      await expect(second).rejects.toThrow(ScheduleBusyError);
+      await first;
+      expect(chat().runTurn).toHaveBeenCalledTimes(1);
+      expect(sched).toMatchObject({ lastStatus: "running", lastError: undefined });
+      lastTurn().cb.onComplete("done");
+      expect(sched).toMatchObject({ lastStatus: "ok", lastOutput: "done" });
+    });
+
+    it("advances nextRunAt when an overlapping fire is skipped", async () => {
+      const sched = harness.addSchedule({ ...base, cron: "*/5 * * * *" });
+      await harness.triggerSchedule(sched.id);
+      sched.nextRunAt = 1;
+      const emitted = eventsOf("schedules_updated").length;
+      await expect(harness.triggerSchedule(sched.id)).rejects.toThrow(ScheduleBusyError);
+      expect(sched.nextRunAt).toBeGreaterThan(Date.now());
+      expect(eventsOf("schedules_updated").length).toBe(emitted + 1);
+    });
+
+    it("deleting a schedule cancels its in-flight run without reporting it", async () => {
+      const sched = harness.addSchedule({ ...base, cron: "*/5 * * * *" });
+      await harness.triggerSchedule(sched.id);
+      const runs = (harness as unknown as { scheduleRuns: { isActive(id: string): boolean } }).scheduleRuns;
+      expect(runs.isActive(sched.id)).toBe(true);
+      harness.removeSchedule(sched.id);
+      expect(runs.isActive(sched.id)).toBe(false);
+      lastTurn().cb.onComplete("late");
+      expect(sched.lastStatus).toBe("running");
+      expect(sched).not.toHaveProperty("lastOutput");
+    });
+
+    it("records a busy target workspace as a failed run", async () => {
+      const ws = await harness.createWorkspace({ engine: "claude", name: "busy" });
+      await harness.sendMessage(ws.id, "user turn");
+      const sched = harness.addSchedule({ ...base, cron: "*/5 * * * *", targetWorkspaceId: ws.id });
+      await harness.triggerSchedule(sched.id);
+      expect(sched).toMatchObject({ lastStatus: "error", lastError: expect.stringMatching(/already running a turn/) });
     });
 
     it("trigger creates a fresh run workspace when the previous one was removed", async () => {
@@ -677,6 +722,7 @@ describe("JidokaHarness", () => {
       await harness.triggerSchedule(sched.id);
       const first = sched.runWorkspaceId!;
       await harness.removeWorkspace(first);
+      expect(sched).toMatchObject({ lastStatus: "error", lastError: expect.stringMatching(/removed/) });
       await harness.triggerSchedule(sched.id);
       expect(sched.runWorkspaceId).toBeDefined();
       expect(sched.runWorkspaceId).not.toBe(first);
@@ -694,11 +740,129 @@ describe("JidokaHarness", () => {
       await expect(harness.triggerSchedule("sched-missing")).rejects.toThrow("Schedule not found");
     });
 
+    describe("run completion, delivery, pause/resume and run-now", () => {
+      const SLACK_URL = "https://hooks.slack.example.com/services/T0/B0/secretpath";
+      let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
+      const slackBodies = (): string[] =>
+        fetchMock.mock.calls.map((c) => (JSON.parse(c[1]?.body as string) as { text: string }).text);
+
+      beforeEach(() => {
+        vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+        vi.stubEnv("JIDOKA_SLACK_WEBHOOK_URL", SLACK_URL);
+        fetchMock = vi.fn<typeof fetch>(async () => new Response("ok", { status: 200 }));
+        vi.stubGlobal("fetch", fetchMock);
+      });
+
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      it("delivers the final chat reply when the run completes", async () => {
+        const sched = harness.addSchedule({ ...base, cron: "0 3 * * *", deliver: ["slack"] });
+        await harness.triggerSchedule(sched.id);
+        expect(fetchMock).not.toHaveBeenCalled();
+        lastTurn().cb.onComplete("All green.");
+        expect(sched).toMatchObject({ lastStatus: "ok", lastOutput: "All green.", lastError: undefined });
+        expect(sched.lastFinishedAt).toBeGreaterThan(0);
+        await vi.waitFor(() => expect(sched.lastDelivery).toBeDefined());
+        expect(sched.lastDelivery).toMatchObject({ delivered: ["slack"], failed: [] });
+        expect(fetchMock).toHaveBeenCalledWith(SLACK_URL, expect.anything());
+        expect(slackBodies()).toEqual(["nightly — succeeded\nAll green."]);
+      });
+
+      it("delivers chat errors as failures and respects notifyOn", async () => {
+        const onFailure = harness.addSchedule({ ...base, name: "f", cron: "0 3 * * *", deliver: ["slack"], notifyOn: "failure" });
+        await harness.triggerSchedule(onFailure.id);
+        lastTurn().cb.onComplete("fine");
+        await harness.triggerSchedule(onFailure.id);
+        lastTurn().cb.onError("model overloaded");
+        expect(onFailure).toMatchObject({ lastStatus: "error", lastError: "Error: model overloaded" });
+        await vi.waitFor(() => expect(onFailure.lastDelivery).toBeDefined());
+        expect(slackBodies()).toEqual(["f — failed\nError: model overloaded"]);
+      });
+
+      it("delivers the tmux screen tail once the workspace leaves working", async () => {
+        const ws = await harness.createWorkspace({ engine: "shell", name: "term" });
+        vi.mocked(harness.tmux.captureScreen).mockResolvedValue("$ make test\nok 12 tests\n");
+        const sched = harness.addSchedule({ ...base, cron: "0 3 * * *", targetWorkspaceId: ws.id, deliver: ["slack"] });
+        await harness.triggerSchedule(sched.id);
+        expect(ws.status).toBe("working");
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(sched.lastStatus).toBe("running");
+        ws.status = "idle";
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(sched).toMatchObject({ lastStatus: "ok", lastOutput: "$ make test\nok 12 tests" });
+        await vi.waitFor(() => expect(slackBodies()).toEqual(["nightly — succeeded\n$ make test\nok 12 tests"]));
+      });
+
+      it("delivers dispatch failures", async () => {
+        const ws = await harness.createWorkspace({ engine: "shell" });
+        vi.mocked(harness.tmux.sendText).mockRejectedValue(new Error("pane gone"));
+        const sched = harness.addSchedule({ ...base, cron: "0 3 * * *", targetWorkspaceId: ws.id, deliver: ["slack"] });
+        await harness.triggerSchedule(sched.id);
+        await vi.waitFor(() => expect(slackBodies()).toEqual(["nightly — failed\npane gone"]));
+      });
+
+      it("records delivery failures without affecting the run status", async () => {
+        fetchMock.mockResolvedValue(new Response("no_service", { status: 404 }));
+        const sched = harness.addSchedule({ ...base, cron: "0 3 * * *", deliver: ["slack", "ghost"] });
+        await harness.triggerSchedule(sched.id);
+        lastTurn().cb.onComplete("ok");
+        await vi.waitFor(() => expect(sched.lastDelivery).toBeDefined());
+        expect(sched.lastStatus).toBe("ok");
+        expect(sched.lastDelivery?.failed).toEqual([
+          { channel: "slack", error: "HTTP 404: no_service" },
+          { channel: "ghost", error: "channel not configured" },
+        ]);
+      });
+
+      it("pauses and resumes by id or name; run-now works while paused without scheduling", async () => {
+        const sched = harness.addSchedule({ ...base, cron: "0 3 * * *" });
+        expect(harness.toggleSchedule("NIGHTLY", false)).toMatchObject({ enabled: false, nextRunAt: undefined });
+        const ran = await harness.triggerSchedule("nightly");
+        expect(ran).toBe(sched);
+        expect(sched).toMatchObject({ enabled: false, nextRunAt: undefined, lastStatus: "running" });
+        lastTurn().cb.onComplete("done");
+        expect(harness.toggleSchedule(sched.id, true)?.nextRunAt).toBeGreaterThan(Date.now());
+      });
+
+      it("paused schedules are not fired by the scheduler", async () => {
+        await harness.init();
+        const sched = harness.addSchedule({ ...base, cron: "* * * * *" });
+        harness.toggleSchedule(sched.id, false);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(sched.lastRunAt).toBeUndefined();
+        expect(chat().runTurn).not.toHaveBeenCalled();
+      });
+
+      it("updates delivery settings and never persists channel secrets", async () => {
+        const sched = harness.addSchedule({ ...base, cron: "0 3 * * *" });
+        expect(harness.updateSchedule(sched.id, { deliver: ["slack"], notifyOn: "failure" })).toMatchObject({
+          deliver: ["slack"],
+          notifyOn: "failure",
+        });
+        expect(harness.updateSchedule(sched.id, { deliver: [] })?.deliver).toBeUndefined();
+        expect(harness.updateSchedule("sched-missing", {})).toBeUndefined();
+        await harness.store.flush();
+        const persisted = await fs.readFile(path.join(dir, "state.json"), "utf8");
+        expect(persisted).not.toContain("secretpath");
+        expect(persisted).not.toContain("hooks.slack");
+      });
+
+      it("marks runs interrupted by a restart as failed", async () => {
+        const sched = harness.addSchedule({ ...base, cron: "0 3 * * *" });
+        await harness.triggerSchedule(sched.id);
+        await restart();
+        await harness.init();
+        expect(harness.findSchedule(sched.id)).toMatchObject({ lastStatus: "error", lastError: expect.stringMatching(/restarted/) });
+      });
+    });
+
     it("fires due schedules from the running scheduler", async () => {
       await harness.init();
       const sched = harness.addSchedule({ ...base, cron: "* * * * *" });
       await vi.advanceTimersByTimeAsync(60_000);
-      await vi.waitFor(() => expect(sched.lastStatus).toBe("ok"));
+      expect(sched.lastStatus).toBe("running");
       expect(harness.findWorkspace("cron:nightly")).toBeDefined();
     });
   });
