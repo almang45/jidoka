@@ -17,6 +17,15 @@ import { discoverSkills } from "./ops/skills.js";
 import { WaitAbortedError, parseWaitMode, parseWaitTimeout } from "./hierarchy.js";
 import { CheckpointError, normalizeLabel, parseCheckpointId } from "./git/checkpoints.js";
 import { configureGitSshAuthSock } from "./git/sshAuthSock.js";
+import { TemplateNotFoundError } from "./templates.js";
+import {
+  NotFoundError,
+  handleKnowledgeRoute,
+  handleKnowledgeSocketCommand,
+  isHandled,
+  optionalEngine,
+  optionalTemplateSlug,
+} from "./knowledgeRoutes.js";
 import {
   Authenticator,
   WS_SUBPROTOCOL,
@@ -118,7 +127,7 @@ function sendJson(res: http.ServerResponse, status: number, data: unknown): void
 function applyCors(res: http.ServerResponse, origin: string): void {
   res.setHeader("Access-Control-Allow-Origin", origin);
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   res.setHeader("Access-Control-Max-Age", "600");
 }
 
@@ -285,13 +294,14 @@ export async function startServer(options: {
         const body = await readBody(req);
         const ws = await harness.createWorkspace({
           name: typeof body.name === "string" ? body.name : undefined,
-          engine: parseEngine(body.engine),
+          engine: optionalEngine(body.engine),
           backend: parseBackend(body.backend),
           cwd: typeof body.cwd === "string" ? body.cwd : undefined,
           prompt: typeof body.prompt === "string" ? body.prompt : undefined,
           crewId: typeof body.crewId === "string" ? body.crewId : undefined,
           parent: optionalString(body.parent),
           worktree: parseOptionalBool(body.worktree, "worktree"),
+          templateSlug: optionalTemplateSlug(body.templateSlug),
         });
         sendJson(res, 201, ws);
         return;
@@ -395,8 +405,9 @@ export async function startServer(options: {
         const body = await readBody(req);
         const member = await harness.hireCrew({
           name: String(body.name || "Crew"),
-          role: String(body.role || "Generalist engineer"),
-          engine: parseEngine(body.engine),
+          role: typeof body.role === "string" ? body.role : undefined,
+          engine: optionalEngine(body.engine),
+          templateSlug: optionalTemplateSlug(body.templateSlug),
           defaultCwd: typeof body.defaultCwd === "string" ? body.defaultCwd : undefined,
           avatarColor: typeof body.avatarColor === "string" ? body.avatarColor : undefined,
           personality: (body.personality as Record<string, number>) || undefined,
@@ -518,6 +529,18 @@ export async function startServer(options: {
         return;
       }
 
+      const knowledge = await handleKnowledgeRoute(
+        harness,
+        req.method ?? "GET",
+        url,
+        () => readBody(req),
+        (err) => err instanceof HttpError
+      );
+      if (knowledge) {
+        sendJson(res, knowledge.status, knowledge.data);
+        return;
+      }
+
       // ---- Ops ----
       if (pathname === "/api/ops" && req.method === "GET") {
         const force = url.searchParams.get("refresh") === "1";
@@ -600,7 +623,12 @@ export async function startServer(options: {
         sendJson(res, 409, { error: err.message, code: "workspace_busy" });
         return;
       }
-      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof NotFoundError || err instanceof TemplateNotFoundError) {
+        sendJson(res, 404, { error: err.message });
+        return;
+      }
+      // Never echo a non-Error throwable: String() of an arbitrary value may carry a stack trace.
+      const message = err instanceof Error ? err.message : "Internal server error";
       process.stderr.write(
         `${JSON.stringify({
           ts: new Date().toISOString(),
@@ -609,7 +637,7 @@ export async function startServer(options: {
           event: "request_failed",
           method: req.method,
           path: pathname,
-          error: message,
+          error: errorMessage(err),
         })}\n`
       );
       if (!res.headersSent) sendJson(res, 500, { error: message });
@@ -879,7 +907,7 @@ async function handleSocketCommand(
     case "new":
       return harness.createWorkspace({
         name: typeof args.name === "string" ? args.name : undefined,
-        engine: parseEngine(args.engine),
+        engine: optionalEngine(args.engine),
         backend: parseBackend(args.backend),
         cwd: typeof args.cwd === "string" ? args.cwd : undefined,
         prompt: typeof args.prompt === "string" ? args.prompt : undefined,
@@ -887,6 +915,7 @@ async function handleSocketCommand(
         notifyParent: args.notify !== false,
         outliveParent: args.outliveParent === true,
         worktree: parseOptionalBool(args.worktree, "worktree"),
+        templateSlug: optionalTemplateSlug(args.templateSlug),
       });
     case "report": {
       const from = optionalString(args.fromWorkspace);
@@ -951,7 +980,10 @@ async function handleSocketCommand(
     case "login-url":
       // The control socket is 0600-gated, so handing the login URL to the local user is safe.
       return { url: login };
-    default:
+    default: {
+      const result = await handleKnowledgeSocketCommand(harness, cmd, args);
+      if (isHandled(result)) return result;
       throw new Error(`Unknown socket command: ${cmd}`);
+    }
   }
 }

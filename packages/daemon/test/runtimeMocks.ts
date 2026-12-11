@@ -27,6 +27,7 @@ export class MockTmuxBackend {
   interrupt = vi.fn(async (_name: string): Promise<void> => undefined);
   killSession = vi.fn(async (_name: string): Promise<void> => undefined);
   captureScreen = vi.fn(async (_name: string, _lines?: number): Promise<string> => "tmux screen");
+  captureHistory = vi.fn(async (_name: string): Promise<string> => "tmux history");
 }
 
 export interface RecordedTurn {

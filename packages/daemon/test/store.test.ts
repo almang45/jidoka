@@ -162,7 +162,7 @@ describe("DataStore", () => {
     await store.flush();
 
     expect(renameSpy).toHaveBeenCalledWith(
-      path.join(dir, `state.json.tmp.${process.pid}`),
+      expect.stringMatching(new RegExp(`state\\.json\\.tmp\\.${process.pid}\\.[0-9a-f-]{36}$`)),
       path.join(dir, "state.json")
     );
     expect((await readState()).schedules[0].id).toBe("sched-1");

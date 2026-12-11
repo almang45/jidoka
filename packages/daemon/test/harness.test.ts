@@ -24,6 +24,7 @@ const { JidokaHarness } = await import("../src/harness.js");
 const { CronValidationError } = await import("../src/scheduler.js");
 const { ChatBusyError } = await import("../src/runtime/chatRunner.js");
 const { ValidationError } = await import("../src/runtime/engines.js");
+const { ContextFiles } = await import("../src/agentContext.js");
 
 type Harness = InstanceType<typeof JidokaHarness>;
 
@@ -36,6 +37,10 @@ describe("JidokaHarness", () => {
   const chat = (): MockChatRunner => harness.chat as unknown as MockChatRunner;
   const lastTurn = (): { workspace: Workspace; prompt: string; opts: { systemPrompt?: string }; cb: ChatTurnCallbacks } =>
     chat().turns[chat().turns.length - 1];
+  /** sendMessage reads memory/template files before starting a turn, so turns start after real I/O. */
+  const turnStarted = async (count: number): Promise<void> => {
+    await vi.waitFor(() => expect(chat().turns).toHaveLength(count));
+  };
   const eventsOf = <T extends ServerEvent["type"]>(type: T) =>
     events.filter((e): e is Extract<ServerEvent, { type: T }> => e.type === type);
 
@@ -306,18 +311,22 @@ describe("JidokaHarness", () => {
     it("sendMessage with wait resolves the reply, an interruption or an error", async () => {
       const ws = await harness.createWorkspace({ engine: "claude" });
       const pending = harness.sendMessage(ws.id, "q", { wait: true });
+      await turnStarted(1);
       lastTurn().cb.onComplete("answer");
       await expect(pending).resolves.toMatchObject({ reply: "answer" });
 
       const interrupted = harness.sendMessage(ws.id, "q2", { wait: true });
+      await turnStarted(2);
       lastTurn().cb.onInterrupted("half");
       await expect(interrupted).resolves.toMatchObject({ reply: "half\n[interrupted]" });
       const bare = harness.sendMessage(ws.id, "q3", { wait: true });
+      await turnStarted(3);
       lastTurn().cb.onInterrupted("");
       await expect(bare).resolves.toMatchObject({ reply: "[interrupted]" });
       expect(eventsOf("toast").at(-1)?.toast.level).toBe("warning");
 
       const failing = harness.sendMessage(ws.id, "q4", { wait: true });
+      await turnStarted(4);
       lastTurn().cb.onError("exit 1");
       await expect(failing).resolves.toMatchObject({ reply: "Error: exit 1" });
       expect(ws.messages.at(-1)).toMatchObject({ role: "system", content: "Error: exit 1" });
@@ -419,7 +428,30 @@ describe("JidokaHarness", () => {
       expect(eventsOf("workspace_updated")).toHaveLength(1);
     });
 
-    it("leaves a live tmux session alone and falls back to home for a missing cwd", async () => {
+    it("leaves a live tmux session alone without rebuilding its context file", async () => {
+      const ws = await harness.createWorkspace({ engine: "shell", cwd: dir });
+      vi.mocked(harness.tmux.hasSession).mockResolvedValue(true);
+      const writeSpy = vi.spyOn(ContextFiles.prototype, "write");
+      events = [];
+
+      await expect(harness.ensureTerminalSession(ws)).resolves.toEqual({ sessionName: ws.externalRef, created: false });
+      expect(harness.tmux.ensureSession).not.toHaveBeenCalled();
+      expect(writeSpy).not.toHaveBeenCalled();
+      expect(eventsOf("workspace_updated")).toEqual([]);
+    });
+
+    it("rebuilds the context file only when the session is (re)created", async () => {
+      const ws = await harness.createWorkspace({ engine: "shell", cwd: dir });
+      vi.mocked(harness.tmux.ensureSession).mockResolvedValue(true);
+      const writeSpy = vi.spyOn(ContextFiles.prototype, "write");
+      await harness.ensureTerminalSession(ws);
+      expect(writeSpy).toHaveBeenCalledTimes(1);
+      expect(writeSpy.mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(harness.tmux.ensureSession).mock.invocationCallOrder[0]
+      );
+    });
+
+    it("falls back to home for a missing cwd", async () => {
       const ws = await harness.createWorkspace({ engine: "shell", cwd: path.join(dir, "gone") });
       vi.mocked(harness.tmux.ensureSession).mockResolvedValue(false);
       const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -508,7 +540,7 @@ describe("JidokaHarness", () => {
     });
 
     it("marks the job failed when its workspace cannot be created", async () => {
-      const member = await harness.hireCrew({ name: "Shell", role: "ops", engine: "shell" });
+      const member = await harness.hireCrew({ name: "Ops", role: "ops", engine: "agy" });
       const job = await harness.addJob({ title: "T", instructions: "I", crewId: member.id, autoStart: false });
       vi.spyOn(harness, "createWorkspace").mockRejectedValue(new Error("spawn EACCES"));
       await expect(harness.startJob(job.id)).rejects.toThrow("spawn EACCES");
@@ -666,7 +698,7 @@ describe("JidokaHarness", () => {
       await harness.init();
       const sched = harness.addSchedule({ ...base, cron: "* * * * *" });
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(sched.lastStatus).toBe("ok");
+      await vi.waitFor(() => expect(sched.lastStatus).toBe("ok"));
       expect(harness.findWorkspace("cron:nightly")).toBeDefined();
     });
   });

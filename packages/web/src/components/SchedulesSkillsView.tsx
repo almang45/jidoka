@@ -66,6 +66,7 @@ export function SchedulesSkillsView({ schedules }: Props) {
             >
               <option value="claude">Claude CLI</option>
               <option value="agy">Antigravity CLI (agy)</option>
+              <option value="shell">Shell command</option>
             </select>
             <button
               onClick={handleAdd}

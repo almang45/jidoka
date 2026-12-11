@@ -5,6 +5,7 @@ import type {
   CrewMember,
   NotificationToast,
   OpsSnapshot,
+  RoleTemplate,
   RuntimeBackend,
   ScheduledPrompt,
   ServerEvent,
@@ -13,6 +14,7 @@ import type {
 import {
   Bell,
   Bot,
+  Brain,
   Clock,
   Plus,
   Terminal,
@@ -30,8 +32,9 @@ import { OpsDrawer } from "./components/OpsDrawer";
 import { ApprovalPrompt } from "./components/ApprovalPrompt";
 import { maybeOsNotify, requestOsNotifyPermissionOnFirstGesture } from "./osNotify";
 import { childStatusSummary, flattenWorkspaceTree } from "./workspaceTree";
+import { MemoryView } from "./components/MemoryView";
 
-type NavMode = "workspace" | "crew" | "schedules";
+type NavMode = "workspace" | "crew" | "schedules" | "memory";
 
 function statusDotClass(w: Workspace): string {
   if (w.status === "blocked" || w.needsAttention) {
@@ -85,6 +88,15 @@ export function App() {
   const [newPrompt, setNewPrompt] = useState("");
   const [newWorktree, setNewWorktree] = useState(false);
   const [newError, setNewError] = useState<string | null>(null);
+  const [newTemplate, setNewTemplate] = useState("");
+  const [templates, setTemplates] = useState<RoleTemplate[]>([]);
+
+  useEffect(() => {
+    if (!showNew) return;
+    api.listTemplates().then(setTemplates, (err: unknown) => {
+      console.warn("[jidoka] could not load role templates", err);
+    });
+  }, [showNew]);
 
   useEffect(() => {
     if (unauthorized) return;
@@ -214,6 +226,7 @@ export function App() {
         cwd: newCwd.trim() || undefined,
         prompt: newPrompt.trim() || undefined,
         worktree: newWorktree || undefined,
+        templateSlug: newTemplate || undefined,
       });
     } catch (err) {
       // e.g. "Not inside a git repository" for a worktree launch: keep the form open with the reason.
@@ -353,6 +366,19 @@ export function App() {
             </span>
             <span className="rounded bg-black/40 px-1.5 text-[10px]">{schedules.length}</span>
           </button>
+
+          <button
+            onClick={() => setNav("memory")}
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 font-medium ${
+              nav === "memory"
+                ? "bg-indigo-600/20 text-indigo-200"
+                : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Brain className="h-3.5 w-3.5" /> Memory & Search
+            </span>
+          </button>
         </div>
 
         {/* Live Workspaces List (cmux sidebar with status dots & orange notification rings) */}
@@ -455,6 +481,13 @@ export function App() {
               />
             ) : nav === "schedules" ? (
               <SchedulesSkillsView schedules={schedules} />
+            ) : nav === "memory" ? (
+              <MemoryView
+                onOpenWorkspace={(id) => {
+                  setActiveId(id);
+                  setNav("workspace");
+                }}
+              />
             ) : splitMode ? (
               <div className="grid h-full grid-cols-2 divide-x divide-slate-800">
                 <div className="min-w-0 h-full overflow-hidden">
@@ -500,6 +533,28 @@ export function App() {
               placeholder="Workspace name (optional)"
               className="w-full rounded-lg border border-slate-700 bg-black/40 px-3 py-2 text-slate-100"
             />
+            <div>
+              <label htmlFor="new-workspace-template" className="block text-[10px] uppercase text-slate-400 mb-1">
+                Role template
+              </label>
+              <select
+                id="new-workspace-template"
+                value={newTemplate}
+                onChange={(e) => {
+                  setNewTemplate(e.target.value);
+                  const t = templates.find((x) => x.slug === e.target.value);
+                  if (t) setNewEngine(t.engine);
+                }}
+                className="w-full rounded-lg border border-slate-700 bg-black/40 px-2.5 py-2 text-slate-100"
+              >
+                <option value="">None</option>
+                {templates.map((t) => (
+                  <option key={t.slug} value={t.slug}>
+                    {t.name} — {t.description}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-[10px] uppercase text-slate-400 mb-1">Engine</label>

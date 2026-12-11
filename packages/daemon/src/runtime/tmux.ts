@@ -47,13 +47,13 @@ export function tmuxClientEnv(): NodeJS.ProcessEnv {
 export class TmuxBackend {
   private supportedBin: string | null = null;
 
-  private async run(args: string[]): Promise<string> {
+  private async run(args: string[], maxBuffer = 4 * 1024 * 1024): Promise<string> {
     const tmux = await this.ensureSupported();
     const { stdout } = await execFileAsync(tmux, ["-L", TMUX_SOCKET, ...args], {
       // The first command starts the jidoka tmux server, whose global env every pane inherits.
       env: tmuxClientEnv(),
       timeout: TMUX_TIMEOUT_MS,
-      maxBuffer: 4 * 1024 * 1024,
+      maxBuffer,
     });
     return stdout;
   }
@@ -169,6 +169,12 @@ export class TmuxBackend {
       "-S",
       `-${lines}`,
     ]);
+  }
+
+  /** Whole scrollback with wrapped lines joined (-J), for transcript snapshots. */
+  async captureHistory(sessionName: string): Promise<string> {
+    // 20000 history lines of wide output can exceed the default buffer.
+    return this.run(["capture-pane", "-p", "-J", "-S", "-", "-E", "-", "-t", sessionName], 32 * 1024 * 1024);
   }
 
   async killSession(sessionName: string): Promise<void> {
