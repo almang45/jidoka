@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import { resolveJidokaPaths } from "@jidoka/shared/paths";
+import { resolveLegacyDataDir, resolveLegacySocketPath, resolveNakhodaPaths } from "@nakhoda/shared/paths";
+import { adoptLegacyDataDir, rewriteLegacyPaths } from "./legacyDataDir.js";
 import { assertValidToken } from "./auth.js";
 import { logEvent } from "./log.js";
 import { migrateLegacyState, migrationChanged } from "./stateMigration.js";
@@ -13,11 +14,11 @@ import { normalizeSpaces, normalizeWorkspaceSpaces } from "./spaces.js";
 import type {
   CrewJob,
   CrewMember,
-  JidokaSettings,
+  NakhodaSettings,
   ScheduledPrompt,
   Space,
   Workspace,
-} from "@jidoka/shared";
+} from "@nakhoda/shared";
 
 export interface PersistedState {
   workspaces: Workspace[];
@@ -25,7 +26,7 @@ export interface PersistedState {
   crew: CrewMember[];
   jobs: CrewJob[];
   schedules: ScheduledPrompt[];
-  settings: JidokaSettings;
+  settings: NakhodaSettings;
 }
 
 export class DataStore {
@@ -33,6 +34,10 @@ export class DataStore {
   readonly socketPath: string;
   readonly privateSocketDir: string | null;
   readonly memoryDir: string;
+  /** Control socket of a 0.2 daemon on the same data; it must not be live while the data is adopted. */
+  readonly legacySocketPath: string;
+  /** The 0.2 data dir, adopted on first start; null for a pinned data dir. */
+  private readonly legacyDataDir: string | null;
   private state: PersistedState = {
     workspaces: [],
     spaces: [],
@@ -46,14 +51,17 @@ export class DataStore {
   private flushChain: Promise<void> = Promise.resolve();
 
   constructor(dataDir?: string) {
-    const paths = resolveJidokaPaths(dataDir);
+    const paths = resolveNakhodaPaths(dataDir);
     this.dataDir = paths.dataDir;
     this.socketPath = paths.socketPath;
     this.privateSocketDir = paths.privateSocketDir;
     this.memoryDir = path.join(this.dataDir, "memory");
+    this.legacyDataDir = resolveLegacyDataDir(dataDir);
+    this.legacySocketPath = resolveLegacySocketPath(dataDir);
   }
 
   async init(): Promise<void> {
+    const movedFrom = await adoptLegacyDataDir(this.legacyDataDir, this.dataDir);
     await fs.mkdir(this.dataDir, { recursive: true });
     await fs.mkdir(this.memoryDir, { recursive: true });
 
@@ -63,19 +71,21 @@ export class DataStore {
     const loaded = await this.loadState(stateFile);
     if (loaded) {
       this.state = loaded;
+      const moved = movedFrom ? rewriteLegacyPaths(this.state, movedFrom, this.dataDir) : null;
+      if (moved && moved.rewritten > 0) this.state = moved.value;
       // Persist right away so the migration (and its warning) runs once, not on every start.
       const legacyChanged = migrationChanged(migrateLegacyState(this.state));
       const tree = normalizeHierarchy(this.state.workspaces);
       // After the tree repair, so children follow the root they are attached to now.
       const spacesFixed = normalizeWorkspaceSpaces(this.state.workspaces, this.state.spaces);
-      if (legacyChanged || tree.defaulted > 0 || tree.detached.length > 0 || spacesFixed > 0) await this.flush();
+      if (legacyChanged || (moved?.rewritten ?? 0) > 0 || tree.defaulted > 0 || tree.detached.length > 0 || spacesFixed > 0) await this.flush();
     } else {
       // Seed default crew member if brand new
       const defaultCrewId = "crew-concierge";
-      const memPath = path.join(this.memoryDir, "jidoka-lead.md");
+      const memPath = path.join(this.memoryDir, "nakhoda-lead.md");
       await fs.writeFile(
         memPath,
-        "# Jidoka Lead Memory\n\n- Coordinates multi-agent tasks across Claude, Antigravity, and shell agents.\n",
+        "# Nakhoda Lead Memory\n\n- Coordinates multi-agent tasks across Claude, Antigravity, and shell agents.\n",
         "utf8"
       );
       this.state.crew = [
@@ -102,11 +112,11 @@ export class DataStore {
     }
   }
 
-  /** JIDOKA_TOKEN wins so a supervisor (e.g. the desktop shell) can pin the secret without touching disk. */
+  /** NAKHODA_TOKEN wins so a supervisor (e.g. the desktop shell) can pin the secret without touching disk. */
   private async loadToken(): Promise<string> {
-    const override = process.env.JIDOKA_TOKEN?.trim();
+    const override = process.env.NAKHODA_TOKEN?.trim();
     if (override) {
-      assertValidToken(override, "JIDOKA_TOKEN");
+      assertValidToken(override, "NAKHODA_TOKEN");
       return override;
     }
 

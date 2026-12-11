@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Space, Workspace } from "@jidoka/shared";
+import type { Space, Workspace } from "@nakhoda/shared";
 import {
   countBySpace,
   filterBySpace,
@@ -75,7 +75,7 @@ describe("filter persistence", () => {
     expect(loadSpaceFilter()).toBe("all");
     saveSpaceFilter("sp-1a");
     expect(loadSpaceFilter()).toBe("sp-1a");
-    window.localStorage.setItem("jidoka.spaceFilter", "bogus");
+    window.localStorage.setItem("nakhoda.spaceFilter", "bogus");
     expect(loadSpaceFilter()).toBe("all");
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Checkpoint, FileDiff, RollbackResult, Workspace, WorkspaceChanges } from "@jidoka/shared";
+import type { Checkpoint, FileDiff, RollbackResult, Workspace, WorkspaceChanges } from "@nakhoda/shared";
 import {
   GIT_COMMANDS,
   GIT_REQUEST_TIMEOUT_MS,
@@ -13,7 +13,7 @@ import {
 
 const cp = (id: number, label: string): Checkpoint => ({
   id,
-  ref: `refs/jidoka/checkpoints/ws-1/${id}`,
+  ref: `refs/nakhoda/checkpoints/ws-1/${id}`,
   commit: "0123456789abcdef0123456789abcdef01234567",
   tree: "f".repeat(40),
   label,
@@ -26,7 +26,7 @@ function harness(reply: unknown) {
   return { call, out };
 }
 
-describe("jidoka checkpoint / checkpoints / rollback", () => {
+describe("nakhoda checkpoint / checkpoints / rollback", () => {
   it("knows exactly its commands", () => {
     expect([...GIT_COMMANDS].sort((a, b) => a.localeCompare(b))).toEqual(["changes", "checkpoint", "checkpoints", "diff", "rollback"]);
   });
@@ -48,7 +48,7 @@ describe("jidoka checkpoint / checkpoints / rollback", () => {
     const { call, out } = harness(null);
     await expect(runGitCommand(["checkpoint"], call, out)).rejects.toThrow("Missing <target>");
     await expect(runGitCommand(["checkpoints"], call, out)).rejects.toThrow("Missing <target>");
-    await expect(runGitCommand(["rollback", "ws-1"], call, out)).rejects.toThrow(/Usage: jidoka rollback/);
+    await expect(runGitCommand(["rollback", "ws-1"], call, out)).rejects.toThrow(/Usage: nakhoda rollback/);
     expect(call).not.toHaveBeenCalled();
   });
 
@@ -69,7 +69,7 @@ describe("jidoka checkpoint / checkpoints / rollback", () => {
     await runGitCommand(["rollback", "ws-1", "2", "--force"], call, out);
     expect(call).toHaveBeenCalledWith("rollback", { target: "ws-1", checkpoint: "2", force: true });
     expect(out.log.mock.calls[0][0]).toBe(
-      "Restored checkpoint #2 (good); deleted 3 file(s) added since. Undo with: jidoka rollback ws-1 5"
+      "Restored checkpoint #2 (good); deleted 3 file(s) added since. Undo with: nakhoda rollback ws-1 5"
     );
   });
 
@@ -102,9 +102,9 @@ describe("jidoka checkpoint / checkpoints / rollback", () => {
 describe("worktree reporting", () => {
   it("prints the worktree of a new workspace and removal warnings", () => {
     const { out } = harness(null);
-    reportWorktree({ worktree: { repoRoot: "/r", path: "/r/.jidoka/worktrees/a", branch: "jidoka/a", baseCommit: "x" } } as Workspace, out);
+    reportWorktree({ worktree: { repoRoot: "/r", path: "/r/.nakhoda/worktrees/a", branch: "nakhoda/a", baseCommit: "x" } } as Workspace, out);
     reportWorktree({} as Workspace, out);
-    expect(out.log.mock.calls).toEqual([["Worktree /r/.jidoka/worktrees/a on branch jidoka/a"]]);
+    expect(out.log.mock.calls).toEqual([["Worktree /r/.nakhoda/worktrees/a on branch nakhoda/a"]]);
 
     reportRemoval({ ok: true }, out);
     reportRemoval({ ok: true, warning: "Kept worktree /r/x" }, out);
@@ -112,7 +112,7 @@ describe("worktree reporting", () => {
   });
 });
 
-describe("jidoka changes / diff", () => {
+describe("nakhoda changes / diff", () => {
   const changes: WorkspaceChanges = {
     isRepo: true,
     branch: "main",

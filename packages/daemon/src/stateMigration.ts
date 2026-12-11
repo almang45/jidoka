@@ -1,9 +1,9 @@
-import type { CrewJob, CrewMember, ScheduledPrompt, Workspace } from "@jidoka/shared";
+import type { CrewJob, CrewMember, ScheduledPrompt, Workspace } from "@nakhoda/shared";
 import { errorMessage, logEvent } from "./log.js";
 
-// A value Jidoka no longer supports; kept as a plain string because the shared types no longer allow it.
+// A value Nakhoda no longer supports; kept as a plain string because the shared types no longer allow it.
 const LEGACY_HERDR_BACKEND = "herdr";
-// The removed herdr backend ran `hc attach` in sessions named `jdh-<address>` on Jidoka's own tmux socket.
+// The removed herdr backend ran `hc attach` in sessions named `jdh-<address>` on Nakhoda's own tmux socket.
 const LEGACY_HERDR_VIEWER_PREFIX = "jdh-";
 
 export interface LegacyStateInput {
@@ -27,7 +27,7 @@ export function migrationChanged(report: LegacyMigrationReport): boolean {
 }
 
 /**
- * Rewrites state persisted before Jidoka went tmux-only, in place.
+ * Rewrites state persisted before Nakhoda went tmux-only, in place.
  * herdr terminals cannot be reattached, so their workspaces are dropped outright rather than left
  * half-working; every removal is logged with ids and names.
  */
@@ -58,7 +58,7 @@ export interface TmuxSessionControl {
 }
 
 /**
- * Kills leftover herdr viewer sessions on the jidoka tmux socket; returns the names it killed.
+ * Kills leftover herdr viewer sessions on the nakhoda tmux socket; returns the names it killed.
  * Matched by prefix on every start rather than from the one-shot migration report, so a sweep
  * interrupted by a crash is retried. Best-effort: failures are logged, never thrown.
  */

@@ -130,13 +130,13 @@ jobs:
             cat > "${body_file}" <<'BODY'
           Native desktop apps for macOS (universal: Apple Silicon + Intel) and Linux (x86_64: AppImage, deb; aarch64: deb). See Assets below.
 
-          - macOS: if this build is not signed and notarized, Gatekeeper blocks the first launch. Right-click the app and choose Open, or run `xattr -dr com.apple.quarantine /Applications/Jidoka.app`.
+          - macOS: if this build is not signed and notarized, Gatekeeper blocks the first launch. Right-click the app and choose Open, or run `xattr -dr com.apple.quarantine /Applications/Nakhoda.app`.
           - Linux: AppImage needs FUSE 2 (`libfuse2` / `libfuse2t64`), or run it with `--appimage-extract-and-run`. Linux builds have not yet been smoke-tested on real hardware.
           BODY
             release_id="$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
               -f tag_name="${TAG}" \
               -f target_commitish="${GITHUB_SHA}" \
-              -f name="Jidoka ${TAG}" \
+              -f name="Nakhoda ${TAG}" \
               -F draft=true \
               -F prerelease=false \
               -F body=@"${body_file}" \
@@ -215,7 +215,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Compile jidoka-daemon and jidoka-cli sidecars
+      - name: Compile nakhoda-daemon and nakhoda-cli sidecars
         env:
           TARGET: ${{ matrix.target }}
           BUN_TARGETS: ${{ matrix.bun-targets }}
@@ -223,8 +223,8 @@ jobs:
           set -euo pipefail
           work_dir="${RUNNER_TEMP}/sidecar"
           mkdir -p src-tauri/binaries "${work_dir}"
-          # The CLI is bundled so Claude hooks and agents can run `jidoka` without a separate install.
-          for entry in jidoka-daemon:packages/daemon/dist/index.js jidoka-cli:packages/cli/dist/index.js; do
+          # The CLI is bundled so Claude hooks and agents can run `nakhoda` without a separate install.
+          for entry in nakhoda-daemon:packages/daemon/dist/index.js nakhoda-cli:packages/cli/dist/index.js; do
             name="${entry%%:*}"
             src="${entry#*:}"
             out="src-tauri/binaries/${name}-${TARGET}"

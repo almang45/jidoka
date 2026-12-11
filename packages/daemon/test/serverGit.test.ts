@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Checkpoint, CrewJob, FileDiff, RollbackResult, Workspace, WorkspaceChanges } from "@jidoka/shared";
+import type { Checkpoint, CrewJob, FileDiff, RollbackResult, Workspace, WorkspaceChanges } from "@nakhoda/shared";
 import { git, initRepo } from "./gitFixtures.js";
 
 vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
@@ -60,11 +60,11 @@ describe("worktree & checkpoint API", { timeout: 30_000 }, () => {
   const sock = (cmd: string, args: Record<string, unknown>) => socketCommand(server.harness.store.socketPath, cmd, args);
 
   beforeEach(async () => {
-    vi.stubEnv("JIDOKA_TOKEN", "");
+    vi.stubEnv("NAKHODA_TOKEN", "");
     vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-srvgit-")));
+    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-srvgit-")));
     repo = path.join(tmp, "repo");
     await fs.mkdir(repo);
     initRepo(repo, { branch: "main" });
@@ -84,7 +84,7 @@ describe("worktree & checkpoint API", { timeout: 30_000 }, () => {
     const created = await post<Workspace>("/api/workspaces", { name: "api", engine: "shell", backend: "tmux", cwd: repo, worktree: true });
     expect(created.status).toBe(201);
     const ws = created.body;
-    expect(ws.worktree?.branch).toBe("jidoka/api");
+    expect(ws.worktree?.branch).toBe("nakhoda/api");
 
     const cp = await post<Checkpoint>(`/api/workspaces/${ws.id}/checkpoints`, { label: "clean" });
     expect(cp.status).toBe(201);
@@ -131,7 +131,7 @@ describe("worktree & checkpoint API", { timeout: 30_000 }, () => {
     expect(res.status).toBe(201);
     expect(res.body.worktree).toBe(true);
     const ws = server.harness.findWorkspace(res.body.workspaceId ?? "");
-    expect(ws?.worktree?.branch).toBe("jidoka/rina-job");
+    expect(ws?.worktree?.branch).toBe("nakhoda/rina-job");
   });
 
   it("exposes new/checkpoint/checkpoints/rollback/kill/job.add on the control socket", async () => {

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { isSkillFolderName, type SkillAction, type SkillActionResult, type SkillManagerState, type SkillUpdateStatus } from "@jidoka/shared";
+import { isSkillFolderName, type SkillAction, type SkillActionResult, type SkillManagerState, type SkillUpdateStatus } from "@nakhoda/shared";
 import { ValidationError, whichBin } from "../runtime/engines.js";
 import { discoverSkills } from "./skills.js";
 import { gitSshAuthSockOverride } from "../git/sshAuthSock.js";
@@ -191,7 +191,7 @@ function describe(action: Exclude<SkillAction, "remove">, json: Record<string, u
 }
 
 /**
- * Add, update, remove and sync skills from the UI. skillshare owns its skills; Jidoka's own folder
+ * Add, update, remove and sync skills from the UI. skillshare owns its skills; Nakhoda's own folder
  * is plain files; ~/.agents and ~/.gemini belong to other tools and stay read-only here.
  */
 export class SkillManager {
@@ -204,7 +204,7 @@ export class SkillManager {
     private readonly home: string = os.homedir()
   ) {}
 
-  private get jidokaSkillsDir(): string {
+  private get nakhodaSkillsDir(): string {
     return path.join(this.dataDir, "skills");
   }
 
@@ -249,8 +249,8 @@ export class SkillManager {
   async state(): Promise<SkillManagerState> {
     const found = await this.findBin();
     return found
-      ? { skillshare: true, jidokaSkillsDir: this.jidokaSkillsDir }
-      : { skillshare: false, error: "The skillshare CLI is not installed or not on PATH", jidokaSkillsDir: this.jidokaSkillsDir };
+      ? { skillshare: true, nakhodaSkillsDir: this.nakhodaSkillsDir }
+      : { skillshare: false, error: "The skillshare CLI is not installed or not on PATH", nakhodaSkillsDir: this.nakhodaSkillsDir };
   }
 
   install(source: unknown): Promise<SkillActionResult> {
@@ -278,9 +278,9 @@ export class SkillManager {
     if (!entry) throw new SkillNotFoundError(name);
     const folder = path.dirname(entry.path);
     if (entry.source === "skillshare") return this.changeAndSync("uninstall", [parseSkillName(path.basename(folder))]);
-    if (entry.source === "jidoka") {
-      // Guard against a SKILL.md path that is not a direct child of Jidoka's skills folder.
-      if (path.dirname(folder) !== this.jidokaSkillsDir) throw new ValidationError(`"${name}" is outside ${this.jidokaSkillsDir}`);
+    if (entry.source === "nakhoda") {
+      // Guard against a SKILL.md path that is not a direct child of Nakhoda's skills folder.
+      if (path.dirname(folder) !== this.nakhodaSkillsDir) throw new ValidationError(`"${name}" is outside ${this.nakhodaSkillsDir}`);
       await fs.rm(folder, { recursive: true, force: true });
       return { action: "remove", message: `Deleted ${folder}`, synced: false };
     }

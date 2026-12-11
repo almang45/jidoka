@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Workspace } from "@jidoka/shared";
+import type { Workspace } from "@nakhoda/shared";
 import { ApprovalBroker, approvalKey, approvalTimeoutMs } from "../src/agentStatus/approvals.js";
 import crypto from "node:crypto";
 import {
@@ -411,9 +411,9 @@ describe("approval helpers", () => {
   });
 
   it("bounds the configured approval timeout", () => {
-    vi.stubEnv("JIDOKA_APPROVAL_TIMEOUT_SEC", "30");
+    vi.stubEnv("NAKHODA_APPROVAL_TIMEOUT_SEC", "30");
     expect(approvalTimeoutMs()).toBe(30_000);
-    vi.stubEnv("JIDOKA_APPROVAL_TIMEOUT_SEC", "100000");
+    vi.stubEnv("NAKHODA_APPROVAL_TIMEOUT_SEC", "100000");
     expect(approvalTimeoutMs()).toBe(60_000);
   });
 

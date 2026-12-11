@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScheduledPrompt } from "@jidoka/shared";
+import type { ScheduledPrompt } from "@nakhoda/shared";
 import {
   CronValidationError,
   cronMatches,

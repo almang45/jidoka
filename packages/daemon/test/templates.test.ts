@@ -102,7 +102,7 @@ describe("TemplateStore", () => {
 
   beforeEach(async () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-tpl-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-tpl-"));
     store = new TemplateStore(path.join(dir, "templates"));
   });
 

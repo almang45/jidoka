@@ -1,10 +1,10 @@
-import type { WorkspaceStatus } from "@jidoka/shared";
+import type { WorkspaceStatus } from "@nakhoda/shared";
 import type { HookEvent } from "./hookPayload.js";
 
 export interface StatusChange {
   status: WorkspaceStatus;
   activity: string;
-  /** Short, human-readable reason stored with the status source (shown by `jidoka explain`). */
+  /** Short, human-readable reason stored with the status source (shown by `nakhoda explain`). */
   detail?: string;
 }
 

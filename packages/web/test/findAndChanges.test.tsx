@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FileDiff, Workspace, WorkspaceChanges } from "@jidoka/shared";
+import type { FileDiff, Workspace, WorkspaceChanges } from "@nakhoda/shared";
 import type { SearchTarget } from "../src/components/TerminalSearchBar";
 
 const changes: WorkspaceChanges = {

@@ -1,4 +1,4 @@
-import type { MemoryFile, RoleTemplate, TranscriptSearchHit } from "@jidoka/shared";
+import type { MemoryFile, RoleTemplate, TranscriptSearchHit } from "@nakhoda/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseLimitArg, runKnowledgeCommand } from "../src/knowledge.js";
 
@@ -103,7 +103,7 @@ describe("runKnowledgeCommand", () => {
     });
 
     it("appends with the calling workspace", async () => {
-      vi.stubEnv("JIDOKA_WORKSPACE", "ws-1");
+      vi.stubEnv("NAKHODA_WORKSPACE", "ws-1");
       const call = vi.fn<Call>().mockResolvedValue({ ...memFile, kind: "USER", bytes: 40 });
       await runKnowledgeCommand(["memory", "append", "USER", "prefers", "terse"], call);
       expect(call).toHaveBeenCalledWith("memory.append", { kind: "USER", text: "prefers terse", fromWorkspace: "ws-1" });
@@ -113,7 +113,7 @@ describe("runKnowledgeCommand", () => {
     it("rejects an incomplete append and unknown subcommands", async () => {
       const call = vi.fn<Call>();
       await expect(runKnowledgeCommand(["memory", "append", "USER"], call)).rejects.toThrow("memory append");
-      await expect(runKnowledgeCommand(["memory", "wipe"], call)).rejects.toThrow("Usage: jidoka memory");
+      await expect(runKnowledgeCommand(["memory", "wipe"], call)).rejects.toThrow("Usage: nakhoda memory");
       expect(call).not.toHaveBeenCalled();
     });
   });
@@ -144,7 +144,7 @@ describe("runKnowledgeCommand", () => {
     });
 
     it("rejects an empty query", async () => {
-      await expect(runKnowledgeCommand(["search"], vi.fn<Call>())).rejects.toThrow("Usage: jidoka search");
+      await expect(runKnowledgeCommand(["search"], vi.fn<Call>())).rejects.toThrow("Usage: nakhoda search");
     });
   });
 });

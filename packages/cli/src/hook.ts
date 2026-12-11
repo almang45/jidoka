@@ -1,5 +1,5 @@
 /**
- * `jidoka hook <event>`: the command Jidoka's Claude Code settings register for every hook event.
+ * `nakhoda hook <event>`: the command Nakhoda's Claude Code settings register for every hook event.
  * Reads the hook JSON from stdin and forwards a trimmed copy to the daemon. It must never break
  * Claude: every failure is reported on stderr and the process exits 0 with no decision.
  */
@@ -105,15 +105,15 @@ const defaultIo: HookIo = {
 };
 
 export async function runHook(event: string | undefined, call: SocketCall, io: HookIo = defaultIo): Promise<void> {
-  const workspace = io.env.JIDOKA_WORKSPACE;
-  // Outside a Jidoka workspace (e.g. a user copied the settings) there is nothing to report to.
+  const workspace = io.env.NAKHODA_WORKSPACE;
+  // Outside a Nakhoda workspace (e.g. a user copied the settings) there is nothing to report to.
   if (!workspace || !event) return;
   try {
     const { text, oversize } = await readStdin(io.stdin);
     const isApproval = event === "PermissionRequest";
     // An unreadable approval request would show the user an empty card; let Claude ask in the terminal.
     if (oversize && isApproval) {
-      io.stderr.write(`jidoka hook ${event}: input exceeds ${MAX_STDIN_BYTES} bytes, leaving the decision to Claude\n`);
+      io.stderr.write(`nakhoda hook ${event}: input exceeds ${MAX_STDIN_BYTES} bytes, leaving the decision to Claude\n`);
       return;
     }
     let payload: Record<string, unknown> = { hook_event_name: event };
@@ -121,7 +121,7 @@ export async function runHook(event: string | undefined, call: SocketCall, io: H
     const reply = (await call(
       "hook",
       { workspace, event, payload },
-      // The daemon bounds the approval wait itself (JIDOKA_APPROVAL_TIMEOUT_SEC).
+      // The daemon bounds the approval wait itself (NAKHODA_APPROVAL_TIMEOUT_SEC).
       isApproval ? { wait: true } : { timeoutMs: STATUS_TIMEOUT_MS }
     )) as { decision?: unknown } | null;
     if (isApproval) {
@@ -130,6 +130,6 @@ export async function runHook(event: string | undefined, call: SocketCall, io: H
     }
   } catch (err) {
     // Exit 0 regardless: a non-zero hook exit could block the tool call or the user's prompt.
-    io.stderr.write(`jidoka hook ${event}: ${err instanceof Error ? err.message : String(err)}\n`);
+    io.stderr.write(`nakhoda hook ${event}: ${err instanceof Error ? err.message : String(err)}\n`);
   }
 }

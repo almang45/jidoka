@@ -40,6 +40,22 @@ function socketCommand(socketPath: string, payload: unknown): Promise<Record<str
   });
 }
 
+describe("startup next to a 0.2 daemon", () => {
+  it("refuses to start while a Jidoka 0.2 daemon owns the same data", async () => {
+    vi.stubEnv("NAKHODA_TOKEN", "");
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-old-"));
+    const old = net.createServer();
+    await new Promise<void>((resolve) => old.listen(path.join(dir, "jidoka.sock"), resolve));
+    try {
+      await expect(startServer({ host: "127.0.0.1", port: 0, dataDir: dir })).rejects.toThrow(/Jidoka 0.2 is still running/);
+      await expect(fs.stat(path.join(dir, "state.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await new Promise<void>((resolve) => old.close(() => resolve()));
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("server error mapping", () => {
   let dir: string;
   let server: Server;
@@ -56,9 +72,9 @@ describe("server error mapping", () => {
     });
 
   beforeEach(async () => {
-    vi.stubEnv("JIDOKA_TOKEN", "");
+    vi.stubEnv("NAKHODA_TOKEN", "");
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-srv-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-srv-"));
     server = await startServer({ host: "127.0.0.1", port: 0, dataDir: dir });
     baseUrl = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
   });
@@ -142,7 +158,7 @@ describe("server error mapping", () => {
 
     const orphanReport = await socketCommand(sock, { cmd: "report", args: { message: "hi" } });
     expect(orphanReport.ok).toBe(false);
-    expect(String(orphanReport.error)).toMatch(/JIDOKA_WORKSPACE/);
+    expect(String(orphanReport.error)).toMatch(/NAKHODA_WORKSPACE/);
     await expect(
       socketCommand(sock, { cmd: "report", args: { message: "hi", fromWorkspace: "kid" } })
     ).resolves.toEqual({ ok: true, data: { parentId, queued: false } });
@@ -177,7 +193,7 @@ describe("server error mapping", () => {
       });
       await new Promise<void>((resolve) => receiver.listen(0, "127.0.0.1", resolve));
       receiverUrl = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/hook-secret-path`;
-      vi.stubEnv("JIDOKA_WEBHOOK_URL", receiverUrl);
+      vi.stubEnv("NAKHODA_WEBHOOK_URL", receiverUrl);
     });
 
     afterEach(async () => {
@@ -206,7 +222,7 @@ describe("server error mapping", () => {
 
     it("POST /api/channels/:id/test sends, maps failures to 502 and unknown ids to 400", async () => {
       expect((await api("/api/channels/webhook/test", { method: "POST" })).status).toBe(200);
-      expect(JSON.parse(received[0].body)).toMatchObject({ status: "ok", text: expect.stringMatching(/Jidoka test/) });
+      expect(JSON.parse(received[0].body)).toMatchObject({ status: "ok", text: expect.stringMatching(/Nakhoda test/) });
 
       replyStatus = 400;
       const failed = await api("/api/channels/webhook/test", { method: "POST" });

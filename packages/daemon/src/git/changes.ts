@@ -1,7 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
-import type { ChangedFile, ChangeStatus, FileDiff, WorkspaceChanges } from "@jidoka/shared";
+import type { ChangedFile, ChangeStatus, FileDiff, WorkspaceChanges } from "@nakhoda/shared";
 import { NotFoundError } from "../knowledgeRoutes.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 import { ValidationError } from "../runtime/engines.js";

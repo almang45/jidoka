@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { SPACE_COLORS, type JidokaSettings, type Space, type Workspace } from "@jidoka/shared";
+import { SPACE_COLORS, type NakhodaSettings, type Space, type Workspace } from "@nakhoda/shared";
 import { CLAUDE_PROFILE_PATTERN, ValidationError } from "./runtime/engines.js";
 import { NotFoundError } from "./knowledgeRoutes.js";
 import { logEvent } from "./log.js";
@@ -147,7 +147,7 @@ export function herdrSpaceName(where: string | null): string | null {
 }
 
 /** Settings as seen by a workspace created in `space`: its account replaces the global default. */
-export function settingsForSpace(settings: JidokaSettings, space: Space | null): JidokaSettings {
+export function settingsForSpace(settings: NakhodaSettings, space: Space | null): NakhodaSettings {
   return space?.account ? { ...settings, defaultClaudeAccount: space.account } : settings;
 }
 

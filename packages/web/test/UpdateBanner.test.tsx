@@ -52,13 +52,13 @@ describe("UpdateBanner", () => {
     const found = update();
     const { updater } = fakeUpdater({ check: vi.fn(async () => found) });
     render(<UpdateBanner updater={updater} />);
-    expect(await screen.findByText("Jidoka 0.3.0 is available (you have 0.2.0).")).toBeTruthy();
+    expect(await screen.findByText("Nakhoda 0.3.0 is available (you have 0.2.0).")).toBeTruthy();
     expect(screen.getByText("Faster startup")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Download & restart" }));
     await waitFor(() => expect(updater.relaunch).toHaveBeenCalled());
     expect(found.install).toHaveBeenCalled();
     expect(vi.mocked(updater.stopDaemon).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(updater.relaunch).mock.invocationCallOrder[0]);
-    expect(screen.getByText("Restarting into Jidoka 0.3.0…")).toBeTruthy();
+    expect(screen.getByText("Restarting into Nakhoda 0.3.0…")).toBeTruthy();
   });
 
   it("shows download progress with and without a known size", async () => {
@@ -75,9 +75,9 @@ describe("UpdateBanner", () => {
     render(<UpdateBanner updater={updater} />);
     fireEvent.click(await screen.findByRole("button", { name: "Download & restart" }));
     act(() => report?.(3 * 1_048_576, 4 * 1_048_576));
-    expect(screen.getByText("Installing Jidoka 0.3.0. Downloading… 75%")).toBeTruthy();
+    expect(screen.getByText("Installing Nakhoda 0.3.0. Downloading… 75%")).toBeTruthy();
     act(() => report?.(1_572_864, null));
-    expect(screen.getByText("Installing Jidoka 0.3.0. Downloading… 1.5 MB")).toBeTruthy();
+    expect(screen.getByText("Installing Nakhoda 0.3.0. Downloading… 1.5 MB")).toBeTruthy();
     await act(async () => finish?.());
     await waitFor(() => expect(updater.relaunch).toHaveBeenCalled());
   });
@@ -90,12 +90,12 @@ describe("UpdateBanner", () => {
     });
     render(<UpdateBanner updater={updater} />);
     fireEvent.click(await screen.findByRole("button", { name: "Download & restart" }));
-    expect(await screen.findByText("Update failed: signature mismatch. Jidoka 0.2.0 is still running.")).toBeTruthy();
+    expect(await screen.findByText("Update failed: signature mismatch. Nakhoda 0.2.0 is still running.")).toBeTruthy();
     expect(updater.stopDaemon).not.toHaveBeenCalled();
 
     tray();
     fireEvent.click(await screen.findByRole("button", { name: "Download & restart" }));
-    expect(await screen.findByText(/Jidoka 0.3.0 is installed but could not restart \(exec failed\)/)).toBeTruthy();
+    expect(await screen.findByText(/Nakhoda 0.3.0 is installed but could not restart \(exec failed\)/)).toBeTruthy();
     fireEvent.click(screen.getByTitle("Dismiss"));
     expect(screen.queryByRole("status")).toBeNull();
   });
@@ -113,7 +113,7 @@ describe("UpdateBanner", () => {
     expect(screen.queryByRole("status")).toBeNull();
 
     tray();
-    expect(await screen.findByText("Jidoka is up to date.")).toBeTruthy();
+    expect(await screen.findByText("Nakhoda is up to date.")).toBeTruthy();
     tray();
     expect(await screen.findByText("Update check failed: 404 latest.json")).toBeTruthy();
   });
@@ -130,7 +130,7 @@ describe("UpdateBanner", () => {
     expect(screen.queryByRole("status")).toBeNull();
 
     tray();
-    expect(await screen.findByText("Jidoka 0.3.0 is available (you have 0.2.0).")).toBeTruthy();
+    expect(await screen.findByText("Nakhoda 0.3.0 is available (you have 0.2.0).")).toBeTruthy();
   });
 
   it("keeps an install running when a check that started earlier resolves", async () => {
@@ -156,7 +156,7 @@ describe("UpdateBanner", () => {
     await act(async () => resolveLate?.(found));
     tray();
     expect(screen.queryByRole("button", { name: "Download & restart" })).toBeNull();
-    expect(screen.getByText(/Installing Jidoka 0.3.0/)).toBeTruthy();
+    expect(screen.getByText(/Installing Nakhoda 0.3.0/)).toBeTruthy();
     expect(updater.check).toHaveBeenCalledTimes(2);
     expect(found.install).toHaveBeenCalledTimes(1);
 

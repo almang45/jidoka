@@ -112,10 +112,10 @@ describe("Herdr import API", () => {
   const tmux = (): MockTmux => server.harness.tmux as unknown as MockTmux;
 
   beforeEach(async () => {
-    vi.stubEnv("JIDOKA_TOKEN", "");
+    vi.stubEnv("NAKHODA_TOKEN", "");
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-herdr-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-herdr-"));
     server = await startServer({ host: "127.0.0.1", port: 0, dataDir: dir });
     baseUrl = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
     server.harness.herdr = new HerdrClient(async () => HC_LS, async () => "/opt/hc");

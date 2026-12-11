@@ -1,4 +1,4 @@
-import type { AgentEngine, WorkspaceStatus } from "@jidoka/shared";
+import type { AgentEngine, WorkspaceStatus } from "@nakhoda/shared";
 import { isClaudeEngine } from "../runtime/engines.js";
 
 /**

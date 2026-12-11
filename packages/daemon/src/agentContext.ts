@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { AgentEngine, CrewMember, RoleTemplate } from "@jidoka/shared";
+import type { AgentEngine, CrewMember, RoleTemplate } from "@nakhoda/shared";
 import { isClaudeEngine } from "./runtime/engines.js";
 import { MEMORY_LIMIT_BYTES, truncateUtf8 } from "./memory.js";
 import { errorCode } from "./log.js";
@@ -18,7 +18,7 @@ export interface AgentContextInput {
   template?: Pick<RoleTemplate, "name" | "body" | "skills"> | null;
   crew?: Pick<CrewMember, "name" | "role" | "personality" | "skills"> | null;
   crewMemory?: string;
-  /** Sub-agent instructions (`jidoka report`, `wait --children`) from the agent hierarchy. */
+  /** Sub-agent instructions (`nakhoda report`, `wait --children`) from the agent hierarchy. */
   hierarchyNote?: string;
 }
 
@@ -28,17 +28,17 @@ function section(tag: string, content: string): string {
 }
 
 /**
- * Builds the context every Jidoka-launched agent receives: harness identity and CLI, role template,
+ * Builds the context every Nakhoda-launched agent receives: harness identity and CLI, role template,
  * skills, crew persona and memory, then the shared MEMORY.md and USER.md. Memory sections are
  * wrapped in tags so agents can tell curated notes apart from instructions.
  */
 export function assembleAgentContext(input: AgentContextInput): string {
   const parts: string[] = [
-    `You are running inside Jidoka Harness (workspace "${input.workspace.name}", id "${input.workspace.id}"). ` +
-      "You can orchestrate other agents with the `jidoka` CLI: list, new, send (add --wait to block for the reply), " +
+    `You are running inside Nakhoda Harness (workspace "${input.workspace.name}", id "${input.workspace.id}"). ` +
+      "You can orchestrate other agents with the `nakhoda` CLI: list, new, send (add --wait to block for the reply), " +
       "read, interrupt, kill, notify, report, wait, crew, job add, ops, search (past transcripts), template list.",
-    "Persistent memory: record durable shared facts with `jidoka memory append MEMORY \"<fact>\"` and facts " +
-      `about the user with \`jidoka memory append USER "<fact>"\`. Keep entries short; each file is capped at ${MEMORY_LIMIT_BYTES} bytes.`,
+    "Persistent memory: record durable shared facts with `nakhoda memory append MEMORY \"<fact>\"` and facts " +
+      `about the user with \`nakhoda memory append USER "<fact>"\`. Keep entries short; each file is capped at ${MEMORY_LIMIT_BYTES} bytes.`,
   ];
   if (input.hierarchyNote) parts.push(input.hierarchyNote);
 
@@ -112,12 +112,12 @@ export function withContextFile(engine: AgentEngine, command: string[], contextF
     "/bin/sh",
     "-c",
     'f=$1; shift; exec "$@" --append-system-prompt "$(cat -- "$f")"',
-    "jidoka-context",
+    "nakhoda-context",
     contextFile,
     ...command,
   ];
 }
 
 export function contextPointer(contextFile: string): string {
-  return `[jidoka] Before you start, read your role, memory and user profile from ${contextFile} and follow it.`;
+  return `[nakhoda] Before you start, read your role, memory and user profile from ${contextFile} and follow it.`;
 }

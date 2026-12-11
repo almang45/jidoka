@@ -1,9 +1,9 @@
-import type { ChildWaitResult, ReportResult, Workspace } from "@jidoka/shared";
+import type { ChildWaitResult, ReportResult, Workspace } from "@nakhoda/shared";
 
 /** Same convention as timeout(1), so scripts can tell "children still running" from real failures. */
 export const EXIT_WAIT_TIMED_OUT = 124;
 
-const WAIT_USAGE = "Usage: jidoka wait --children any|all [--timeout SEC] [target]";
+const WAIT_USAGE = "Usage: nakhoda wait --children any|all [--timeout SEC] [target]";
 
 export type SocketCall = (
   cmd: string,
@@ -48,7 +48,7 @@ export async function runReport(
 ): Promise<void> {
   const message = argv.join(" ").trim();
   if (!message) throw new Error("Missing <message>");
-  if (!fromWorkspace) throw new Error("jidoka report must run inside a Jidoka workspace (JIDOKA_WORKSPACE is unset)");
+  if (!fromWorkspace) throw new Error("nakhoda report must run inside a Nakhoda workspace (NAKHODA_WORKSPACE is unset)");
   const res = (await call("report", { message, fromWorkspace })) as ReportResult;
   io.log(res.queued ? `Queued for ${res.parentId} (parent is mid-turn or was interrupted)` : `Reported to ${res.parentId}`);
 }

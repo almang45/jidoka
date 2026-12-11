@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { strippedEnvVars, whichBin, wrapCommandEnv } from "./engines.js";
+import { LEGACY_APP_NAME } from "@nakhoda/shared/paths";
 import { errorMessage, logEvent } from "../log.js";
 
 const execFileAsync = promisify(execFile);
-const TMUX_SOCKET = process.env.JIDOKA_TMUX_SOCKET || "jidoka";
+const DEFAULT_TMUX_SOCKET = "nakhoda";
 // A wedged tmux server must not hang the ops poll or an API request indefinitely.
 const TMUX_TIMEOUT_MS = 10_000;
 // Control-mode features we depend on: refresh-client -C WxH, -f pause-after and -A (all tmux 3.2).
@@ -23,7 +24,7 @@ function versionAtLeast(actual: readonly [number, number], min: readonly [number
   return actual[0] > min[0] || (actual[0] === min[0] && actual[1] >= min[1]);
 }
 
-/** tmux session names cannot contain ':' or '.', and jidoka keeps them shell- and log-friendly. */
+/** tmux session names cannot contain ':' or '.', and nakhoda keeps them shell- and log-friendly. */
 export function sanitizeSessionName(raw: string): string {
   return raw.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
 }
@@ -46,11 +47,12 @@ export function tmuxClientEnv(): NodeJS.ProcessEnv {
 
 export class TmuxBackend {
   private supportedBin: string | null = null;
+  private socket = process.env.NAKHODA_TMUX_SOCKET || DEFAULT_TMUX_SOCKET;
 
   private async run(args: string[], maxBuffer = 4 * 1024 * 1024): Promise<string> {
     const tmux = await this.ensureSupported();
-    const { stdout } = await execFileAsync(tmux, ["-L", TMUX_SOCKET, ...args], {
-      // The first command starts the jidoka tmux server, whose global env every pane inherits.
+    const { stdout } = await execFileAsync(tmux, ["-L", this.socket, ...args], {
+      // The first command starts the nakhoda tmux server, whose global env every pane inherits.
       env: tmuxClientEnv(),
       timeout: TMUX_TIMEOUT_MS,
       maxBuffer,
@@ -76,7 +78,7 @@ export class TmuxBackend {
     const resolved = await whichBin("tmux");
     const minText = MIN_TMUX_VERSION.join(".");
     if (!resolved) {
-      throw new TmuxUnsupportedError(`tmux is not installed or not on PATH; jidoka terminals need tmux >= ${minText}`);
+      throw new TmuxUnsupportedError(`tmux is not installed or not on PATH; nakhoda terminals need tmux >= ${minText}`);
     }
     let output: string;
     try {
@@ -88,7 +90,7 @@ export class TmuxBackend {
     // Builds from git ("tmux master") report no number; they are newer than any release we gate on.
     if (version && !versionAtLeast(version, MIN_TMUX_VERSION)) {
       throw new TmuxUnsupportedError(
-        `${output.trim()} at ${resolved} is too old; jidoka terminals need tmux >= ${minText} (control-mode flow control)`
+        `${output.trim()} at ${resolved} is too old; nakhoda terminals need tmux >= ${minText} (control-mode flow control)`
       );
     }
     logEvent("info", "tmux", "version_ok", { bin: resolved, version: output.trim() });
@@ -208,6 +210,43 @@ export class TmuxBackend {
   }
 
   getSocketName(): string {
-    return TMUX_SOCKET;
+    return this.socket;
+  }
+
+  /**
+   * Stays on 0.2's `jidoka` tmux server while it still has sessions, so agents it started keep running and
+   * stay attachable; the first start after they have all ended moves to the nakhoda socket. Call before any
+   * other tmux command. A pinned NAKHODA_TMUX_SOCKET always wins.
+   */
+  async adoptLegacySocket(): Promise<boolean> {
+    if (process.env.NAKHODA_TMUX_SOCKET) return false;
+    let tmux: string;
+    try {
+      tmux = await this.ensureSupported();
+    } catch (err) {
+      // Reported to the user by the first real tmux call; there can be no legacy sessions without tmux.
+      logEvent("debug", "tmux", "legacy_socket_check_skipped", { error: errorMessage(err) });
+      return false;
+    }
+    let sessions: number;
+    try {
+      const { stdout } = await execFileAsync(tmux, ["-L", LEGACY_APP_NAME, "list-sessions", "-F", "#{session_name}"], {
+        env: tmuxClientEnv(),
+        timeout: TMUX_TIMEOUT_MS,
+      });
+      sessions = stdout.split("\n").filter(Boolean).length;
+    } catch (err) {
+      // Exit status 1 with "no server running": the usual case after the first restart.
+      logEvent("debug", "tmux", "legacy_socket_absent", { error: errorMessage(err) });
+      return false;
+    }
+    if (sessions === 0) return false;
+    this.socket = LEGACY_APP_NAME;
+    logEvent("warn", "tmux", "legacy_socket_in_use", {
+      socket: LEGACY_APP_NAME,
+      sessions,
+      hint: "end these sessions and restart the daemon to move to the nakhoda tmux socket",
+    });
+    return true;
   }
 }

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SkillEntry, SkillManagerState } from "@jidoka/shared";
+import type { SkillEntry, SkillManagerState } from "@nakhoda/shared";
 
 vi.mock("../src/api", () => ({
   api: {
@@ -20,9 +20,9 @@ const { SkillsPanel, canRemove, skillFolder } = await import("../src/components/
 const SKILLS: SkillEntry[] = [
   { name: "pdf", description: "PDF tools", path: "/h/.config/skillshare/skills/pdf-tools/SKILL.md", source: "skillshare" },
   { name: "ask", description: "Ask git-ai", path: "/h/.agents/skills/ask/SKILL.md", source: "agents" },
-  { name: "mine", description: "Local", path: "/data/skills/mine/SKILL.md", source: "jidoka" },
+  { name: "mine", description: "Local", path: "/data/skills/mine/SKILL.md", source: "nakhoda" },
 ];
-const READY: SkillManagerState = { skillshare: true, jidokaSkillsDir: "/data/skills" };
+const READY: SkillManagerState = { skillshare: true, nakhodaSkillsDir: "/data/skills" };
 
 const card = (name: string): HTMLElement => screen.getByText(name, { selector: "span.font-mono" }).closest("div.rounded-lg") as HTMLElement;
 
@@ -44,7 +44,7 @@ describe("skill helpers", () => {
 });
 
 describe("SkillsPanel", () => {
-  it("lists skills with actions only where Jidoka can act", async () => {
+  it("lists skills with actions only where Nakhoda can act", async () => {
     render(<SkillsPanel />);
     expect(await screen.findByText("PDF tools")).toBeTruthy();
     expect(within(card("pdf")).getByRole("button", { name: "Update" })).toBeTruthy();
@@ -145,8 +145,8 @@ describe("SkillsPanel", () => {
     expect(within(card("odd")).queryByRole("button")).toBeNull();
   });
 
-  it("explains a missing skillshare and keeps Jidoka's own skills removable", async () => {
-    vi.mocked(api.getSkillManager).mockResolvedValue({ skillshare: false, error: "The skillshare CLI is not installed", jidokaSkillsDir: "/data/skills" });
+  it("explains a missing skillshare and keeps Nakhoda's own skills removable", async () => {
+    vi.mocked(api.getSkillManager).mockResolvedValue({ skillshare: false, error: "The skillshare CLI is not installed", nakhodaSkillsDir: "/data/skills" });
     render(<SkillsPanel />);
     expect(await screen.findByText(/The skillshare CLI is not installed/)).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Sync" }).disabled).toBe(true);

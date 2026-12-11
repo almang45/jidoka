@@ -1,4 +1,4 @@
-import type { ScheduledPrompt, Workspace } from "@jidoka/shared";
+import type { ScheduledPrompt, Workspace } from "@nakhoda/shared";
 import type { RunOutcomeStatus } from "./delivery/index.js";
 import { cleanExcerpt } from "./delivery/format.js";
 import { errorMessage, logEvent } from "./log.js";
@@ -44,7 +44,7 @@ export class ScheduleBusyError extends ValidationError {
 }
 
 export function runTimeoutFromEnv(env: NodeJS.ProcessEnv = process.env): number {
-  const configured = Number(env.JIDOKA_SCHEDULE_TIMEOUT_MS);
+  const configured = Number(env.NAKHODA_SCHEDULE_TIMEOUT_MS);
   return Number.isInteger(configured) && configured >= 1000 ? configured : DEFAULT_TIMEOUT_MS;
 }
 

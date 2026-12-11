@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import type { AgentEngine, DeliveryChannelInfo, ScheduleNotifyOn, ScheduledPrompt } from "@jidoka/shared";
+import type { AgentEngine, DeliveryChannelInfo, ScheduleNotifyOn, ScheduledPrompt } from "@nakhoda/shared";
 import { api, type SchedulePatch } from "../api";
 import { EngineSelect } from "./EngineSelect";
 

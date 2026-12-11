@@ -7,7 +7,7 @@ import { bundledCliPath, ensureCliLink, validateCliExecutable } from "../cliBin.
 import { HOOK_EVENTS, type HookEventName } from "./hookPayload.js";
 
 /**
- * Jidoka's own Claude Code settings file, passed with `claude --settings <path>`. Claude merges it
+ * Nakhoda's own Claude Code settings file, passed with `claude --settings <path>`. Claude merges it
  * with the user's settings (hooks from every source run), so ~/.claude* is never read or written.
  */
 export const HOOK_SETTINGS_DIR = "hooks";
@@ -23,9 +23,9 @@ const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 // Same relative layout from src/ (tsx) and dist/ (tsc): packages/daemon/{src,dist}/agentStatus.
 const WORKSPACE_CLI = path.resolve(MODULE_DIR, "../../../cli/dist/index.js");
 
-/** JIDOKA_CLAUDE_HOOKS=0 turns hook-based status off; screen rules then cover Claude too. */
+/** NAKHODA_CLAUDE_HOOKS=0 turns hook-based status off; screen rules then cover Claude too. */
 export function claudeHooksEnabled(): boolean {
-  return process.env.JIDOKA_CLAUDE_HOOKS !== "0";
+  return process.env.NAKHODA_CLAUDE_HOOKS !== "0";
 }
 
 /** POSIX single-quote escaping: hook commands are run by Claude through `sh -c`. */
@@ -45,20 +45,20 @@ async function isFile(candidate: string): Promise<boolean> {
 }
 
 /**
- * The shell-quoted command prefix that runs `jidoka`, so hooks work without the CLI on PATH:
- * JIDOKA_HOOK_COMMAND, then the desktop app's bundled sidecar (JIDOKA_CLI_PATH), then the CLI built
- * next to this daemon, then `jidoka` on PATH. Null when none exists.
+ * The shell-quoted command prefix that runs `nakhoda`, so hooks work without the CLI on PATH:
+ * NAKHODA_HOOK_COMMAND, then the desktop app's bundled sidecar (NAKHODA_CLI_PATH), then the CLI built
+ * next to this daemon, then `nakhoda` on PATH. Null when none exists.
  *
- * The sidecar is referenced through `<dataDir>/bin/jidoka`, not its own path: an AppImage mount or
+ * The sidecar is referenced through `<dataDir>/bin/nakhoda`, not its own path: an AppImage mount or
  * .app location changes across restarts and updates, while Claude sessions keep the old command.
  */
 export async function resolveHookCommand(dataDir: string): Promise<string | null> {
-  const override = process.env.JIDOKA_HOOK_COMMAND?.trim();
+  const override = process.env.NAKHODA_HOOK_COMMAND?.trim();
   if (override) {
     const valid = await validateCliExecutable(override);
     if (!valid) {
       logEvent("warn", "hooks", "hook_command_invalid", {
-        reason: "JIDOKA_HOOK_COMMAND must be an absolute path to the executable jidoka CLI",
+        reason: "NAKHODA_HOOK_COMMAND must be an absolute path to the executable nakhoda CLI",
       });
     }
     return valid ? shellQuote(valid) : null;
@@ -74,7 +74,7 @@ export async function resolveHookCommand(dataDir: string): Promise<string | null
     return shellQuote(link ?? bundled);
   }
   if (await isFile(WORKSPACE_CLI)) return `${shellQuote(process.execPath)} ${shellQuote(WORKSPACE_CLI)}`;
-  const onPath = await whichBin("jidoka");
+  const onPath = await whichBin("nakhoda");
   return onPath ? shellQuote(onPath) : null;
 }
 
@@ -123,13 +123,13 @@ export async function writeHookSettings(dataDir: string, settings: ClaudeHookSet
 /** Writes the hook settings and returns their path, or null when hooks are off or the CLI cannot be found. */
 export async function prepareClaudeHooks(dataDir: string, approvalTimeoutMs: number): Promise<string | null> {
   if (!claudeHooksEnabled()) {
-    logEvent("info", "hooks", "claude_hooks_disabled", { reason: "JIDOKA_CLAUDE_HOOKS=0" });
+    logEvent("info", "hooks", "claude_hooks_disabled", { reason: "NAKHODA_CLAUDE_HOOKS=0" });
     return null;
   }
   const prefix = await resolveHookCommand(dataDir);
   if (!prefix) {
     logEvent("warn", "hooks", "claude_hooks_unavailable", {
-      reason: "jidoka CLI not found; set JIDOKA_HOOK_COMMAND or put jidoka on PATH. Falling back to screen rules.",
+      reason: "nakhoda CLI not found; set NAKHODA_HOOK_COMMAND or put nakhoda on PATH. Falling back to screen rules.",
     });
     return null;
   }

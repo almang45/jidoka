@@ -1,4 +1,4 @@
-import type { MemoryFile, RoleTemplate, TranscriptSearchHit } from "@jidoka/shared";
+import type { MemoryFile, RoleTemplate, TranscriptSearchHit } from "@nakhoda/shared";
 
 type CallSocket = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
@@ -27,11 +27,11 @@ async function templateCommand(argv: string[], call: CallSocket): Promise<void> 
     return;
   }
   if (sub === "show") {
-    if (!argv[2]) throw new Error("Usage: jidoka template show <slug>");
+    if (!argv[2]) throw new Error("Usage: nakhoda template show <slug>");
     printTemplate((await call("template.show", { slug: argv[2] })) as RoleTemplate);
     return;
   }
-  throw new Error("Usage: jidoka template list | show <slug>");
+  throw new Error("Usage: nakhoda template list | show <slug>");
 }
 
 async function memoryCommand(argv: string[], call: CallSocket): Promise<void> {
@@ -50,19 +50,19 @@ async function memoryCommand(argv: string[], call: CallSocket): Promise<void> {
   if (sub === "append") {
     const kind = argv[2];
     const text = argv.slice(3).join(" ").trim();
-    if (!kind || !text) throw new Error("Usage: jidoka memory append <MEMORY|USER> <text>");
+    if (!kind || !text) throw new Error("Usage: nakhoda memory append <MEMORY|USER> <text>");
     const file = (await call("memory.append", {
       kind,
       text,
-      fromWorkspace: process.env.JIDOKA_WORKSPACE,
+      fromWorkspace: process.env.NAKHODA_WORKSPACE,
     })) as MemoryFile;
     console.log(`Appended to ${file.kind} (${file.bytes}/${file.limitBytes} bytes)`);
     return;
   }
-  throw new Error("Usage: jidoka memory show [MEMORY|USER] | edit-path [MEMORY|USER] | append <MEMORY|USER> <text>");
+  throw new Error("Usage: nakhoda memory show [MEMORY|USER] | edit-path [MEMORY|USER] | append <MEMORY|USER> <text>");
 }
 
-const SEARCH_USAGE = "Usage: jidoka search <query> [-n N]";
+const SEARCH_USAGE = "Usage: nakhoda search <query> [-n N]";
 
 /** NaN would serialize as null and silently become the daemon's default, so bad input fails here. */
 export function parseLimitArg(value: string | undefined): number {

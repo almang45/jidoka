@@ -1,4 +1,4 @@
-import type { Space, Workspace } from "@jidoka/shared";
+import type { Space, Workspace } from "@nakhoda/shared";
 import { formatTreeLines } from "./hierarchyCommands.js";
 
 type SocketCall = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -8,10 +8,10 @@ interface CommandIo {
 }
 
 const SPACE_USAGE =
-  "Usage: jidoka space [list] | add <name> [--color #hex] [--account NAME] | " +
+  "Usage: nakhoda space [list] | add <name> [--color #hex] [--account NAME] | " +
   "edit <space> [--name NAME] [--color #hex] [--account NAME|none] | rm <space> | move <workspace> <space|none>";
 
-/** `jidoka list`: tree lines grouped under one header per space, "No space" last; flat when there are no spaces. */
+/** `nakhoda list`: tree lines grouped under one header per space, "No space" last; flat when there are no spaces. */
 export function formatSpaceGroups(list: Workspace[], spaces: Space[]): string[] {
   if (spaces.length === 0) return formatTreeLines(list);
   const known = new Set(spaces.map((s) => s.id));
@@ -49,7 +49,7 @@ function describeSpace(s: Space): string {
   return `${s.id.padEnd(12)} ${s.color} ${s.name}${s.account ? ` · claude: ${s.account}` : ""}`;
 }
 
-/** Handles `jidoka space ...`; returns false for any other command. */
+/** Handles `nakhoda space ...`; returns false for any other command. */
 export async function runSpaceCommand(argv: string[], call: SocketCall, io: CommandIo): Promise<boolean> {
   if (argv[0] !== "space" && argv[0] !== "spaces") return false;
   const sub = argv[1] ?? "list";

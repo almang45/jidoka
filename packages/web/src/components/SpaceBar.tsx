@@ -1,4 +1,4 @@
-import type { Space, Workspace } from "@jidoka/shared";
+import type { Space, Workspace } from "@nakhoda/shared";
 import { Pencil, Plus } from "lucide-react";
 import { countBySpace, type SpaceFilter } from "../spaceView";
 

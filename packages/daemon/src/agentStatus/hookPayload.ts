@@ -1,6 +1,6 @@
 import { ValidationError } from "../runtime/engines.js";
 
-/** Claude Code hook events Jidoka registers; anything else is rejected as a forged or misrouted call. */
+/** Claude Code hook events Nakhoda registers; anything else is rejected as a forged or misrouted call. */
 export const HOOK_EVENTS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -27,7 +27,7 @@ const KEYWORD_PATTERN = /^[a-z_]{1,64}$/;
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_MESSAGE_CHARS = 2000;
 
-/** A hook call after validation: only the fields Jidoka acts on, all bounded and typed. */
+/** A hook call after validation: only the fields Nakhoda acts on, all bounded and typed. */
 export interface HookEvent {
   workspaceId: string;
   event: HookEventName;

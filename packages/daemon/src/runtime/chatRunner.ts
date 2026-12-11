@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
-import type { ChatMessage, Workspace } from "@jidoka/shared";
+import type { ChatMessage, Workspace } from "@nakhoda/shared";
 import { buildAgentEnv, claudeSettingsArgs, isClaudeEngine } from "./engines.js";
 
 export interface ChatTurnCallbacks {
@@ -74,9 +74,9 @@ export class ChatRunner {
       socketPath: string;
       serverUrl: string;
       systemPrompt?: string;
-      /** Jidoka hook settings for `claude --settings`; absent when hooks are off. */
+      /** Nakhoda hook settings for `claude --settings`; absent when hooks are off. */
       claudeSettingsPath?: string | null;
-      /** Directory with the bundled `jidoka` CLI, put first on the agent's PATH. */
+      /** Directory with the bundled `nakhoda` CLI, put first on the agent's PATH. */
       cliBinDir?: string;
     },
     cb: ChatTurnCallbacks

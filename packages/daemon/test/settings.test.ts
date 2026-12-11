@@ -28,7 +28,7 @@ type MockOps = InstanceType<typeof import("./runtimeMocks.js").MockOpsManager>;
 let home: string;
 
 beforeEach(async () => {
-  home = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-home-"));
+  home = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-home-"));
   // os.homedir() honours HOME on macOS and Linux, so profile dirs resolve inside the temp home.
   vi.stubEnv("HOME", home);
   vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -100,7 +100,7 @@ describe("resolveDefaultEngine", () => {
 
 describe("settings persistence", () => {
   it("round-trips through state.json and normalizes what it loads", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-settings-"));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-settings-"));
     try {
       const store = new DataStore(dir);
       await store.init();
@@ -141,8 +141,8 @@ describe("settings API", () => {
   const ops = (): MockOps => server.harness.ops as unknown as MockOps;
 
   beforeEach(async () => {
-    vi.stubEnv("JIDOKA_TOKEN", "");
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-srv-settings-"));
+    vi.stubEnv("NAKHODA_TOKEN", "");
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-srv-settings-"));
     server = await startServer({ host: "127.0.0.1", port: 0, dataDir: dir });
     baseUrl = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
     ops().discoverAccounts.mockResolvedValue(["personal", "work"]);

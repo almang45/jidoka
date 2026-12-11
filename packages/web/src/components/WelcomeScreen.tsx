@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AgentEngine, RuntimeBackend } from "@jidoka/shared";
+import type { AgentEngine, RuntimeBackend } from "@nakhoda/shared";
 
 interface Props {
   /** Claude profiles the daemon discovered. */
@@ -60,11 +60,11 @@ export function WelcomeScreen({ accounts, defaultAccount = null, onCreate, onImp
   return (
     <div className="flex h-full flex-col items-center justify-center bg-[#0b0e14] p-6 text-center">
       <div className="mb-4 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-700/80 shadow-lg">
-        <img src="/icon-192.png" alt="Jidoka" className="h-full w-full object-cover" />
+        <img src="/icon-192.png" alt="Nakhoda" className="h-full w-full object-cover" />
       </div>
-      <h2 className="text-base font-semibold text-slate-100">Welcome to Jidoka</h2>
+      <h2 className="text-base font-semibold text-slate-100">Welcome to Nakhoda</h2>
       <p className="mt-1 max-w-md text-xs text-slate-400 leading-relaxed">
-        Unified AI Agent Factory Harness running Claude CLI and Antigravity CLI on tmux, with split panes, Crew
+        Unified AI Agent Harness running Claude CLI and Antigravity CLI on tmux, with split panes, Crew
         Kanban, scheduled prompts, and Andon ops telemetry.
       </p>
       {accounts.length > 0 && (

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerEvent } from "@jidoka/shared";
+import type { ServerEvent } from "@nakhoda/shared";
 import type { MockChatRunner, MockTmuxBackend } from "./runtimeMocks.js";
 import { git, initRepo } from "./gitFixtures.js";
 
@@ -18,13 +18,13 @@ vi.mock("../src/ops/index.js", async () => ({
   OpsManager: (await import("./runtimeMocks.js")).MockOpsManager,
 }));
 
-const { JidokaHarness } = await import("../src/harness.js");
+const { NakhodaHarness } = await import("../src/harness.js");
 const { ValidationError } = await import("../src/runtime/engines.js");
 const { listCheckpoints } = await import("../src/git/checkpoints.js");
 
-type Harness = InstanceType<typeof JidokaHarness>;
+type Harness = InstanceType<typeof NakhodaHarness>;
 
-describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () => {
+describe("NakhodaHarness git worktrees & checkpoints", { timeout: 30_000 }, () => {
   let tmp: string;
   let repo: string;
   let harness: Harness;
@@ -37,7 +37,7 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
   beforeEach(async () => {
     vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-hgit-")));
+    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-hgit-")));
     repo = path.join(tmp, "repo");
     await fs.mkdir(repo);
     initRepo(repo, { branch: "main" });
@@ -46,7 +46,7 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
     git(repo, "commit", "-q", "-m", "init");
 
     events = [];
-    harness = new JidokaHarness({ dataDir: path.join(tmp, "data"), serverUrl: "http://127.0.0.1:0" });
+    harness = new NakhodaHarness({ dataDir: path.join(tmp, "data"), serverUrl: "http://127.0.0.1:0" });
     await harness.store.init();
     harness.subscribe((e) => events.push(e));
   });
@@ -57,11 +57,11 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
     await fs.rm(tmp, { recursive: true, force: true });
   });
 
-  it("runs a worktree workspace inside <repo>/.jidoka/worktrees on a jidoka/ branch", async () => {
+  it("runs a worktree workspace inside <repo>/.nakhoda/worktrees on a nakhoda/ branch", async () => {
     const ws = await harness.createWorkspace({ name: "Reviewer", engine: "shell", backend: "tmux", cwd: repo, worktree: true });
-    const expected = path.join(repo, ".jidoka", "worktrees", "reviewer");
+    const expected = path.join(repo, ".nakhoda", "worktrees", "reviewer");
     expect(ws.cwd).toBe(expected);
-    expect(ws.worktree).toMatchObject({ repoRoot: repo, path: expected, branch: "jidoka/reviewer" });
+    expect(ws.worktree).toMatchObject({ repoRoot: repo, path: expected, branch: "nakhoda/reviewer" });
     expect(tmux().createSession).toHaveBeenCalledWith(expect.objectContaining({ cwd: expected }));
   });
 
@@ -78,8 +78,8 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
     await expect(
       harness.createWorkspace({ name: "boom", engine: "shell", backend: "tmux", cwd: repo, worktree: true })
     ).rejects.toThrow("tmux exploded");
-    await expect(fs.access(path.join(repo, ".jidoka", "worktrees", "boom"))).rejects.toThrow();
-    expect(git(repo, "branch", "--list", "jidoka/boom").trim()).toBe("");
+    await expect(fs.access(path.join(repo, ".nakhoda", "worktrees", "boom"))).rejects.toThrow();
+    expect(git(repo, "branch", "--list", "nakhoda/boom").trim()).toBe("");
   });
 
   it("removes a clean worktree on workspace removal and keeps a dirty one with a warning", async () => {
@@ -109,7 +109,7 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
     const member = await harness.hireCrew({ name: "Dev", role: "dev", engine: "claude", defaultCwd: repo });
     const job = await harness.addJob({ title: "Refactor", instructions: "do it", crewId: member.id, worktree: true });
     const ws = harness.findWorkspace(job.workspaceId ?? "");
-    expect(ws?.worktree?.branch).toBe("jidoka/dev-refactor");
+    expect(ws?.worktree?.branch).toBe("nakhoda/dev-refactor");
     expect(chat().turns).toHaveLength(1);
     const cps = await harness.listWorkspaceCheckpoints(ws?.id ?? "");
     expect(cps.map((c) => c.label)).toEqual(["job start: Refactor"]);
@@ -133,7 +133,7 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
     const job = await harness.addJob({ title: "Retry", instructions: "x", crewId: member.id, worktree: true });
     const first = harness.findWorkspace(job.workspaceId ?? "");
     const wt = first?.worktree;
-    expect(wt?.branch).toBe("jidoka/dev-retry");
+    expect(wt?.branch).toBe("nakhoda/dev-retry");
     await fs.writeFile(path.join(wt?.path ?? "", "progress.txt"), "half done\n");
     chat().turns[0].cb.onError("boom");
     expect(job.status).toBe("failed");
@@ -154,7 +154,7 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
     await harness.startJob(job.id);
     const third = harness.findWorkspace(job.workspaceId ?? "");
     expect(third?.worktree?.path).not.toBe(wt?.path);
-    expect(third?.worktree?.branch).toBe("jidoka/dev-retry-2");
+    expect(third?.worktree?.branch).toBe("nakhoda/dev-retry-2");
     expect(job.worktreeInfo).toEqual(third?.worktree);
   });
 
@@ -174,7 +174,7 @@ describe("JidokaHarness git worktrees & checkpoints", { timeout: 30_000 }, () =>
     expect(await fs.readFile(path.join(ws.cwd, "file.txt"), "utf8")).toBe("v1\n");
     await expect(fs.access(path.join(ws.cwd, "junk.txt"))).rejects.toThrow();
     expect(res.preRollback.label).toContain("pre-rollback");
-    expect(git(ws.cwd, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("jidoka/agent");
+    expect(git(ws.cwd, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("nakhoda/agent");
     expect(ws.messages.at(-1)?.content).toMatch(/Rolled back files to checkpoint #1/);
   });
 

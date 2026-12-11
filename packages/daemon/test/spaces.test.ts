@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Space, Workspace } from "@jidoka/shared";
+import type { Space, Workspace } from "@nakhoda/shared";
 
 vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/runtime/tmux.js")>()),
@@ -50,9 +50,9 @@ const ws = (id: string, over: Partial<Workspace> = {}): Workspace =>
 let home: string;
 
 beforeEach(async () => {
-  home = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-home-"));
+  home = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-home-"));
   vi.stubEnv("HOME", home);
-  vi.stubEnv("JIDOKA_TOKEN", "");
+  vi.stubEnv("NAKHODA_TOKEN", "");
   vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   vi.spyOn(process.stdout, "write").mockImplementation(() => true);
 });
@@ -139,7 +139,7 @@ describe("space normalization", () => {
   });
 
   it("repairs state.json on load", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-spaces-"));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-spaces-"));
     try {
       await fs.writeFile(
         path.join(dir, "state.json"),
@@ -197,7 +197,7 @@ describe("spaces API", () => {
   const events: unknown[] = [];
 
   beforeEach(async () => {
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-srv-spaces-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-srv-spaces-"));
     server = await startServer({ host: "127.0.0.1", port: 0, dataDir: dir });
     baseUrl = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
     ops().discoverAccounts.mockResolvedValue(["personal", "work"]);

@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 
 // sessionStorage, not localStorage: the token dies with the tab instead of persisting on disk
 // for every future page load, and re-opening the daemon's login URL is cheap.
-const STORAGE_KEY = "jidoka.token";
-const WS_SUBPROTOCOL = "jidoka.v1";
+const STORAGE_KEY = "nakhoda.token";
+const WS_SUBPROTOCOL = "nakhoda.v1";
 
 export type AuthState = "unknown" | "ok" | "unauthorized";
 
@@ -65,7 +65,7 @@ export function useAuthState(): AuthState {
 
 export class UnauthorizedError extends Error {
   constructor() {
-    super("Unauthorized — open the login URL printed by the Jidoka daemon");
+    super("Unauthorized — open the login URL printed by the Nakhoda daemon");
     this.name = "UnauthorizedError";
   }
 }

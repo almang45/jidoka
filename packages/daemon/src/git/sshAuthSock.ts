@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 
-export const SSH_AUTH_SOCK_ENV = "JIDOKA_SSH_AUTH_SOCK";
+export const SSH_AUTH_SOCK_ENV = "NAKHODA_SSH_AUTH_SOCK";
 
 let gitSshAuthSock: string | undefined;
 
@@ -22,7 +22,7 @@ async function socketProblem(value: string): Promise<string | null> {
 }
 
 /**
- * Read JIDOKA_SSH_AUTH_SOCK once at startup. launchd / GUI-launched daemons inherit the system agent,
+ * Read NAKHODA_SSH_AUTH_SOCK once at startup. launchd / GUI-launched daemons inherit the system agent,
  * not e.g. 1Password's, so signed checkpoints need an explicit socket. An invalid value is ignored, never fatal.
  */
 export async function configureGitSshAuthSock(value: string | undefined = process.env[SSH_AUTH_SOCK_ENV]): Promise<string | undefined> {

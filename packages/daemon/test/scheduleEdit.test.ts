@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ScheduledPrompt } from "@jidoka/shared";
+import type { ScheduledPrompt } from "@nakhoda/shared";
 import { applySchedulePatch, parseSchedulePatch } from "../src/scheduleEdit.js";
 import { CronValidationError } from "../src/scheduler.js";
 import { ValidationError } from "../src/runtime/engines.js";

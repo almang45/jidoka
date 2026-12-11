@@ -1,16 +1,16 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { AgentEngine, JidokaSettings } from "@jidoka/shared";
+import type { AgentEngine, NakhodaSettings } from "@nakhoda/shared";
 import { CLAUDE_PROFILE_PATTERN, ValidationError } from "./runtime/engines.js";
 import { errorMessage, logEvent } from "./log.js";
 
-export function defaultSettings(): JidokaSettings {
+export function defaultSettings(): NakhodaSettings {
   return { defaultClaudeAccount: null };
 }
 
 /** Settings read from state.json; an invalid value is dropped (and logged) rather than failing startup. */
-export function normalizeSettings(raw: unknown): JidokaSettings {
+export function normalizeSettings(raw: unknown): NakhodaSettings {
   const settings = defaultSettings();
   if (typeof raw !== "object" || raw === null) return settings;
   const account = (raw as Record<string, unknown>).defaultClaudeAccount;
@@ -26,7 +26,7 @@ export function normalizeSettings(raw: unknown): JidokaSettings {
  * Validates a settings PATCH body. `defaultClaudeAccount` takes a discovered profile name, or
  * null/"" to go back to inheriting the daemon's CLAUDE_CONFIG_DIR.
  */
-export function parseSettingsPatch(body: Record<string, unknown>, accounts: string[]): Partial<JidokaSettings> {
+export function parseSettingsPatch(body: Record<string, unknown>, accounts: string[]): Partial<NakhodaSettings> {
   const unknownKeys = Object.keys(body).filter((k) => k !== "defaultClaudeAccount");
   if (unknownKeys.length > 0) throw new ValidationError(`Unknown setting: ${unknownKeys.join(", ")}`);
   if (!("defaultClaudeAccount" in body)) return {};
@@ -51,7 +51,7 @@ export function claudeProfileDir(profile: string): string {
  * Pins plain `claude` to the default account at creation time, so the workspace shows (and keeps)
  * the account it really runs on. A default whose directory has since vanished is skipped with a warning.
  */
-export async function resolveDefaultEngine(engine: AgentEngine, settings: JidokaSettings): Promise<AgentEngine> {
+export async function resolveDefaultEngine(engine: AgentEngine, settings: NakhodaSettings): Promise<AgentEngine> {
   const account = settings.defaultClaudeAccount;
   if (engine !== "claude" || !account) return engine;
   try {

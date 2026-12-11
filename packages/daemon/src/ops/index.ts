@@ -14,11 +14,12 @@ import type {
   Workspace,
   WorktreeItem,
   WorktreeRepo,
-} from "@jidoka/shared";
+} from "@nakhoda/shared";
 import { ValidationError, detectTools } from "../runtime/engines.js";
 import { botSourceForPlatform, type BotSource } from "./bots.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
-import { jidokaWorktreeRepos } from "../git/workspaceGit.js";
+import { nakhodaWorktreeRepos } from "../git/workspaceGit.js";
+import { LEGACY_APP_NAME } from "@nakhoda/shared/paths";
 
 const execFileAsync = promisify(execFile);
 
@@ -30,7 +31,7 @@ const KUBE_CONTEXT_PATTERN = /^[A-Za-z0-9_.:@/+=~][A-Za-z0-9_.:@/+=~-]{0,252}$/;
 const GCLOUD_CONFIG_PATTERN = /^[a-z][-a-z0-9]{0,62}$/;
 const STALE_S = 15 * 60;
 
-export interface JidokaLocalConfig {
+export interface NakhodaLocalConfig {
   accounts?: string[];
   worktreeRoots?: string[];
   botPrefixes?: string[];
@@ -89,6 +90,9 @@ function iniValue(text: string, section: string, key: string): string | null {
   return null;
 }
 
+// Must match every pattern the find below prunes at, or a 0.2 repo is listed by its worktrees folder.
+const WORKTREE_PARENT_RE = new RegExp(String.raw`/\.(claude|nakhoda|${LEGACY_APP_NAME})/worktrees$`);
+
 export class OpsManager {
   private readonly home = os.homedir();
   private readonly andonDir = path.join(this.home, ".cache", "claude-andon", "sessions");
@@ -98,20 +102,21 @@ export class OpsManager {
   private worktreeScanInFlight: Promise<WorktreeRepo[]> | null = null;
   private lastExtraRepoKey = "";
 
-  private async loadConfig(): Promise<JidokaLocalConfig> {
-    const cfg = await readJsonSafe(
-      path.join(this.home, ".config", "jidoka", "config.json")
-    );
-    return (cfg ?? {}) as JidokaLocalConfig;
+  private async loadConfig(): Promise<NakhodaLocalConfig> {
+    const cfg =
+      (await readJsonSafe(path.join(this.home, ".config", "nakhoda", "config.json"))) ??
+      // 0.2 kept it under its old name; read it until the user moves it.
+      (await readJsonSafe(path.join(this.home, ".config", LEGACY_APP_NAME, "config.json")));
+    return (cfg ?? {}) as NakhodaLocalConfig;
   }
 
   /**
    * Auto-discovers multi-account Claude config directories (~/.claude-<name>)
-   * unless overridden by JIDOKA_ACCOUNTS or ~/.config/jidoka/config.json.
+   * unless overridden by NAKHODA_ACCOUNTS or ~/.config/nakhoda/config.json.
    */
   async discoverAccounts(): Promise<string[]> {
-    if (process.env.JIDOKA_ACCOUNTS) {
-      return process.env.JIDOKA_ACCOUNTS.split(",")
+    if (process.env.NAKHODA_ACCOUNTS) {
+      return process.env.NAKHODA_ACCOUNTS.split(",")
         .map((s) => s.trim())
         .filter(Boolean);
     }
@@ -287,7 +292,7 @@ export class OpsManager {
     const lamp: "red" | "yellow" | "green" =
       blockedCount > 0 ? "red" : workingCount > 0 ? "yellow" : "green";
 
-    // Mirror status to ~/.cache/claude-andon/sessions/jidoka-<id>.json (atomic write)
+    // Mirror status to ~/.cache/claude-andon/sessions/nakhoda-<id>.json (atomic write)
     try {
       await fs.mkdir(this.andonDir, { recursive: true });
       const keepFiles = new Set<string>();
@@ -295,7 +300,7 @@ export class OpsManager {
 
       for (const w of workspaces) {
         const safeId = w.id.replace(/[^A-Za-z0-9._-]/g, "_");
-        const filename = `jidoka-${safeId}.json`;
+        const filename = `nakhoda-${safeId}.json`;
         keepFiles.add(filename);
         const state =
           w.status === "blocked" || w.status === "error" || w.needsAttention
@@ -304,12 +309,12 @@ export class OpsManager {
               ? "yellow"
               : "green";
         const body = JSON.stringify({
-          id: `jidoka-${w.id}`,
+          id: `nakhoda-${w.id}`,
           state,
           cwd: w.cwd,
-          pane: w.externalRef ? `${w.backend}:${w.externalRef}` : `jidoka:${w.id}`,
+          pane: w.externalRef ? `${w.backend}:${w.externalRef}` : `nakhoda:${w.id}`,
           app: w.engine,
-          source: "jidoka",
+          source: "nakhoda",
           ts: nowS,
         });
         const target = path.join(this.andonDir, filename);
@@ -320,7 +325,9 @@ export class OpsManager {
 
       const existing = await fs.readdir(this.andonDir).catch(() => []);
       for (const f of existing) {
-        if (f.startsWith("jidoka-") && f.endsWith(".json") && !keepFiles.has(f)) {
+        // 0.2 wrote `jidoka-*` files; they would light the lamp forever if left behind.
+        const ours = f.startsWith("nakhoda-") || f.startsWith(`${LEGACY_APP_NAME}-`);
+        if (ours && f.endsWith(".json") && !keepFiles.has(f)) {
           await fs.unlink(path.join(this.andonDir, f)).catch(() => {});
         }
       }
@@ -382,8 +389,8 @@ export class OpsManager {
   /** launchd on macOS, systemd user units on Linux; filtered by the configured bot prefixes. */
   async readBots(): Promise<{ bots: LaunchdBotItem[]; unavailableReason: string | null }> {
     const localCfg = await this.loadConfig();
-    const prefixes = process.env.JIDOKA_BOT_PREFIXES
-      ? process.env.JIDOKA_BOT_PREFIXES.split(",").map((s) => s.trim()).filter(Boolean)
+    const prefixes = process.env.NAKHODA_BOT_PREFIXES
+      ? process.env.NAKHODA_BOT_PREFIXES.split(",").map((s) => s.trim()).filter(Boolean)
       : localCfg.botPrefixes ?? ["actions.runner."];
 
     const listing = await this.botSource.list(prefixes);
@@ -403,7 +410,7 @@ export class OpsManager {
     return { bots, unavailableReason: listing.unavailableReason };
   }
 
-  /** `extraRepos`: repos hosting Jidoka worktrees, listed even when they sit outside the scan roots. */
+  /** `extraRepos`: repos hosting Nakhoda worktrees, listed even when they sit outside the scan roots. */
   async readWorktrees(force = false, extraRepos: readonly string[] = []): Promise<WorktreeRepo[]> {
     const extraKey = [...new Set(extraRepos)].sort((a, b) => a.localeCompare(b)).join("\0");
     const extraChanged = extraKey !== this.lastExtraRepoKey;
@@ -428,8 +435,8 @@ export class OpsManager {
 
     const localCfg = await this.loadConfig();
     const roots = (
-      process.env.JIDOKA_WORKTREE_ROOTS
-        ? process.env.JIDOKA_WORKTREE_ROOTS.split(":")
+      process.env.NAKHODA_WORKTREE_ROOTS
+        ? process.env.NAKHODA_WORKTREE_ROOTS.split(":")
         : localCfg.worktreeRoots ?? [
             path.join(this.home, "Workspaces"),
             path.join(this.home, "Projects"),
@@ -467,7 +474,7 @@ export class OpsManager {
       });
     };
 
-    // The discovered list is capped; repos hosting Jidoka worktrees are appended below regardless.
+    // The discovered list is capped; repos hosting Nakhoda worktrees are appended below regardless.
     const discovered = existingRoots.length > 0 ? await this.findWorktreeRepos(existingRoots) : [];
     for (const repoPath of discovered) await addRepo(repoPath);
     for (const repoPath of extraRepos) await addRepo(repoPath);
@@ -501,7 +508,10 @@ export class OpsManager {
           "*/.claude/worktrees",
           "-o",
           "-path",
-          "*/.jidoka/worktrees",
+          "*/.nakhoda/worktrees",
+          "-o",
+          "-path",
+          `*/.${LEGACY_APP_NAME}/worktrees`,
           ")",
           "-print",
           "-prune",
@@ -513,7 +523,7 @@ export class OpsManager {
         .split("\n")
         .filter(Boolean)
         .slice(0, 15)
-        .map((dir) => dir.replace(/\/\.(claude|jidoka)\/worktrees$/, ""));
+        .map((dir) => dir.replace(WORKTREE_PARENT_RE, ""));
     } catch (err) {
       logEvent("debug", "ops", "worktree_scan_failed", { error: errorMessage(err) });
       return [];
@@ -573,7 +583,7 @@ export class OpsManager {
           behind,
           upstream,
           isMain: wtPath === repoPath,
-          jidoka: wtPath.includes(`${path.sep}.jidoka${path.sep}worktrees${path.sep}`) || undefined,
+          nakhoda: wtPath.includes(`${path.sep}.nakhoda${path.sep}worktrees${path.sep}`) || undefined,
         });
       }
       return items;
@@ -590,7 +600,7 @@ export class OpsManager {
         this.syncAndonBridge(workspaces),
         this.readBgJobs(),
         this.readBots(),
-        this.readWorktrees(false, jidokaWorktreeRepos(workspaces)),
+        this.readWorktrees(false, nakhodaWorktreeRepos(workspaces)),
         detectTools(),
       ]);
 

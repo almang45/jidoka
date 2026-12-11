@@ -11,7 +11,7 @@ import type {
   ServerEvent,
   Space,
   Workspace,
-} from "@jidoka/shared";
+} from "@nakhoda/shared";
 import {
   Bell,
   Brain,
@@ -57,13 +57,13 @@ function UnauthorizedScreen() {
   return (
     <div className="flex h-screen flex-col items-center justify-center bg-[#090b10] p-6 text-center">
       <div className="mb-4 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-700/80 shadow-lg">
-        <img src="/icon-192.png" alt="Jidoka" className="h-full w-full object-cover" />
+        <img src="/icon-192.png" alt="Nakhoda" className="h-full w-full object-cover" />
       </div>
       <h2 className="text-base font-semibold text-slate-100">Unauthorized</h2>
       <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-400">
-        This page needs the access token of your Jidoka daemon. Open the login URL the daemon
-        printed on start (<code className="text-indigo-300">JIDOKA_LOGIN_URL=…</code>), or run{" "}
-        <code className="text-indigo-300">jidoka login-url</code> on the daemon host.
+        This page needs the access token of your Nakhoda daemon. Open the login URL the daemon
+        printed on start (<code className="text-indigo-300">NAKHODA_LOGIN_URL=…</code>), or run{" "}
+        <code className="text-indigo-300">nakhoda login-url</code> on the daemon host.
       </p>
     </div>
   );
@@ -128,7 +128,7 @@ export function App() {
   useEffect(() => {
     if (!showNew) return;
     api.listTemplates().then(setTemplates, (err: unknown) => {
-      console.warn("[jidoka] could not load role templates", err);
+      console.warn("[nakhoda] could not load role templates", err);
     });
   }, [showNew]);
 
@@ -152,7 +152,7 @@ export function App() {
         })
         .catch((err: unknown) => {
           if (disposed || err instanceof UnauthorizedError) return;
-          console.warn("[jidoka] daemon unreachable, retrying", err);
+          console.warn("[nakhoda] daemon unreachable, retrying", err);
           retryTimer = window.setTimeout(connect, 2000);
         });
     };
@@ -356,8 +356,8 @@ export function App() {
         {/* Brand */}
         <div className="flex h-11 items-center justify-between border-b border-slate-800/90 px-3.5">
           <div className="flex items-center gap-2">
-            <img src="/icon-192.png" alt="Jidoka" className="h-5 w-5 rounded" />
-            <span className="text-sm font-bold tracking-tight text-slate-100">jidoka</span>
+            <img src="/icon-192.png" alt="Nakhoda" className="h-5 w-5 rounded" />
+            <span className="text-sm font-bold tracking-tight text-slate-100">nakhoda</span>
             <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-mono uppercase text-indigo-300">
               harness
             </span>
@@ -670,7 +670,7 @@ export function App() {
               <span>
                 Isolated git worktree
                 <span className="block text-[10px] text-slate-500">
-                  New branch jidoka/&lt;name&gt; from HEAD under &lt;repo&gt;/.jidoka/worktrees (working directory must be in a git repo)
+                  New branch nakhoda/&lt;name&gt; from HEAD under &lt;repo&gt;/.nakhoda/worktrees (working directory must be in a git repo)
                 </span>
               </span>
             </label>

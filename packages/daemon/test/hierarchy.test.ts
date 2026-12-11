@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Workspace, WorkspaceStatus } from "@jidoka/shared";
+import type { Workspace, WorkspaceStatus } from "@nakhoda/shared";
 import type { MockChatRunner } from "./runtimeMocks.js";
 
 vi.mock("../src/runtime/tmux.js", async (importOriginal) => ({
@@ -17,7 +17,7 @@ vi.mock("../src/ops/index.js", async () => ({
   OpsManager: (await import("./runtimeMocks.js")).MockOpsManager,
 }));
 
-const { JidokaHarness } = await import("../src/harness.js");
+const { NakhodaHarness } = await import("../src/harness.js");
 const {
   HierarchyError,
   NOTE_DEBOUNCE_MS,
@@ -29,7 +29,7 @@ const {
 } = await import("../src/hierarchy.js");
 const { ValidationError } = await import("../src/runtime/engines.js");
 
-type Harness = InstanceType<typeof JidokaHarness>;
+type Harness = InstanceType<typeof NakhodaHarness>;
 
 function bare(id: string, parentId?: string | null): Workspace {
   return {
@@ -73,7 +73,7 @@ describe("agent hierarchy", () => {
   const session = (name: string) => ({ name, windows: 1, attached: false, activity: 0, cwd: "/", currentCommand: "" });
 
   const newHarness = async (): Promise<Harness> => {
-    const h = new JidokaHarness({ dataDir: dir, serverUrl: "http://127.0.0.1:0" });
+    const h = new NakhodaHarness({ dataDir: dir, serverUrl: "http://127.0.0.1:0" });
     await h.store.init();
     const flush = h.store.flush.bind(h.store);
     vi.spyOn(h.store, "flush").mockImplementation(() => {
@@ -87,7 +87,7 @@ describe("agent hierarchy", () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-tree-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-tree-"));
     saves = [];
     harness = await newHarness();
   });
@@ -108,11 +108,11 @@ describe("agent hierarchy", () => {
       expect(child).toMatchObject({ parentId: parent.id });
       expect(child.notifyParent).toBeUndefined();
       const opts = vi.mocked(harness.tmux.createSession).mock.calls[1][0];
-      expect(opts.sessionEnv).toMatchObject({ JIDOKA_PARENT: parent.id, JIDOKA_WORKSPACE: child.id });
+      expect(opts.sessionEnv).toMatchObject({ NAKHODA_PARENT: parent.id, NAKHODA_WORKSPACE: child.id });
       // Claude reads its context (which carries the tree note) through the --append-system-prompt wrapper.
       expect(opts.command.slice(0, 2)).toEqual(["/bin/sh", "-c"]);
-      expect(await fs.readFile(opts.command[4], "utf8")).toContain("jidoka report");
-      expect(vi.mocked(harness.tmux.createSession).mock.calls[0][0].sessionEnv).not.toHaveProperty("JIDOKA_PARENT");
+      expect(await fs.readFile(opts.command[4], "utf8")).toContain("nakhoda report");
+      expect(vi.mocked(harness.tmux.createSession).mock.calls[0][0].sessionEnv).not.toHaveProperty("NAKHODA_PARENT");
     });
 
     it("documents report and wait in the chat system prompt", async () => {
@@ -120,8 +120,8 @@ describe("agent hierarchy", () => {
       const child = await harness.createWorkspace({ engine: "claude", name: "kid", parent: parent.id });
       await harness.sendMessage(child.id, "go");
       const prompt = chat().turns.at(-1)?.opts.systemPrompt ?? "";
-      expect(prompt).toContain("jidoka wait --children");
-      expect(prompt).toContain("jidoka report <message>");
+      expect(prompt).toContain("nakhoda wait --children");
+      expect(prompt).toContain("nakhoda report <message>");
     });
 
     it("rejects a missing parent without creating anything", async () => {
@@ -131,7 +131,7 @@ describe("agent hierarchy", () => {
     });
 
     it("caps tree depth", async () => {
-      vi.stubEnv("JIDOKA_MAX_TREE_DEPTH", "3");
+      vi.stubEnv("NAKHODA_MAX_TREE_DEPTH", "3");
       const a = await harness.createWorkspace({ engine: "shell", name: "a" });
       const b = await harness.createWorkspace({ engine: "shell", name: "b", parent: a.id });
       const c = await harness.createWorkspace({ engine: "shell", name: "c", parent: b.id });
@@ -139,7 +139,7 @@ describe("agent hierarchy", () => {
     });
 
     it("caps children per parent, including a slot taken while the session was starting", async () => {
-      vi.stubEnv("JIDOKA_MAX_CHILDREN", "1");
+      vi.stubEnv("NAKHODA_MAX_CHILDREN", "1");
       const p = await harness.createWorkspace({ engine: "shell", name: "p" });
       const results = await Promise.allSettled([
         harness.createWorkspace({ engine: "shell", parent: p.id }),
@@ -156,7 +156,7 @@ describe("agent hierarchy", () => {
     });
 
     it("falls back to the default for invalid limits", async () => {
-      vi.stubEnv("JIDOKA_MAX_CHILDREN", "zero");
+      vi.stubEnv("NAKHODA_MAX_CHILDREN", "zero");
       const p = await harness.createWorkspace({ engine: "shell" });
       await expect(harness.createWorkspace({ engine: "shell", parent: p.id })).resolves.toMatchObject({ parentId: p.id });
     });

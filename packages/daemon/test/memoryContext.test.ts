@@ -54,7 +54,7 @@ describe("MemoryStore", () => {
 
   beforeEach(async () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-mem-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-mem-"));
     store = new MemoryStore(dir);
   });
 
@@ -135,7 +135,7 @@ describe("agent context assembly", () => {
     });
     const order = [
       'workspace "alpha", id "ws-1"',
-      "jidoka memory append MEMORY",
+      "nakhoda memory append MEMORY",
       "## Role: Reviewer\n\nReview carefully.",
       "Skills relevant to this role: code-review, security-review.",
       "You are crew member Rina. Role: Reviewer.",
@@ -171,13 +171,13 @@ describe("agent context assembly", () => {
     expect(withContextFile("agy", ["agy"], "/c.md")).toEqual(["agy"]);
     const wrapped = withContextFile("claude:work", ["env", "CLAUDE_CONFIG_DIR=/x", "claude"], "/c.md");
     expect(wrapped.slice(0, 2)).toEqual(["/bin/sh", "-c"]);
-    expect(wrapped.slice(3)).toEqual(["jidoka-context", "/c.md", "env", "CLAUDE_CONFIG_DIR=/x", "claude"]);
+    expect(wrapped.slice(3)).toEqual(["nakhoda-context", "/c.md", "env", "CLAUDE_CONFIG_DIR=/x", "claude"]);
     expect(contextPointer("/c.md")).not.toContain("\n");
     expect(prependContext("CTX", "do it")).toBe("CTX\n\n---\n\ndo it");
   });
 
   it("writes context files owner-only and validates ids", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-ctx-"));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-ctx-"));
     try {
       const files = new ContextFiles(dir);
       const file = await files.write("ws-abc", "hello");

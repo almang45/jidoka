@@ -4,7 +4,7 @@ import type {
   StatusSource,
   Workspace,
   WorkspaceStatus,
-} from "@jidoka/shared";
+} from "@nakhoda/shared";
 import { errorMessage, logEvent } from "../log.js";
 import { ValidationError, isClaudeEngine } from "../runtime/engines.js";
 import type { TmuxSessionInfo } from "../runtime/tmux.js";
@@ -14,7 +14,7 @@ import { type HookEvent, parseHookRequest, summarizeToolInput } from "./hookPayl
 import { evaluateScreenRules } from "./screenRules.js";
 import { mapHookEvent, type StatusChange } from "./statusMapping.js";
 
-/** What `jidoka hook PermissionRequest` prints back to Claude; an empty object means "no decision". */
+/** What `nakhoda hook PermissionRequest` prints back to Claude; an empty object means "no decision". */
 export interface HookReply {
   decision?: { behavior: "allow" } | { behavior: "deny"; message: string };
 }
@@ -30,7 +30,7 @@ export interface AgentStatusDeps {
 export const SCREEN_QUIET_MS = 2000;
 // A hook-driven pane this quiet while working/blocked most likely missed its Stop hook; re-judge the screen.
 export const HOOK_STALE_MS = 5 * 60 * 1000;
-const DENY_MESSAGE = "Denied by the user from the Jidoka web UI.";
+const DENY_MESSAGE = "Denied by the user from the Nakhoda web UI.";
 
 /**
  * Owns how a workspace's status is derived: Claude Code hooks first, screen rules for engines without

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import type { SkillEntry } from "@jidoka/shared";
+import type { SkillEntry } from "@nakhoda/shared";
 
 interface SkillRoot {
   dir: string;
@@ -32,12 +32,12 @@ function extractFrontmatter(content: string): { name?: string; description?: str
   return { name, description: desc };
 }
 
-export async function discoverSkills(jidokaDataDir: string, home: string = os.homedir()): Promise<SkillEntry[]> {
+export async function discoverSkills(nakhodaDataDir: string, home: string = os.homedir()): Promise<SkillEntry[]> {
   const roots: SkillRoot[] = [
     { dir: path.join(home, ".config", "skillshare", "skills"), source: "skillshare" },
     { dir: path.join(home, ".agents", "skills"), source: "agents" },
     { dir: path.join(home, ".gemini", "config", "skills"), source: "gemini" },
-    { dir: path.join(jidokaDataDir, "skills"), source: "jidoka" },
+    { dir: path.join(nakhodaDataDir, "skills"), source: "nakhoda" },
   ];
 
   const seen = new Set<string>();

@@ -3,7 +3,7 @@ import type {
   ScheduleDeliveryResult,
   ScheduleNotifyOn,
   ScheduledPrompt,
-} from "@jidoka/shared";
+} from "@nakhoda/shared";
 import { errorMessage, logEvent } from "../log.js";
 import { ValidationError } from "../runtime/engines.js";
 import { CHANNEL_ID_PATTERN, channelSecrets, type ChannelRegistry } from "./channels.js";
@@ -94,7 +94,7 @@ export class ScheduleDelivery {
       channel,
       {
         scheduleId: "test",
-        scheduleName: "Jidoka test",
+        scheduleName: "Nakhoda test",
         status: "ok",
         excerpt: `Delivery channel "${channelId}" is working.`,
         finishedAt: Date.now(),

@@ -4,6 +4,7 @@ use std::sync::{
     Mutex,
 };
 use tauri::{
+    image::Image,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     AppHandle, Emitter, Manager, RunEvent, State, Url,
@@ -15,22 +16,39 @@ use tauri_plugin_shell::{
 
 struct DaemonState(Mutex<Option<CommandChild>>);
 
+// macOS menu bar icons are template images (alpha only) so they follow light/dark mode and highlight.
+#[cfg(target_os = "macos")]
+const TRAY_ICON: &[u8] = include_bytes!("../icons/tray-template.png");
+#[cfg(not(target_os = "macos"))]
+const TRAY_ICON: &[u8] = include_bytes!("../icons/tray.png");
+
+/// The dedicated tray icon, else the window icon so the tray still appears.
+fn tray_icon(app: &tauri::App) -> Option<Image<'static>> {
+    match Image::from_bytes(TRAY_ICON) {
+        Ok(icon) => Some(icon),
+        Err(err) => {
+            eprintln!("[nakhoda] cannot decode the tray icon, using the app icon: {err}");
+            app.default_window_icon().cloned().map(Image::to_owned)
+        }
+    }
+}
+
 /// Whether the updater plugin loaded; the web UI only checks for updates when it did.
 struct UpdaterEnabled(AtomicBool);
 
 // Must match UPDATE_CHECK_EVENT in packages/web/src/updater.ts.
-const UPDATE_CHECK_EVENT: &str = "jidoka://check-for-updates";
+const UPDATE_CHECK_EVENT: &str = "nakhoda://check-for-updates";
 
 fn kill_daemon(state: &DaemonState) {
     match state.0.lock() {
         Ok(mut guard) => {
             if let Some(child) = guard.take() {
                 if let Err(err) = child.kill() {
-                    eprintln!("[jidoka] failed to stop jidoka-daemon: {err}");
+                    eprintln!("[nakhoda] failed to stop nakhoda-daemon: {err}");
                 }
             }
         }
-        Err(err) => eprintln!("[jidoka] daemon state lock poisoned; cannot stop jidoka-daemon: {err}"),
+        Err(err) => eprintln!("[nakhoda] daemon state lock poisoned; cannot stop nakhoda-daemon: {err}"),
     }
 }
 
@@ -47,7 +65,7 @@ fn stop_daemon(state: State<'_, DaemonState>) {
 }
 
 // Must match the line the daemon prints on start (packages/daemon/src/index.ts).
-const LOGIN_URL_PREFIX: &str = "JIDOKA_LOGIN_URL=";
+const LOGIN_URL_PREFIX: &str = "NAKHODA_LOGIN_URL=";
 
 /// The updater refuses unsigned artifacts, so it is only useful when a release pubkey is configured.
 fn updater_pubkey_configured(app: &tauri::App) -> bool {
@@ -68,72 +86,72 @@ fn hand_token_to_webview(app: &AppHandle, login_url: &str) {
             .find(|(key, _)| key == "token")
             .map(|(_, value)| value.into_owned()),
         Err(err) => {
-            eprintln!("[jidoka] daemon printed an unparseable login URL: {err}");
+            eprintln!("[nakhoda] daemon printed an unparseable login URL: {err}");
             return;
         }
     };
     let Some(token) = token else {
-        eprintln!("[jidoka] daemon login URL has no token parameter");
+        eprintln!("[nakhoda] daemon login URL has no token parameter");
         return;
     };
     let Some(window) = app.get_webview_window("main") else {
-        eprintln!("[jidoka] main window not found; cannot pass the API token");
+        eprintln!("[nakhoda] main window not found; cannot pass the API token");
         return;
     };
     match window.url() {
         Ok(mut url) => {
             url.query_pairs_mut().clear().append_pair("token", &token);
             if let Err(err) = window.navigate(url) {
-                eprintln!("[jidoka] failed to reload main window with token: {err}");
+                eprintln!("[nakhoda] failed to reload main window with token: {err}");
             }
         }
-        Err(err) => eprintln!("[jidoka] cannot read main window URL: {err}"),
+        Err(err) => eprintln!("[nakhoda] cannot read main window URL: {err}"),
     }
 }
 
 // Must match CLI_PATH_ENV in packages/daemon/src/cliBin.ts.
-const CLI_PATH_ENV: &str = "JIDOKA_CLI_PATH";
+const CLI_PATH_ENV: &str = "NAKHODA_CLI_PATH";
 
 /// Bundled sidecars sit next to the app executable with the target triple stripped.
 fn bundled_cli_path() -> Option<PathBuf> {
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(err) => {
-            eprintln!("[jidoka] cannot locate the app executable: {err}");
+            eprintln!("[nakhoda] cannot locate the app executable: {err}");
             return None;
         }
     };
-    let cli = exe.parent()?.join("jidoka-cli");
+    let cli = exe.parent()?.join("nakhoda-cli");
     if cli.is_file() {
         Some(cli)
     } else {
-        eprintln!("[jidoka] bundled jidoka-cli not found at {}", cli.display());
+        eprintln!("[nakhoda] bundled nakhoda-cli not found at {}", cli.display());
         None
     }
 }
 
 fn spawn_daemon(app: &tauri::App) {
-    let mut sidecar = match app.shell().sidecar("jidoka-daemon") {
+    let mut sidecar = match app.shell().sidecar("nakhoda-daemon") {
         Ok(cmd) => cmd,
         Err(err) => {
-            eprintln!("[jidoka] cannot resolve jidoka-daemon sidecar: {err}");
+            eprintln!("[nakhoda] cannot resolve nakhoda-daemon sidecar: {err}");
             return;
         }
     };
-    // Lets Claude hooks and agents run `jidoka` on installs that have no CLI on PATH.
+    // Lets Claude hooks and agents run `nakhoda` on installs that have no CLI on PATH.
     if let Some(cli) = bundled_cli_path() {
         sidecar = sidecar.env(CLI_PATH_ENV, cli);
     }
     let (mut rx, child) = match sidecar.args(["--port", "3210"]).spawn() {
         Ok(pair) => pair,
         Err(err) => {
-            eprintln!("[jidoka] failed to spawn jidoka-daemon sidecar: {err}");
+            eprintln!("[nakhoda] failed to spawn nakhoda-daemon sidecar: {err}");
             return;
         }
     };
     match app.state::<DaemonState>().0.lock() {
         Ok(mut guard) => *guard = Some(child),
-        Err(err) => eprintln!("[jidoka] daemon state lock poisoned; sidecar will not be killed on exit: {err}"),
+        Err(err) => eprintln!("[nakhoda] daemon state lock poisoned; sidecar will not be killed on exit: {err}"),
     }
 
     let handle = app.handle().clone();
@@ -148,12 +166,12 @@ fn spawn_daemon(app: &tauri::App) {
                     }
                 }
                 CommandEvent::Stderr(line) => {
-                    eprintln!("[jidoka-daemon] {}", String::from_utf8_lossy(&line).trim_end());
+                    eprintln!("[nakhoda-daemon] {}", String::from_utf8_lossy(&line).trim_end());
                 }
-                CommandEvent::Error(err) => eprintln!("[jidoka-daemon] error: {err}"),
+                CommandEvent::Error(err) => eprintln!("[nakhoda-daemon] error: {err}"),
                 CommandEvent::Terminated(payload) => {
                     eprintln!(
-                        "[jidoka-daemon] terminated (code {:?}, signal {:?})",
+                        "[nakhoda-daemon] terminated (code {:?}, signal {:?})",
                         payload.code, payload.signal
                     );
                 }
@@ -181,27 +199,31 @@ pub fn run() {
                         .plugin(tauri_plugin_updater::Builder::new().build())
                     {
                         Ok(()) => app.state::<UpdaterEnabled>().0.store(true, Ordering::Relaxed),
-                        Err(err) => eprintln!("[jidoka] updater plugin failed to initialise: {err}"),
+                        Err(err) => eprintln!("[nakhoda] updater plugin failed to initialise: {err}"),
                     }
                 } else {
-                    eprintln!("[jidoka] updater disabled: plugins.updater.pubkey is empty");
+                    eprintln!("[nakhoda] updater disabled: plugins.updater.pubkey is empty");
                 }
             }
 
             spawn_daemon(app);
 
             // Native system tray (Show / Check for Updates / Quit)
-            let show_i = MenuItem::with_id(app, "show", "Open Jidoka", true, None::<&str>)?;
+            let show_i = MenuItem::with_id(app, "show", "Open Nakhoda", true, None::<&str>)?;
             let updates_enabled = app.state::<UpdaterEnabled>().0.load(Ordering::Relaxed);
             let update_i = MenuItem::with_id(app, "check_updates", "Check for Updates…", updates_enabled, None::<&str>)?;
-            let quit_i = MenuItem::with_id(app, "quit", "Quit Jidoka", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Quit Nakhoda", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &update_i, &quit_i])?;
 
-            if let Some(icon) = app.default_window_icon().cloned() {
-                let _ = TrayIconBuilder::new()
-                    .icon(icon)
+            if let Some(icon) = tray_icon(app) {
+                let builder = if cfg!(target_os = "macos") {
+                    TrayIconBuilder::new().icon_templated(icon)
+                } else {
+                    TrayIconBuilder::new().icon(icon)
+                };
+                let tray = builder
                     .menu(&menu)
-                    .tooltip("Jidoka — AI Agent Factory Harness")
+                    .tooltip("Nakhoda — AI Agent Harness")
                     .on_menu_event(|app, event| match event.id.as_ref() {
                         "show" => {
                             if let Some(win) = app.get_webview_window("main") {
@@ -216,7 +238,7 @@ pub fn run() {
                             }
                             // The web UI runs the check, so the tray and the banner share one flow.
                             if let Err(err) = app.emit(UPDATE_CHECK_EVENT, ()) {
-                                eprintln!("[jidoka] failed to request an update check: {err}");
+                                eprintln!("[nakhoda] failed to request an update check: {err}");
                             }
                         }
                         "quit" => {
@@ -225,6 +247,9 @@ pub fn run() {
                         _ => {}
                     })
                     .build(app);
+                if let Err(err) = tray {
+                    eprintln!("[nakhoda] failed to create the tray icon: {err}");
+                }
             }
 
             Ok(())
@@ -235,7 +260,7 @@ pub fn run() {
         Ok(app) => app,
         Err(err) => {
             // Plugin config errors surface here; print them instead of a bare panic message.
-            eprintln!("[jidoka] failed to build desktop application: {err}");
+            eprintln!("[nakhoda] failed to build desktop application: {err}");
             std::process::exit(1);
         }
     };

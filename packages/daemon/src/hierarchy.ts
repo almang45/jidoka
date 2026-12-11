@@ -7,7 +7,7 @@ import type {
   ServerEvent,
   Workspace,
   WorkspaceStatus,
-} from "@jidoka/shared";
+} from "@nakhoda/shared";
 import { ChatBusyError } from "./runtime/chatRunner.js";
 import { ValidationError } from "./runtime/engines.js";
 import { errorMessage, logEvent } from "./log.js";
@@ -55,11 +55,11 @@ function positiveIntEnv(name: string, fallback: number, min: number): number {
 }
 
 export function maxChildrenPerParent(): number {
-  return positiveIntEnv("JIDOKA_MAX_CHILDREN", DEFAULT_MAX_CHILDREN, 1);
+  return positiveIntEnv("NAKHODA_MAX_CHILDREN", DEFAULT_MAX_CHILDREN, 1);
 }
 
 export function maxTreeDepth(): number {
-  return positiveIntEnv("JIDOKA_MAX_TREE_DEPTH", DEFAULT_MAX_TREE_DEPTH, 2);
+  return positiveIntEnv("NAKHODA_MAX_TREE_DEPTH", DEFAULT_MAX_TREE_DEPTH, 2);
 }
 
 export function parseWaitMode(value: unknown): ChildWaitMode {
@@ -155,10 +155,10 @@ export function normalizeHierarchy(workspaces: Workspace[]): HierarchyRepairRepo
 /** Short note appended to every agent's system prompt so agents know the tree commands exist. */
 export function hierarchyPromptNote(ws: Pick<Workspace, "parentId">): string {
   const base =
-    "Sub-agents: `jidoka new` run here creates a child of this workspace (killed with it unless --outlive-parent). " +
-    "Children's blocked/done/error/exit arrive as `[from <child>]` notes; `jidoka wait --children any|all [--timeout SEC]` blocks until they finish.";
+    "Sub-agents: `nakhoda new` run here creates a child of this workspace (killed with it unless --outlive-parent). " +
+    "Children's blocked/done/error/exit arrive as `[from <child>]` notes; `nakhoda wait --children any|all [--timeout SEC]` blocks until they finish.";
   return ws.parentId
-    ? `${base} You are a child agent: send progress and results to your parent with \`jidoka report <message>\`.`
+    ? `${base} You are a child agent: send progress and results to your parent with \`nakhoda report <message>\`.`
     : base;
 }
 
@@ -212,7 +212,7 @@ export class AgentHierarchy {
   stop(): void {
     for (const { timer } of this.pendingNotes.values()) clearTimeout(timer);
     this.pendingNotes.clear();
-    for (const waiter of [...this.waiters]) waiter.finish(new Error("Jidoka daemon is stopping"));
+    for (const waiter of [...this.waiters]) waiter.finish(new Error("Nakhoda daemon is stopping"));
   }
 
   pendingWaiterCount(): number {
@@ -243,12 +243,12 @@ export class AgentHierarchy {
     const maxDepth = maxTreeDepth();
     if (levels > maxDepth) {
       throw new HierarchyError(
-        `A child of ${parent.name} would make the agent tree ${levels} levels deep (max ${maxDepth}, JIDOKA_MAX_TREE_DEPTH)`
+        `A child of ${parent.name} would make the agent tree ${levels} levels deep (max ${maxDepth}, NAKHODA_MAX_TREE_DEPTH)`
       );
     }
     const maxChildren = maxChildrenPerParent();
     if (childrenOf(parent.id, list).length >= maxChildren) {
-      throw new HierarchyError(`${parent.name} already has ${maxChildren} children (max, JIDOKA_MAX_CHILDREN)`);
+      throw new HierarchyError(`${parent.name} already has ${maxChildren} children (max, NAKHODA_MAX_CHILDREN)`);
     }
     return parent;
   }
@@ -265,7 +265,7 @@ export class AgentHierarchy {
     if (!parent) throw new ValidationError(`${child.name} has no parent to report to`);
     if (!acceptsNotes(parent)) {
       throw new ValidationError(
-        `${parent.name} is a plain shell; reports would be typed as shell commands. Use \`jidoka notify\` instead`
+        `${parent.name} is a plain shell; reports would be typed as shell commands. Use \`nakhoda notify\` instead`
       );
     }
     // An explicit report ignores --no-notify: that flag only silences automatic notes.
@@ -409,7 +409,7 @@ export class AgentHierarchy {
     this.liveness.set(id, true);
   }
 
-  /** tmux sessions can die without Jidoka removing the workspace; treat that as the child exiting. */
+  /** tmux sessions can die without Nakhoda removing the workspace; treat that as the child exiting. */
   observeTmuxLiveness(liveSessions: ReadonlySet<string>): void {
     let changed = false;
     for (const ws of this.host.workspaces()) {

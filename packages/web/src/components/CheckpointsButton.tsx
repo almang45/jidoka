@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { Checkpoint, Workspace } from "@jidoka/shared";
+import type { Checkpoint, Workspace } from "@nakhoda/shared";
 import { GitBranch, History, RotateCcw, Save, X } from "lucide-react";
 import { api } from "../api";
 

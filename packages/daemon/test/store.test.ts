@@ -8,7 +8,7 @@ describe("DataStore", () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-store-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-store-"));
   });
 
   afterEach(async () => {
@@ -23,12 +23,12 @@ describe("DataStore", () => {
     const store = new DataStore(dir);
     expect(store.dataDir).toBe(dir);
     expect(store.memoryDir).toBe(path.join(dir, "memory"));
-    expect(store.socketPath).toBe(path.join(dir, "jidoka.sock"));
+    expect(store.socketPath).toBe(path.join(dir, "nakhoda.sock"));
     expect(store.privateSocketDir).toBeNull();
   });
 
-  it("falls back to JIDOKA_DATA when no dir is passed", () => {
-    vi.stubEnv("JIDOKA_DATA", dir);
+  it("falls back to NAKHODA_DATA when no dir is passed", () => {
+    vi.stubEnv("NAKHODA_DATA", dir);
     expect(new DataStore().dataDir).toBe(dir);
   });
 
@@ -42,7 +42,7 @@ describe("DataStore", () => {
     expect(state.schedules).toEqual([]);
     expect(state.crew).toHaveLength(1);
     expect(state.crew[0]).toMatchObject({ id: "crew-concierge", engine: "claude" });
-    await expect(fs.readFile(state.crew[0].memoryPath, "utf8")).resolves.toContain("Jidoka Lead Memory");
+    await expect(fs.readFile(state.crew[0].memoryPath, "utf8")).resolves.toContain("Nakhoda Lead Memory");
     expect((await readState()).crew[0].id).toBe("crew-concierge");
   });
 
@@ -51,7 +51,7 @@ describe("DataStore", () => {
     const mode = async (): Promise<number> => (await fs.stat(tokenFile())).mode & 0o777;
 
     beforeEach(() => {
-      vi.stubEnv("JIDOKA_TOKEN", "");
+      vi.stubEnv("NAKHODA_TOKEN", "");
     });
 
     it("generates a 256-bit hex token with mode 0600 once and reuses it", async () => {
@@ -82,18 +82,18 @@ describe("DataStore", () => {
       await expect(fs.readFile(tokenFile(), "utf8")).resolves.toBe("short\n");
     });
 
-    it("prefers JIDOKA_TOKEN and never writes it to disk", async () => {
+    it("prefers NAKHODA_TOKEN and never writes it to disk", async () => {
       const pinned = "pinned-token_0123456789abcdef0123456789";
-      vi.stubEnv("JIDOKA_TOKEN", `  ${pinned}  `);
+      vi.stubEnv("NAKHODA_TOKEN", `  ${pinned}  `);
       const store = new DataStore(dir);
       await store.init();
       expect(store.getToken()).toBe(pinned);
       await expect(fs.stat(tokenFile())).rejects.toMatchObject({ code: "ENOENT" });
     });
 
-    it("rejects a malformed JIDOKA_TOKEN", async () => {
-      vi.stubEnv("JIDOKA_TOKEN", "has spaces in it and is long enough to pass length");
-      await expect(new DataStore(dir).init()).rejects.toThrow(/JIDOKA_TOKEN must be/);
+    it("rejects a malformed NAKHODA_TOKEN", async () => {
+      vi.stubEnv("NAKHODA_TOKEN", "has spaces in it and is long enough to pass length");
+      await expect(new DataStore(dir).init()).rejects.toThrow(/NAKHODA_TOKEN must be/);
     });
 
     it("propagates unexpected token read errors", async () => {

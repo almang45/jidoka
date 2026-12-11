@@ -60,9 +60,9 @@ describe("role templates, memory and transcripts", () => {
     });
 
   beforeEach(async () => {
-    vi.stubEnv("JIDOKA_TOKEN", "");
+    vi.stubEnv("NAKHODA_TOKEN", "");
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-know-"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-know-"));
     server = await startServer({ host: "127.0.0.1", port: 0, dataDir: dir });
     baseUrl = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
     await harness().memory.write("MEMORY", "# Shared\n- deploys go through CI\n");
@@ -97,7 +97,7 @@ describe("role templates, memory and transcripts", () => {
     it("gives agy in tmux a one-line pointer before the first prompt, without recording it", async () => {
       const ws = await harness().createWorkspace({ engine: "agy", backend: "tmux", prompt: "fix the bug" });
       const [, sent] = tmux().sendText.mock.calls[0];
-      expect(sent).toMatch(/^\[jidoka\] Before you start, read .*\.md and follow it\. fix the bug$/);
+      expect(sent).toMatch(/^\[nakhoda\] Before you start, read .*\.md and follow it\. fix the bug$/);
       expect(ws.messages.at(-1)?.content).toBe("fix the bug");
       expect(tmux().createSession.mock.calls[0][0].command).toEqual(["agy"]);
     });

@@ -11,8 +11,8 @@ export default defineConfig({
   resolve: {
     // Resolve the workspace package from source so tests don't depend on a prior `pnpm build`.
     alias: [
-      { find: /^@jidoka\/shared\/paths$/, replacement: sharedSrc("paths.ts") },
-      { find: /^@jidoka\/shared$/, replacement: sharedSrc("index.ts") },
+      { find: /^@nakhoda\/shared\/paths$/, replacement: sharedSrc("paths.ts") },
+      { find: /^@nakhoda\/shared$/, replacement: sharedSrc("index.ts") },
     ],
   },
   test: {
@@ -22,7 +22,9 @@ export default defineConfig({
     unstubEnvs: true,
     coverage: {
       provider: "v8",
-      include: ["src/**/*.ts"],
+      // shared/src/paths.ts is Node-only and exercised here through the alias above; shared has no test runner.
+      include: ["src/**/*.ts", "../shared/src/paths.ts"],
+      allowExternal: true,
       // Sonar runs from the repo root, so lcov paths must be repo-relative (packages/daemon/src/...).
       reporter: ["text", "text-summary", ["lcov", { projectRoot: "../.." }], "json-summary"],
       reportsDirectory: "coverage",

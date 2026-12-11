@@ -8,7 +8,7 @@ import type {
   CrewMember,
   DeliveryChannelsState,
   HerdrTerminalList,
-  JidokaSettings,
+  NakhodaSettings,
   MemoryFile,
   MemoryKind,
   OpsSnapshot,
@@ -26,7 +26,7 @@ import type {
   TranscriptSearchHit,
   Workspace,
   WorkspaceRemovalResult,
-} from "@jidoka/shared";
+} from "@nakhoda/shared";
 import { UnauthorizedError, authHeaders, markAuthorized, markUnauthorized } from "./auth";
 
 /** Fields editable via PATCH /api/schedules/:id; the daemon validates them like create. */
@@ -305,10 +305,10 @@ export const api = {
       body: JSON.stringify({ space: spaceId }),
     }),
 
-  getSettings: () => req<JidokaSettings>("/api/settings"),
+  getSettings: () => req<NakhodaSettings>("/api/settings"),
 
-  updateSettings: (patch: Partial<JidokaSettings>) =>
-    req<JidokaSettings>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+  updateSettings: (patch: Partial<NakhodaSettings>) =>
+    req<NakhodaSettings>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
 
   refreshOps: (force = false) =>
     req<OpsSnapshot>(`/api/ops${force ? "?refresh=1" : ""}`),

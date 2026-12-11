@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SPACE_COLORS, type Space } from "@jidoka/shared";
+import { SPACE_COLORS, type Space } from "@nakhoda/shared";
 import { Check, Trash2, X } from "lucide-react";
 import { api } from "../api";
 

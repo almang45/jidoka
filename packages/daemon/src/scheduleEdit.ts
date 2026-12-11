@@ -1,4 +1,4 @@
-import type { AgentEngine, ScheduleNotifyOn, ScheduledPrompt } from "@jidoka/shared";
+import type { AgentEngine, ScheduleNotifyOn, ScheduledPrompt } from "@nakhoda/shared";
 import { parseDeliverList, parseNotifyOn } from "./delivery/index.js";
 import { ValidationError, parseEngine } from "./runtime/engines.js";
 import { nextCronRun, validateCron } from "./scheduler.js";

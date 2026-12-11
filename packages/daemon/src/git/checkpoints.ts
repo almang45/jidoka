@@ -2,15 +2,18 @@ import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { Checkpoint, RollbackResult } from "@jidoka/shared";
+import type { Checkpoint, RollbackResult } from "@nakhoda/shared";
+import { LEGACY_APP_NAME } from "@nakhoda/shared/paths";
 import { ValidationError } from "../runtime/engines.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 import { GitCommandError, runGit, tryGit } from "./gitExec.js";
 import { serialized } from "./repoLock.js";
 import { SSH_AUTH_SOCK_ENV } from "./sshAuthSock.js";
-import { ensureJidokaExcluded, requireGitTopLevel } from "./worktree.js";
+import { ensureNakhodaExcluded, requireGitTopLevel } from "./worktree.js";
 
-const REF_ROOT = "refs/jidoka/checkpoints";
+const REF_ROOT = "refs/nakhoda/checkpoints";
+// Where 0.2 stored them; moved under REF_ROOT the first time a workspace's checkpoints are touched.
+const LEGACY_REF_ROOT = `refs/${LEGACY_APP_NAME}/checkpoints`;
 const DEFAULT_MAX_CHECKPOINTS = 20;
 const MAX_LABEL_LENGTH = 200;
 // `add -A` and `checkout-index -a` walk the whole tree; give big repos room.
@@ -21,7 +24,7 @@ export class CheckpointError extends Error {}
 const WORKSPACE_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 export function maxCheckpointsPerWorkspace(): number {
-  const configured = Number(process.env.JIDOKA_MAX_CHECKPOINTS);
+  const configured = Number(process.env.NAKHODA_MAX_CHECKPOINTS);
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_CHECKPOINTS;
 }
 
@@ -36,21 +39,55 @@ export function normalizeLabel(label: unknown, fallback: string): string {
 export function parseCheckpointId(value: unknown): number {
   const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
   if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1) {
-    throw new ValidationError("checkpoint must be a positive integer id (see `jidoka checkpoints <target>`)");
+    throw new ValidationError("checkpoint must be a positive integer id (see `nakhoda checkpoints <target>`)");
   }
   return n;
 }
 
-function refPrefix(workspaceKey: string): string {
+function assertWorkspaceKey(workspaceKey: string): void {
   if (!WORKSPACE_KEY_PATTERN.test(workspaceKey)) {
     throw new ValidationError(`Invalid workspace key for checkpoint refs: ${workspaceKey}`);
   }
+}
+
+function refPrefix(workspaceKey: string): string {
+  assertWorkspaceKey(workspaceKey);
   return `${REF_ROOT}/${workspaceKey}`;
+}
+
+/**
+ * Moves a workspace's 0.2 checkpoint refs under REF_ROOT in one ref transaction: all move or none do.
+ * A failure is logged and the old refs are kept, so no checkpoint is ever lost.
+ */
+async function adoptLegacyCheckpoints(top: string, workspaceKey: string): Promise<void> {
+  const prefix = refPrefix(workspaceKey);
+  const legacyPrefix = `${LEGACY_REF_ROOT}/${workspaceKey}`;
+  const out = await runGit(["for-each-ref", "--format=%(refname)%09%(objectname)", `${legacyPrefix}/`], { cwd: top });
+  const lines = out.split("\n").filter(Boolean);
+  if (lines.length === 0) return;
+  let input = "start\n";
+  for (const line of lines) {
+    const [ref, sha] = line.split("\t");
+    input += `create ${prefix}${ref.slice(legacyPrefix.length)} ${sha}\ndelete ${ref} ${sha}\n`;
+  }
+  input += "prepare\ncommit\n";
+  try {
+    await runGit(["update-ref", "--stdin"], { cwd: top, input });
+    logEvent("info", "git", "legacy_checkpoints_adopted", { workspaceKey, count: lines.length });
+  } catch (err) {
+    logEvent("warn", "git", "legacy_checkpoints_kept", { workspaceKey, error: errorMessage(err) });
+  }
+}
+
+/** The workspace's ref prefix, after moving any 0.2 checkpoints into it. */
+async function adoptedPrefix(top: string, workspaceKey: string): Promise<string> {
+  await adoptLegacyCheckpoints(top, workspaceKey);
+  return refPrefix(workspaceKey);
 }
 
 /** Runs `fn` with a throwaway index so the user's index, stash and HEAD are never touched. */
 async function withTempIndex<T>(fn: (indexFile: string) => Promise<T>): Promise<T> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-index-"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-index-"));
   try {
     return await fn(path.join(dir, "index"));
   } finally {
@@ -118,7 +155,7 @@ async function snapshotTree(top: string, forcePaths: readonly string[] = []): Pr
 
 export async function listCheckpoints(dir: string, workspaceKey: string): Promise<Checkpoint[]> {
   const top = await requireGitTopLevel(dir);
-  return listAt(top, refPrefix(workspaceKey));
+  return listAt(top, await adoptedPrefix(top, workspaceKey));
 }
 
 async function listAt(top: string, prefix: string): Promise<Checkpoint[]> {
@@ -137,12 +174,12 @@ async function listAt(top: string, prefix: string): Promise<Checkpoint[]> {
   return list.sort((a, b) => a.id - b.id);
 }
 
-/** Snapshot the work tree into refs/jidoka/checkpoints/<workspaceKey>/<n>, then prune to the newest N. */
+/** Snapshot the work tree into refs/nakhoda/checkpoints/<workspaceKey>/<n>, then prune to the newest N. */
 export async function createCheckpoint(dir: string, workspaceKey: string, label: string): Promise<Checkpoint> {
   const top = await requireGitTopLevel(dir);
-  const prefix = refPrefix(workspaceKey);
+  assertWorkspaceKey(workspaceKey);
   const subject = normalizeLabel(label, "checkpoint");
-  return serialized(top, () => createAt(top, prefix, workspaceKey, subject));
+  return serialized(top, async () => createAt(top, await adoptedPrefix(top, workspaceKey), workspaceKey, subject));
 }
 
 async function createAt(
@@ -152,19 +189,19 @@ async function createAt(
   label: string,
   opts: { prune?: boolean; forcePaths?: readonly string[] } = {}
 ): Promise<Checkpoint> {
-  // Nested Jidoka worktrees would otherwise be snapshotted as embedded repositories.
-  await ensureJidokaExcluded(top);
+  // Nested Nakhoda worktrees would otherwise be snapshotted as embedded repositories.
+  await ensureNakhodaExcluded(top);
 
   const tree = await snapshotTree(top, opts.forcePaths);
   const parent = await headCommit(top);
-  const message = `${label}\n\nJidoka-Workspace: ${workspaceKey}\n`;
+  const message = `${label}\n\nNakhoda-Workspace: ${workspaceKey}\n`;
   const commit = await commitSnapshot(top, workspaceKey, tree, parent, message);
 
   const existing = await listAt(top, prefix);
   const id = (existing.at(-1)?.id ?? 0) + 1;
   const ref = `${prefix}/${id}`;
   // The empty old-value makes this create-only, so a concurrent writer can't be silently overwritten.
-  await runGit(["update-ref", "-m", `jidoka checkpoint: ${label}`, ref, commit, ""], { cwd: top });
+  await runGit(["update-ref", "-m", `nakhoda checkpoint: ${label}`, ref, commit, ""], { cwd: top });
 
   const created = (await listAt(top, prefix)).find((c) => c.id === id);
   if (!created) throw new Error(`Checkpoint ${ref} vanished right after it was written`);
@@ -219,12 +256,14 @@ async function pruneAt(top: string, prefix: string, keep: number, protect: Reado
 
 /** Keep only the newest `keep` checkpoints of a workspace; returns how many were deleted. */
 export async function pruneCheckpoints(dir: string, workspaceKey: string, keep: number): Promise<number> {
-  return pruneAt(await requireGitTopLevel(dir), refPrefix(workspaceKey), keep);
+  const top = await requireGitTopLevel(dir);
+  return pruneAt(top, await adoptedPrefix(top, workspaceKey), keep);
 }
 
 /** Delete every checkpoint ref of a workspace (on workspace removal). */
 export async function deleteAllCheckpoints(dir: string, workspaceKey: string): Promise<number> {
-  return pruneAt(await requireGitTopLevel(dir), refPrefix(workspaceKey), 0);
+  const top = await requireGitTopLevel(dir);
+  return pruneAt(top, await adoptedPrefix(top, workspaceKey), 0);
 }
 
 function insideTop(top: string, rel: string): string {
@@ -378,8 +417,8 @@ async function restoreBlocker(top: string, rel: string, dirCache: Map<string, st
  */
 export async function restoreCheckpoint(dir: string, workspaceKey: string, id: number): Promise<RollbackResult> {
   const top = await requireGitTopLevel(dir);
-  const prefix = refPrefix(workspaceKey);
-  return serialized(top, () => restoreAt(top, prefix, workspaceKey, id));
+  assertWorkspaceKey(workspaceKey);
+  return serialized(top, async () => restoreAt(top, await adoptedPrefix(top, workspaceKey), workspaceKey, id));
 }
 
 async function restoreAt(top: string, prefix: string, workspaceKey: string, id: number): Promise<RollbackResult> {

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { DeliveryChannelType, DeliveryChannelsState } from "@jidoka/shared";
+import type { DeliveryChannelType, DeliveryChannelsState } from "@nakhoda/shared";
 import { RefreshCw, Send } from "lucide-react";
 import { api } from "../api";
 
@@ -10,10 +10,10 @@ interface Props {
 }
 
 const TYPES: Array<{ type: DeliveryChannelType; label: string; env: string }> = [
-  { type: "telegram", label: "Telegram", env: "JIDOKA_TELEGRAM_BOT_TOKEN + JIDOKA_TELEGRAM_CHAT_ID" },
-  { type: "slack", label: "Slack", env: "JIDOKA_SLACK_WEBHOOK_URL" },
-  { type: "ntfy", label: "ntfy", env: "JIDOKA_NTFY_URL (+ JIDOKA_NTFY_TOKEN)" },
-  { type: "webhook", label: "Webhook", env: "JIDOKA_WEBHOOK_URL (+ JIDOKA_WEBHOOK_SECRET)" },
+  { type: "telegram", label: "Telegram", env: "NAKHODA_TELEGRAM_BOT_TOKEN + NAKHODA_TELEGRAM_CHAT_ID" },
+  { type: "slack", label: "Slack", env: "NAKHODA_SLACK_WEBHOOK_URL" },
+  { type: "ntfy", label: "ntfy", env: "NAKHODA_NTFY_URL (+ NAKHODA_NTFY_TOKEN)" },
+  { type: "webhook", label: "Webhook", env: "NAKHODA_WEBHOOK_URL (+ NAKHODA_WEBHOOK_SECRET)" },
 ];
 
 type TestResult = { ok: true } | { ok: false; error: string };

@@ -1,7 +1,7 @@
-import type { AgentEngine } from "@jidoka/shared";
+import type { AgentEngine } from "@nakhoda/shared";
 
 export interface EngineChoiceOptions {
-  /** Claude profiles discovered by the daemon (~/.claude-<name>, JIDOKA_ACCOUNTS or config.json). */
+  /** Claude profiles discovered by the daemon (~/.claude-<name>, NAKHODA_ACCOUNTS or config.json). */
   accounts: string[];
   /** Profile plain `claude` resolves to (settings); shown in its label. */
   defaultAccount?: string | null;

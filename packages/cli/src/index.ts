@@ -1,119 +1,57 @@
 #!/usr/bin/env node
-import net from "node:net";
+import "./legacyEnv.js";
 import path from "node:path";
-import type { ScheduledPrompt, Space, StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
+import type { ScheduledPrompt, Space, StatusExplanation, Workspace, WorkspaceRemovalResult } from "@nakhoda/shared";
 import { runKnowledgeCommand } from "./knowledge.js";
 import { formatSpaceGroups, runSpaceCommand } from "./spaceCommands.js";
-import { resolveCliSocketPath } from "@jidoka/shared/paths";
+import { resolveCliSocketPaths } from "@nakhoda/shared/paths";
+import { request, type RequestOptions } from "./socketClient.js";
 import { runHook } from "./hook.js";
 import { runReport, runWait } from "./hierarchyCommands.js";
-import { GIT_COMMANDS, reportRemoval, reportWorktree, requestTimeoutMs, runGitCommand } from "./gitCommands.js";
+import { GIT_COMMANDS, reportRemoval, reportWorktree, runGitCommand } from "./gitCommands.js";
 
-// Same resolver as the daemon's DataStore, so both agree on JIDOKA_DATA and the XDG rules.
-const SOCKET_PATH = resolveCliSocketPath();
-// Non-waiting commands answer quickly; `ops` refreshes kubectl/gcloud/gh and is the slowest.
-const REQUEST_TIMEOUT_MS = 60_000;
+// Same resolver as the daemon's DataStore, so both agree on NAKHODA_DATA and the XDG rules.
+const SOCKET_PATHS = resolveCliSocketPaths();
 
-function callSocket(
-  cmd: string,
-  args: Record<string, unknown> = {},
-  opts: { wait?: boolean; timeoutMs?: number } = {}
-): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const conn = net.createConnection(SOCKET_PATH);
-    let buf = "";
-    let settled = false;
-
-    const settle = (fn: () => void): void => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      fn();
-    };
-
-    // `send --wait` blocks for a whole agent turn, so only bounded commands get a timeout.
-    const timeoutMs = opts.timeoutMs ?? requestTimeoutMs(cmd, REQUEST_TIMEOUT_MS);
-    const timer = opts.wait
-      ? null
-      : setTimeout(() => {
-          settle(() =>
-            reject(new Error(`Timed out after ${timeoutMs / 1000}s waiting for the daemon (${cmd})`))
-          );
-          conn.destroy();
-        }, timeoutMs);
-
-    conn.on("connect", () => {
-      conn.write(`${JSON.stringify({ cmd, args })}\n`);
-    });
-
-    conn.on("data", (chunk) => {
-      buf += chunk.toString("utf8");
-      const idx = buf.indexOf("\n");
-      if (idx < 0) return;
-      const line = buf.slice(0, idx);
-      conn.end();
-      settle(() => {
-        try {
-          const parsed = JSON.parse(line) as { ok: boolean; data?: unknown; error?: string };
-          if (parsed.ok) resolve(parsed.data);
-          else reject(new Error(parsed.error || "Unknown daemon error"));
-        } catch (err) {
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
-    });
-
-    conn.on("error", (err) => {
-      settle(() =>
-        reject(
-          new Error(
-            `Cannot connect to Jidoka daemon at ${SOCKET_PATH} (${err.message}). Is the daemon running?`
-          )
-        )
-      );
-    });
-
-    conn.on("close", () => {
-      settle(() => reject(new Error(`Jidoka daemon closed the connection without a response (${cmd})`)));
-    });
-  });
+function callSocket(cmd: string, args: Record<string, unknown> = {}, opts: RequestOptions = {}): Promise<unknown> {
+  return request(SOCKET_PATHS, cmd, args, opts);
 }
 
 function usage(): void {
-  console.log(`⚓ jidoka — unified agent harness CLI
+  console.log(`⚓ nakhoda — unified agent harness CLI
 
 Usage:
-  jidoka list
-  jidoka new [--name NAME] [--template SLUG] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR] [--worktree]
+  nakhoda list
+  nakhoda new [--name NAME] [--template SLUG] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR] [--worktree]
              [--space SPACE] [--parent TARGET | --no-parent] [--no-notify] [--outlive-parent] [prompt]
                             inside a workspace the new agent is its child (and joins its space) unless --no-parent
-  jidoka space [list] | add <name> [--color #hex] [--account NAME] | edit <space> [--name N] [--color #hex] [--account NAME|none]
-  jidoka space rm <space> | move <workspace> <space|none>
+  nakhoda space [list] | add <name> [--color #hex] [--account NAME] | edit <space> [--name N] [--color #hex] [--account NAME|none]
+  nakhoda space rm <space> | move <workspace> <space|none>
                             group workspaces; a space's account pins plain \`claude\` for workspaces created in it
-  jidoka report <message>   send a message to this workspace's parent, tagged [from <name>]
-  jidoka wait --children any|all [--timeout SEC] [target]
+  nakhoda report <message>   send a message to this workspace's parent, tagged [from <name>]
+  nakhoda wait --children any|all [--timeout SEC] [target]
                             block until any/all children are done, errored or exited (exit 124 on timeout)
-  jidoka send <target> [--wait] <message>
-  jidoka read <target> [--screen] [-n N]
-  jidoka explain <target>   why a workspace has its status (hook event or screen rule, and when)
-  jidoka interrupt <target>
-  jidoka kill <target>
-  jidoka notify <message>
-  jidoka crew
-  jidoka job add <title> <instructions> [--crew ID] [--worktree]
-  jidoka checkpoint <target> [label]     snapshot the workspace's files (HEAD/index/stash untouched)
-  jidoka checkpoints <target>            list checkpoints
-  jidoka rollback <target> <id> [--force]  restore files to a checkpoint (saves a pre-rollback one first)
-  jidoka changes <target>                uncommitted changes in the workspace's repo, against HEAD
-  jidoka diff <target> [path...]         unified diff of changed files (all of them without a path)
-  jidoka schedule list
-  jidoka schedule pause|resume|run <id|name>
-  jidoka ops
-  jidoka template list | show <slug>
-  jidoka memory show [MEMORY|USER] | edit-path [MEMORY|USER] | append <MEMORY|USER> <text>
-  jidoka search <query> [-n N]
-  jidoka login-url          print the Web UI login URL (contains the API token)
-  jidoka hook <event>       internal: Claude Code hook entry point (reads hook JSON on stdin)
+  nakhoda send <target> [--wait] <message>
+  nakhoda read <target> [--screen] [-n N]
+  nakhoda explain <target>   why a workspace has its status (hook event or screen rule, and when)
+  nakhoda interrupt <target>
+  nakhoda kill <target>
+  nakhoda notify <message>
+  nakhoda crew
+  nakhoda job add <title> <instructions> [--crew ID] [--worktree]
+  nakhoda checkpoint <target> [label]     snapshot the workspace's files (HEAD/index/stash untouched)
+  nakhoda checkpoints <target>            list checkpoints
+  nakhoda rollback <target> <id> [--force]  restore files to a checkpoint (saves a pre-rollback one first)
+  nakhoda changes <target>                uncommitted changes in the workspace's repo, against HEAD
+  nakhoda diff <target> [path...]         unified diff of changed files (all of them without a path)
+  nakhoda schedule list
+  nakhoda schedule pause|resume|run <id|name>
+  nakhoda ops
+  nakhoda template list | show <slug>
+  nakhoda memory show [MEMORY|USER] | edit-path [MEMORY|USER] | append <MEMORY|USER> <text>
+  nakhoda search <query> [-n N]
+  nakhoda login-url          print the Web UI login URL (contains the API token)
+  nakhoda hook <event>       internal: Claude Code hook entry point (reads hook JSON on stdin)
 `);
 }
 
@@ -154,7 +92,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const fromWorkspace = process.env.JIDOKA_WORKSPACE;
+  const fromWorkspace = process.env.NAKHODA_WORKSPACE;
 
   if (cmd === "list" || cmd === "ls") {
     const [list, spaces] = (await Promise.all([callSocket("list"), callSocket("space.list")])) as [Workspace[], Space[]];
@@ -325,7 +263,7 @@ async function main(): Promise<void> {
 
   if (cmd === "notify") {
     const message = argv.slice(1).join(" ").trim();
-    await callSocket("notify", { title: "Jidoka CLI", message, fromWorkspace });
+    await callSocket("notify", { title: "Nakhoda CLI", message, fromWorkspace });
     console.log("Notified.");
     return;
   }

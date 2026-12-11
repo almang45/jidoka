@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { ChangedFile, ChangeStatus, FileDiff, Workspace, WorkspaceChanges } from "@jidoka/shared";
+import type { ChangedFile, ChangeStatus, FileDiff, Workspace, WorkspaceChanges } from "@nakhoda/shared";
 import { FileDiff as FileDiffIcon, GitCompare, RefreshCw, X } from "lucide-react";
 import { api } from "../api";
 import { parseDiffLines, type DiffLineKind } from "../diffView";
@@ -47,7 +47,7 @@ function DiffBody({ diff }: { diff: FileDiff }) {
   if (lines.length === 0) {
     return (
       <p className="p-4 text-xs text-slate-400">
-        {diff.truncated ? "Too large to show here; use `jidoka diff` in a terminal." : "No textual change (mode or empty file)."}
+        {diff.truncated ? "Too large to show here; use `nakhoda diff` in a terminal." : "No textual change (mode or empty file)."}
       </p>
     );
   }

@@ -11,7 +11,7 @@ import { ValidationError } from "../src/runtime/engines.js";
 const WS = "ws-0123abcd";
 
 describe("parseHookRequest", () => {
-  it("extracts the bounded fields Jidoka acts on", () => {
+  it("extracts the bounded fields Nakhoda acts on", () => {
     const evt = parseHookRequest({
       workspace: WS,
       event: "PreToolUse",

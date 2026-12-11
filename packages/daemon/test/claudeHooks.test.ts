@@ -18,7 +18,7 @@ describe("claude hook settings", () => {
   beforeEach(async () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     // realpath: the CLI override is resolved through symlinks (macOS /var -> /private/var).
-    dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-hooks-")));
+    dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-hooks-")));
   });
 
   afterEach(async () => {
@@ -30,17 +30,17 @@ describe("claude hook settings", () => {
   });
 
   it("registers every event, with a longer timeout for approvals", () => {
-    const settings = buildHookSettings("'/bin/jidoka'", 60_000);
+    const settings = buildHookSettings("'/bin/nakhoda'", 60_000);
     expect(Object.keys(settings.hooks).sort()).toEqual([...HOOK_EVENTS].sort());
-    expect(settings.hooks.Stop[0]).toEqual({ hooks: [{ type: "command", command: "'/bin/jidoka' hook Stop", timeout: 10 }] });
+    expect(settings.hooks.Stop[0]).toEqual({ hooks: [{ type: "command", command: "'/bin/nakhoda' hook Stop", timeout: 10 }] });
     expect(settings.hooks.PermissionRequest[0].matcher).toBe("*");
     expect(settings.hooks.PermissionRequest[0].hooks[0].timeout).toBe(75);
   });
 
   it("writes an owner-only settings file in the data dir", async () => {
-    const cli = path.join(dir, "jidoka");
+    const cli = path.join(dir, "nakhoda");
     await fs.writeFile(cli, "#!/bin/sh\n", { mode: 0o700 });
-    vi.stubEnv("JIDOKA_HOOK_COMMAND", cli);
+    vi.stubEnv("NAKHODA_HOOK_COMMAND", cli);
 
     const file = await prepareClaudeHooks(dir, 60_000);
 
@@ -59,11 +59,11 @@ describe("claude hook settings", () => {
     expect(JSON.stringify(parsed.hooks.SessionStart)).toContain(`'${cli}' hook SessionStart`);
   });
 
-  it("is disabled by JIDOKA_CLAUDE_HOOKS=0 or an unusable override", async () => {
-    vi.stubEnv("JIDOKA_CLAUDE_HOOKS", "0");
+  it("is disabled by NAKHODA_CLAUDE_HOOKS=0 or an unusable override", async () => {
+    vi.stubEnv("NAKHODA_CLAUDE_HOOKS", "0");
     await expect(prepareClaudeHooks(dir, 60_000)).resolves.toBeNull();
-    vi.stubEnv("JIDOKA_CLAUDE_HOOKS", "");
-    vi.stubEnv("JIDOKA_HOOK_COMMAND", "relative/jidoka");
+    vi.stubEnv("NAKHODA_CLAUDE_HOOKS", "");
+    vi.stubEnv("NAKHODA_HOOK_COMMAND", "relative/nakhoda");
     await expect(prepareClaudeHooks(dir, 60_000)).resolves.toBeNull();
   });
 

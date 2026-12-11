@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { Workspace } from "@jidoka/shared";
+import type { Workspace } from "@nakhoda/shared";
 import type { ChatTurnCallbacks } from "../src/runtime/chatRunner.js";
 
 // The real module, not the mock: importing it normally from inside its own vi.mock factory deadlocks.
@@ -10,6 +10,7 @@ const { ChatBusyError } = await vi.importActual<typeof import("../src/runtime/ch
 /** Stand-ins for the process-spawning runtimes; wire them in with vi.mock in each test file. */
 export class MockTmuxBackend {
   listSessions = vi.fn(async (): Promise<Array<{ name: string; currentCommand: string; activity: number }>> => []);
+  adoptLegacySocket = vi.fn(async (): Promise<boolean> => false);
   createSession = vi.fn(async (_options: {
     sessionName: string;
     cwd: string;

@@ -35,8 +35,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      # Downstream packages resolve @jidoka/shared through its built dist/ types.
-      - run: pnpm --filter @jidoka/shared build
+      # Downstream packages resolve @nakhoda/shared through its built dist/ types.
+      - run: pnpm --filter @nakhoda/shared build
       - run: pnpm test
 
   build:
@@ -85,7 +85,7 @@ jobs:
         run: |
           mkdir -p packages/web/dist
           printf '<!doctype html><title>stub</title>\n' > packages/web/dist/index.html
-          for sidecar in jidoka-daemon jidoka-cli; do
+          for sidecar in nakhoda-daemon nakhoda-cli; do
             touch "src-tauri/binaries/${sidecar}-x86_64-unknown-linux-gnu"
             chmod +x "src-tauri/binaries/${sidecar}-x86_64-unknown-linux-gnu"
           done

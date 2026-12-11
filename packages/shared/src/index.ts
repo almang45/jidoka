@@ -53,7 +53,7 @@ export interface Workspace {
   notifyParent?: boolean;
   /** true keeps this child alive (re-parented to null) when its parent is killed. */
   outliveParent?: boolean;
-  /** Set when the agent runs in its own Jidoka-managed git worktree. */
+  /** Set when the agent runs in its own Nakhoda-managed git worktree. */
   worktree?: WorkspaceWorktree;
   /** Role template the workspace was launched from (see RoleTemplate). */
   templateSlug?: string;
@@ -63,7 +63,7 @@ export interface Workspace {
   updatedAt: number;
   usage: TokenUsage;
   messages: ChatMessage[];
-  /** What set the current status (hook event, screen rule, runtime); see `jidoka explain`. */
+  /** What set the current status (hook event, screen rule, runtime); see `nakhoda explain`. */
   statusSource?: StatusSource;
   /** Tool permission requests waiting on a decision from the web UI; never persisted across restarts. */
   pendingApprovals?: PendingApproval[];
@@ -92,7 +92,7 @@ export const SPACE_COLORS: readonly string[] = [
   "#a855f7",
 ];
 
-export interface CrewPersonality {
+export interface AgentPersonality {
   verbosity: number; // 1-5
   formality: number; // 1-5
   warmth: number; // 1-5
@@ -107,7 +107,7 @@ export interface CrewMember {
   avatarColor: string;
   engine: AgentEngine;
   defaultCwd: string;
-  personality: CrewPersonality;
+  personality: AgentPersonality;
   memoryPath: string;
   /** Role template the member was hired from; its body is injected into every turn. */
   templateSlug?: string;
@@ -168,7 +168,7 @@ export interface SkillEntry {
   name: string;
   description: string;
   path: string;
-  source: "skillshare" | "agents" | "gemini" | "jidoka";
+  source: "skillshare" | "agents" | "gemini" | "nakhoda";
 }
 
 // Plain folder names (a leading "_" marks a skillshare tracked repo): skillshare expands * ? [ as globs,
@@ -180,13 +180,13 @@ export function isSkillFolderName(name: string): boolean {
   return SKILL_FOLDER_PATTERN.test(name);
 }
 
-/** Whether skills can be managed from the UI: skillshare's CLI, plus Jidoka's own skills folder. */
+/** Whether skills can be managed from the UI: skillshare's CLI, plus Nakhoda's own skills folder. */
 export interface SkillManagerState {
   skillshare: boolean;
   /** Why skillshare actions are unavailable. */
   error?: string;
-  /** Folder that holds Jidoka's own skills (removable from the UI). */
-  jidokaSkillsDir: string;
+  /** Folder that holds Nakhoda's own skills (removable from the UI). */
+  nakhodaSkillsDir: string;
 }
 
 /** Update state of one skillshare-installed skill, from `skillshare check`. */
@@ -216,7 +216,7 @@ export interface RoleTemplate {
   description: string;
   engine: AgentEngine;
   skills: string[];
-  personality?: Partial<CrewPersonality>;
+  personality?: Partial<AgentPersonality>;
   /** Role instructions (markdown body after the frontmatter). */
   body: string;
   updatedAt: number;
@@ -263,7 +263,7 @@ export interface AccountGuardState {
 }
 
 /** User settings persisted in state.json. */
-export interface JidokaSettings {
+export interface NakhodaSettings {
   /**
    * Claude profile (~/.claude-<name>) that plain `claude` resolves to when a workspace is created.
    * null keeps plain `claude`, which inherits the daemon's CLAUDE_CONFIG_DIR (else ~/.claude).
@@ -302,8 +302,8 @@ export interface WorktreeItem {
   behind: number;
   upstream: boolean;
   isMain: boolean;
-  /** Created by Jidoka under <repo>/.jidoka/worktrees. */
-  jidoka?: boolean;
+  /** Created by Nakhoda under <repo>/.nakhoda/worktrees. */
+  nakhoda?: boolean;
   pr?: {
     number: number;
     state: string;
@@ -431,7 +431,7 @@ export interface StatusExplanation {
   pendingApprovals: PendingApproval[];
 }
 
-// ---- Agent hierarchy (parent/child workspaces, `jidoka report` / `jidoka wait --children`) ----
+// ---- Agent hierarchy (parent/child workspaces, `nakhoda report` / `nakhoda wait --children`) ----
 
 /** A child counts as settled once it is done, errored, or its process/workspace is gone. */
 export type ChildOutcome = "done" | "error" | "exited";
@@ -463,15 +463,15 @@ export interface ReportResult {
 export interface WorkspaceWorktree {
   /** Top level of the checkout the worktree was branched from. */
   repoRoot: string;
-  /** <repoRoot>/.jidoka/worktrees/<slug> */
+  /** <repoRoot>/.nakhoda/worktrees/<slug> */
   path: string;
-  /** jidoka/<slug> */
+  /** nakhoda/<slug> */
   branch: string;
   /** HEAD commit the branch started from. */
   baseCommit: string;
 }
 
-/** A snapshot of a workspace's files stored under refs/jidoka/checkpoints/<workspaceId>/<id>. */
+/** A snapshot of a workspace's files stored under refs/nakhoda/checkpoints/<workspaceId>/<id>. */
 export interface Checkpoint {
   id: number;
   ref: string;

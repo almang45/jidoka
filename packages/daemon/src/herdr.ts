@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { HerdrTerminal } from "@jidoka/shared";
+import type { HerdrTerminal } from "@nakhoda/shared";
 import { ValidationError, whichBin } from "./runtime/engines.js";
 
 const execFileAsync = promisify(execFile);

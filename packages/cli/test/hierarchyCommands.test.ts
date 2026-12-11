@@ -1,4 +1,4 @@
-import type { Workspace } from "@jidoka/shared";
+import type { Workspace } from "@nakhoda/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   EXIT_WAIT_TIMED_OUT,
@@ -58,7 +58,7 @@ describe("runReport", () => {
     const call = vi.fn<SocketCall>();
     const { io } = capture();
     await expect(runReport(["  "], "ws-1", call, io)).rejects.toThrow("Missing <message>");
-    await expect(runReport(["hi"], undefined, call, io)).rejects.toThrow("JIDOKA_WORKSPACE is unset");
+    await expect(runReport(["hi"], undefined, call, io)).rejects.toThrow("NAKHODA_WORKSPACE is unset");
     expect(call).not.toHaveBeenCalled();
   });
 
@@ -92,7 +92,7 @@ describe("parseWaitArgs", () => {
     [["--children", "all", "--timeout", "abc"]],
     [["--children", "all", "--timeout", "-5"]],
   ])("rejects %j", (argv) => {
-    expect(() => parseWaitArgs(argv)).toThrow("Usage: jidoka wait");
+    expect(() => parseWaitArgs(argv)).toThrow("Usage: nakhoda wait");
   });
 
   it("rejects unknown options", () => {

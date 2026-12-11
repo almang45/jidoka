@@ -1,1 +1,1 @@
-# Platform-specific jidoka-daemon sidecar binaries are built here by CI or `pnpm build:sidecar`.
+# Platform-specific nakhoda-daemon sidecar binaries are built here by CI or `pnpm build:sidecar`.

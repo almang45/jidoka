@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { OpsSnapshot } from "@jidoka/shared";
+import type { OpsSnapshot } from "@nakhoda/shared";
 import {
   Activity,
   Cloud,
@@ -297,7 +297,7 @@ export function TopOpsBar({
             Reads <code className="text-slate-300">~/.local/state/session-migrate/usage-*.json</code>.
             {ops?.accountGuard.migrationAvailable
               ? " session-migrate script detected."
-              : " Configure profiles via ~/.claude-* or JIDOKA_ACCOUNTS."}
+              : " Configure profiles via ~/.claude-* or NAKHODA_ACCOUNTS."}
           </p>
         </div>
       )}
