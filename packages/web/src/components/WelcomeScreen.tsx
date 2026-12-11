@@ -7,6 +7,8 @@ interface Props {
   /** Profile plain `claude` resolves to (settings); shown on the "default" choice. */
   defaultAccount?: string | null;
   onCreate: (engine: AgentEngine, backend: RuntimeBackend) => Promise<void>;
+  /** Opens the Herdr import dialog; the button is hidden when absent. */
+  onImportHerdr?: () => void;
 }
 
 interface Launcher {
@@ -40,7 +42,7 @@ export function welcomeLaunchers(account: string): Launcher[] {
   ];
 }
 
-export function WelcomeScreen({ accounts, defaultAccount = null, onCreate }: Readonly<Props>) {
+export function WelcomeScreen({ accounts, defaultAccount = null, onCreate, onImportHerdr }: Readonly<Props>) {
   const [picked, setPicked] = useState("");
   // A profile that dropped out of discovery falls back to the default instead of launching a missing CLAUDE_CONFIG_DIR.
   const account = accounts.includes(picked) ? picked : "";
@@ -94,6 +96,15 @@ export function WelcomeScreen({ accounts, defaultAccount = null, onCreate }: Rea
             {l.claude && account ? ` (${account})` : ""}
           </button>
         ))}
+        {onImportHerdr && (
+          <button
+            onClick={onImportHerdr}
+            title="Reattach a live Herdr (hc) terminal in a tmux workspace"
+            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-indigo-500 hover:bg-slate-800"
+          >
+            Import from Herdr…
+          </button>
+        )}
       </div>
       {error && <p className="mt-3 text-xs text-rose-400">{error}</p>}
     </div>

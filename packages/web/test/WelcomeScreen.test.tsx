@@ -44,6 +44,15 @@ describe("WelcomeScreen", () => {
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith("claude", "tmux"));
   });
 
+  it("offers Herdr import only when wired", () => {
+    const onImportHerdr = vi.fn();
+    const { rerender } = render(<WelcomeScreen accounts={[]} onCreate={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Import from Herdr…" })).toBeNull();
+    rerender(<WelcomeScreen accounts={[]} onCreate={vi.fn()} onImportHerdr={onImportHerdr} />);
+    fireEvent.click(screen.getByRole("button", { name: "Import from Herdr…" }));
+    expect(onImportHerdr).toHaveBeenCalledOnce();
+  });
+
   it("names the default account on the default choice", () => {
     render(<WelcomeScreen accounts={["personal"]} defaultAccount="personal" onCreate={vi.fn()} />);
     expect(screen.getByRole("option", { name: "default (personal)" })).toBeTruthy();

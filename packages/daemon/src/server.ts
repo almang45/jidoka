@@ -29,6 +29,7 @@ import {
 import { parseDeliverList, parseNotifyOn } from "./delivery/index.js";
 import { DeliveryError } from "./delivery/transport.js";
 import { ScheduleBusyError } from "./scheduleRuns.js";
+import { HerdrUnavailableError } from "./herdr.js";
 import { parseSchedulePatch } from "./scheduleEdit.js";
 import {
   Authenticator,
@@ -567,6 +568,17 @@ export async function startServer(options: {
         return;
       }
 
+      if (pathname === "/api/herdr/terminals" && req.method === "GET") {
+        sendJson(res, 200, await harness.listHerdrTerminals());
+        return;
+      }
+
+      if (pathname === "/api/herdr/import" && req.method === "POST") {
+        const body = await readBody(req);
+        sendJson(res, 201, await harness.importHerdrTerminal(body.address));
+        return;
+      }
+
       if (pathname === "/api/skills" && req.method === "GET") {
         sendJson(res, 200, await discoverSkills(harness.store.dataDir));
         return;
@@ -656,6 +668,10 @@ export async function startServer(options: {
     } catch (err) {
       if (err instanceof ScheduleBusyError) {
         sendJson(res, 409, { error: err.message, code: "schedule_busy" });
+        return;
+      }
+      if (err instanceof HerdrUnavailableError) {
+        sendJson(res, 503, { error: err.message, code: "herdr_unavailable" });
         return;
       }
       if (err instanceof HttpError || err instanceof ValidationError) {

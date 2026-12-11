@@ -18,6 +18,8 @@ import type {
   RollbackResult,
   ServerEvent,
   TranscriptSearchHit,
+  HerdrLink,
+  HerdrTerminalList,
   Workspace,
   WorkspaceRemovalResult,
   WorkspaceWorktree,
@@ -39,6 +41,7 @@ import { errorMessage, logEvent } from "./log.js";
 import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
 import { AgentStatusService, type HookReply } from "./agentStatus/statusService.js";
 import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
+import { HerdrClient, HerdrUnavailableError, herdrWorkspaceName, parseHerdrAddress } from "./herdr.js";
 import { parseSettingsPatch, resolveDefaultEngine } from "./settings.js";
 import { prepareCliBinDir } from "./cliBin.js";
 import { removeJidokaWorktree } from "./git/worktree.js";
@@ -102,6 +105,10 @@ export class JidokaHarness {
   readonly tmux = new TmuxBackend();
   readonly chat = new ChatRunner();
   readonly ops = new OpsManager();
+  /** Replaceable in tests; only the explicit Herdr import ever runs hc. */
+  herdr = new HerdrClient();
+  // Addresses being imported: the duplicate check runs before several awaits, so concurrent imports need a reservation.
+  private readonly herdrImports = new Set<string>();
   readonly agentStatus: AgentStatusService;
   readonly hierarchy: AgentHierarchy;
   private scheduler: PromptScheduler;
@@ -384,6 +391,57 @@ export class JidokaHarness {
     return tmuxSessions;
   }
 
+  /** What a workspace's tmux session runs: `hc attach` for a Herdr import, else the agent. */
+  private async sessionCommand(ws: Pick<Workspace, "engine" | "herdr">, contextFile: string): Promise<string[]> {
+    if (ws.herdr) return this.herdr.attachCommand(ws.herdr.address);
+    return this.agentCommand(ws, contextFile);
+  }
+
+  /** Live Herdr terminals, each marked with the workspace already attached to it. */
+  async listHerdrTerminals(): Promise<HerdrTerminalList> {
+    try {
+      const live = await this.herdr.listLive();
+      const imported = new Map(
+        this.store
+          .getState()
+          .workspaces.filter((w) => w.herdr)
+          .map((w) => [w.herdr?.address, w.id] as const)
+      );
+      return {
+        available: true,
+        terminals: live.map((t) => ({ ...t, importedAs: imported.get(t.address) ?? null })),
+      };
+    } catch (err) {
+      if (!(err instanceof HerdrUnavailableError)) throw err;
+      logEvent("warn", "herdr", "list_failed", { error: err.message });
+      return { available: false, error: err.message, terminals: [] };
+    }
+  }
+
+  /** Creates a tmux workspace running `hc attach <address>`; the Herdr terminal itself is never modified. */
+  async importHerdrTerminal(address: unknown): Promise<Workspace> {
+    const target = parseHerdrAddress(address);
+    const existing = this.store.getState().workspaces.find((w) => w.herdr?.address === target);
+    if (existing) throw new ValidationError(`Herdr terminal ${target} is already imported as "${existing.name}"`);
+    if (this.herdrImports.has(target)) throw new ValidationError(`Herdr terminal ${target} is already being imported`);
+    this.herdrImports.add(target);
+    try {
+      const terminal = (await this.herdr.listLive()).find((t) => t.address === target);
+      if (!terminal) throw new ValidationError(`No live Herdr terminal ${target}`);
+      const ws = await this.createWorkspace({
+        engine: "shell",
+        backend: "tmux",
+        name: herdrWorkspaceName(terminal),
+        cwd: terminal.cwd ?? undefined,
+        herdr: { address: target },
+      });
+      logEvent("info", "herdr", "terminal_imported", { address: target, workspaceId: ws.id, agent: terminal.agent });
+      return ws;
+    } finally {
+      this.herdrImports.delete(target);
+    }
+  }
+
   /** Claude reads the context file (role, memory, tree note) through the --append-system-prompt wrapper. */
   private agentCommand(ws: Pick<Workspace, "engine">, contextFile: string): string[] {
     const command = engineCommand(ws.engine, { claudeSettingsPath: this.agentStatus.claudeSettingsPath });
@@ -418,6 +476,8 @@ export class JidokaHarness {
     /** Checkpoint taken before the initial prompt is sent (job start). */
     checkpointLabel?: string;
     templateSlug?: string;
+    /** Attach a live Herdr terminal instead of starting an agent (shell engine, tmux backend only). */
+    herdr?: HerdrLink;
   }): Promise<Workspace> {
     const template = opts.templateSlug ? await this.templates.require(opts.templateSlug) : null;
     const engine = await resolveDefaultEngine(
@@ -457,6 +517,7 @@ export class JidokaHarness {
       ...(parent && opts.notifyParent === false ? { notifyParent: false } : {}),
       ...(parent && opts.outliveParent ? { outliveParent: true } : {}),
       templateSlug: template?.slug,
+      ...(opts.herdr ? { herdr: { address: opts.herdr.address } } : {}),
       account: claudeProfileFromEngine(engine) ?? "default",
       worktree,
       createdAt: Date.now(),
@@ -485,7 +546,7 @@ export class JidokaHarness {
         await this.tmux.createSession({
           sessionName,
           cwd,
-          command: this.agentCommand(ws, contextFile),
+          command: await this.sessionCommand(ws, contextFile),
           sessionEnv: sessionEnv(agentEnv),
         });
       } catch (err) {
@@ -726,7 +787,7 @@ export class JidokaHarness {
       created = await this.tmux.ensureSession({
         sessionName,
         cwd,
-        command: this.agentCommand(ws, contextFile),
+        command: await this.sessionCommand(ws, contextFile),
         sessionEnv: sessionEnv(agentEnv),
       });
     }

@@ -44,6 +44,8 @@ export interface Workspace {
   externalRef?: string;
   /** claude --resume session id */
   sessionId?: string;
+  /** Set for a workspace imported from Herdr: its tmux session runs `hc attach <address>`. */
+  herdr?: HerdrLink;
   account?: string;
   /** Parent workspace in the agent tree; null (or absent in pre-hierarchy state) for roots. */
   parentId?: string | null;
@@ -454,4 +456,33 @@ export interface ScheduleDeliveryResult {
   at: number;
   delivered: string[];
   failed: Array<{ channel: string; error: string }>;
+}
+
+// ---- Herdr import (live `hc` terminals reattached in a tmux workspace) ----
+
+export interface HerdrLink {
+  /** hc terminal address, e.g. "t2p". */
+  address: string;
+}
+
+/** A live Herdr terminal as listed by `hc ls --json`. */
+export interface HerdrTerminal {
+  address: string;
+  name: string | null;
+  /** Program hc detected, e.g. "claude-code" or "bash". */
+  agent: string;
+  cwd: string | null;
+  /** hc's agent status, e.g. "working" or "done"; null for plain programs. */
+  status: string | null;
+  /** hc's "<space> / <tab>" location label. */
+  where: string | null;
+  /** Workspace already attached to this terminal, if any. */
+  importedAs: string | null;
+}
+
+export interface HerdrTerminalList {
+  available: boolean;
+  /** Why the list is empty when hc is missing or failed. */
+  error?: string;
+  terminals: HerdrTerminal[];
 }
