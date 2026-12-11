@@ -1,9 +1,12 @@
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Manager, RunEvent, Url,
+    AppHandle, Emitter, Manager, RunEvent, State, Url,
 };
 use tauri_plugin_shell::{
     process::{CommandChild, CommandEvent},
@@ -11,6 +14,37 @@ use tauri_plugin_shell::{
 };
 
 struct DaemonState(Mutex<Option<CommandChild>>);
+
+/// Whether the updater plugin loaded; the web UI only checks for updates when it did.
+struct UpdaterEnabled(AtomicBool);
+
+// Must match UPDATE_CHECK_EVENT in packages/web/src/updater.ts.
+const UPDATE_CHECK_EVENT: &str = "jidoka://check-for-updates";
+
+fn kill_daemon(state: &DaemonState) {
+    match state.0.lock() {
+        Ok(mut guard) => {
+            if let Some(child) = guard.take() {
+                if let Err(err) = child.kill() {
+                    eprintln!("[jidoka] failed to stop jidoka-daemon: {err}");
+                }
+            }
+        }
+        Err(err) => eprintln!("[jidoka] daemon state lock poisoned; cannot stop jidoka-daemon: {err}"),
+    }
+}
+
+#[tauri::command]
+fn updater_enabled(state: State<'_, UpdaterEnabled>) -> bool {
+    state.0.load(Ordering::Relaxed)
+}
+
+/// Called after an update is installed and before relaunch, so the new version can bind the daemon port.
+/// tmux sessions outlive the daemon, so running agents keep going.
+#[tauri::command]
+fn stop_daemon(state: State<'_, DaemonState>) {
+    kill_daemon(&state);
+}
 
 // Must match the line the daemon prints on start (packages/daemon/src/index.ts).
 const LOGIN_URL_PREFIX: &str = "JIDOKA_LOGIN_URL=";
@@ -136,15 +170,18 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .manage(DaemonState(Mutex::new(None)))
+        .manage(UpdaterEnabled(AtomicBool::new(false)))
+        .invoke_handler(tauri::generate_handler![updater_enabled, stop_daemon])
         .setup(|app| {
             #[cfg(desktop)]
             {
                 if updater_pubkey_configured(app) {
-                    if let Err(err) = app
+                    match app
                         .handle()
                         .plugin(tauri_plugin_updater::Builder::new().build())
                     {
-                        eprintln!("[jidoka] updater plugin failed to initialise: {err}");
+                        Ok(()) => app.state::<UpdaterEnabled>().0.store(true, Ordering::Relaxed),
+                        Err(err) => eprintln!("[jidoka] updater plugin failed to initialise: {err}"),
                     }
                 } else {
                     eprintln!("[jidoka] updater disabled: plugins.updater.pubkey is empty");
@@ -153,10 +190,12 @@ pub fn run() {
 
             spawn_daemon(app);
 
-            // Native system tray (Show / Quit)
+            // Native system tray (Show / Check for Updates / Quit)
             let show_i = MenuItem::with_id(app, "show", "Open Jidoka", true, None::<&str>)?;
+            let updates_enabled = app.state::<UpdaterEnabled>().0.load(Ordering::Relaxed);
+            let update_i = MenuItem::with_id(app, "check_updates", "Check for Updates…", updates_enabled, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit Jidoka", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&show_i, &update_i, &quit_i])?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 let _ = TrayIconBuilder::new()
@@ -168,6 +207,16 @@ pub fn run() {
                             if let Some(win) = app.get_webview_window("main") {
                                 let _ = win.show();
                                 let _ = win.set_focus();
+                            }
+                        }
+                        "check_updates" => {
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                            // The web UI runs the check, so the tray and the banner share one flow.
+                            if let Err(err) = app.emit(UPDATE_CHECK_EVENT, ()) {
+                                eprintln!("[jidoka] failed to request an update check: {err}");
                             }
                         }
                         "quit" => {
@@ -193,11 +242,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            if let Ok(mut guard) = app_handle.state::<DaemonState>().0.lock() {
-                if let Some(child) = guard.take() {
-                    let _ = child.kill();
-                }
-            }
+            kill_daemon(&app_handle.state::<DaemonState>());
         }
     });
 }
