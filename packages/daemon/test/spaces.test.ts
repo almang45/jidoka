@@ -293,6 +293,36 @@ describe("spaces API", () => {
     expect(server.harness.findWorkspace(child.id)?.spaceId).toBeNull();
   });
 
+  it("keeps a vanished account on rename but still rejects other unknown accounts", async () => {
+    const work = await server.harness.spaces.create({ name: "Work", account: "work" });
+    ops().discoverAccounts.mockResolvedValue(["personal"]);
+    const res = await post(`/api/spaces/${work.id}`, { name: "Day job", color: "#ef4444", account: "work" }, "PATCH");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ name: "Day job", account: "work" });
+    expect((await post(`/api/spaces/${work.id}`, { account: "other" }, "PATCH")).status).toBe(400);
+  });
+
+  it("re-checks the space after the slow launch steps", async () => {
+    const work = await server.harness.spaces.create({ name: "Work" });
+    const pro = await server.harness.spaces.create({ name: "Pro" });
+    const tmux = server.harness.tmux as unknown as InstanceType<typeof import("./runtimeMocks.js").MockTmuxBackend>;
+
+    tmux.createSession.mockImplementationOnce(async () => {
+      server.harness.spaces.remove(work.id);
+    });
+    const orphan = await server.harness.createWorkspace({ engine: "agy", backend: "tmux", space: "Work" });
+    expect(orphan.spaceId).toBeNull();
+
+    const root = await server.harness.createWorkspace({ engine: "claude", backend: "tmux", space: "Pro" });
+    tmux.createSession.mockImplementationOnce(async () => {
+      server.harness.spaces.move(root, null);
+    });
+    const child = await server.harness.createWorkspace({ engine: "agy", backend: "tmux", parent: root.id });
+    expect(root.spaceId).toBeNull();
+    expect(child.spaceId).not.toBe(pro.id);
+    expect(child.spaceId).toBeNull();
+  });
+
   it("caps the number of spaces", async () => {
     for (let i = 0; i < MAX_SPACES; i++) await server.harness.spaces.create({ name: `S${i}` });
     await expect(server.harness.spaces.create({ name: "One more" })).rejects.toThrow(/At most/);

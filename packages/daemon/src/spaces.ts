@@ -198,7 +198,10 @@ export class SpaceService {
 
   async update(ref: string, body: Record<string, unknown>): Promise<Space> {
     const space = this.require(ref);
-    const input = parseSpaceInput(body, await this.deps.accounts());
+    const accounts = await this.deps.accounts();
+    // Keeping an account whose profile has since disappeared must not block renaming or recolouring.
+    const allowed = space.account && !accounts.includes(space.account) ? [...accounts, space.account] : accounts;
+    const input = parseSpaceInput(body, allowed);
     if (input.name !== undefined) this.assertNameFree(input.name, space.id);
     if (input.name !== undefined) space.name = input.name;
     if (input.color !== undefined) space.color = input.color;

@@ -45,6 +45,7 @@ import {
   needsYou,
   saveSpaceFilter,
   type SpaceFilter,
+  groupRowsBySpace,
 } from "./spaceView";
 import { MemoryView } from "./components/MemoryView";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -82,8 +83,12 @@ export function App() {
     () => filterBySpace(workspaces, spaceFilter, spaces),
     [workspaces, spaceFilter, spaces]
   );
-  // Sidebar rendering and Alt+Up/Down must walk the same pre-order tree, not the daemon's flat order.
-  const treeRows = useMemo(() => flattenWorkspaceTree(visibleWorkspaces), [visibleWorkspaces]);
+  const groupedBySpace = spaceFilter === "all" && spaces.length > 0;
+  // Sidebar rendering and Alt+Up/Down must walk the same order: the pre-order tree, sectioned by space when grouped.
+  const treeRows = useMemo(() => {
+    const rows = flattenWorkspaceTree(visibleWorkspaces);
+    return groupedBySpace ? groupRowsBySpace(rows, spaces).flatMap((section) => section.rows) : rows;
+  }, [visibleWorkspaces, groupedBySpace, spaces]);
   const [crew, setCrew] = useState<CrewMember[]>([]);
   const [jobs, setJobs] = useState<CrewJob[]>([]);
   const [schedules, setSchedules] = useState<ScheduledPrompt[]>([]);
@@ -452,7 +457,7 @@ export function App() {
             <WorkspaceList
               rows={treeRows}
               spaces={spaces}
-              grouped={spaceFilter === "all" && spaces.length > 0}
+              grouped={groupedBySpace}
               selectedId={nav === "workspace" ? (activeWs?.id ?? null) : null}
               secondaryId={nav === "workspace" && splitMode ? (secondaryWs?.id ?? null) : null}
               onSelect={handleSelectWorkspace}

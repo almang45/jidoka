@@ -606,6 +606,9 @@ export class JidokaHarness {
       }
     }
 
+    // The awaits above leave room for the space to be deleted or the root moved; spaces only fix stored workspaces.
+    if (parent) ws.spaceId = parent.spaceId ?? null;
+    else if (ws.spaceId && this.spaces.find(ws.spaceId)?.id !== ws.spaceId) ws.spaceId = null;
     this.store.getState().workspaces.unshift(ws);
     if (ws.externalRef) this.hierarchy.markSessionStarted(ws.id);
     this.store.scheduleSave();

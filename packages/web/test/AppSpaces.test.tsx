@@ -115,6 +115,18 @@ describe("App spaces", () => {
     expect(screen.getByRole("region", { name: "No space" })).toBeTruthy();
   });
 
+  it("steps through workspaces with Alt+Up/Down in the grouped order shown", () => {
+    render(<App />);
+    FakeSocket.last?.emit(snapshot([ws("a", { spaceId: "sp-1" }), ws("b"), ws("c", { spaceId: "sp-1" })], [work, pro]));
+    expect(screen.getByTestId("pane").textContent).toBe("a");
+    fireEvent.keyDown(window, { altKey: true, key: "ArrowDown" });
+    expect(screen.getByTestId("pane").textContent).toBe("c");
+    fireEvent.keyDown(window, { altKey: true, key: "ArrowDown" });
+    expect(screen.getByTestId("pane").textContent).toBe("b");
+    fireEvent.keyDown(window, { altKey: true, key: "ArrowDown" });
+    expect(screen.getByTestId("pane").textContent).toBe("a");
+  });
+
   it("jumps to urgent work in another space with Alt+U", () => {
     window.localStorage.setItem("jidoka.spaceFilter", "sp-1");
     render(<App />);
