@@ -230,9 +230,12 @@ jobs:
               slices+=("${slice}")
             done
             if [ "${TARGET}" = "universal-apple-darwin" ]; then
-              # Tauri resolves externalBin by target triple, so a universal build needs fat sidecars.
+              # Tauri compiles each arch on its own before bundling, so it needs a thin sidecar per
+              # arch triple as well as the fat universal one.
               lipo -create "${slices[@]}" -output "${out}"
               lipo "${out}" -verify_arch arm64 x86_64
+              cp "${work_dir}/${name}-bun-darwin-arm64" "src-tauri/binaries/${name}-aarch64-apple-darwin"
+              cp "${work_dir}/${name}-bun-darwin-x64" "src-tauri/binaries/${name}-x86_64-apple-darwin"
             else
               mv "${slices[0]}" "${out}"
             fi
@@ -279,12 +282,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # linuxdeploy is itself an AppImage; extract instead of mounting so runners without FUSE work.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         with:
           tauriScript: pnpm dlx @tauri-apps/cli@${{ env.TAURI_CLI_VERSION }}
           releaseId: ${{ needs.create-release.outputs.release-id }}
           # latest.json is assembled once after all builds; per-job read-modify-write merges race.
           uploadUpdaterJson: false
-          args: --target ${{ matrix.target }} --config ${{ env.TAURI_RELEASE_OVERRIDE }}
+          args: --verbose --target ${{ matrix.target }} --config ${{ env.TAURI_RELEASE_OVERRIDE }}
 
   # Built in one place from the uploaded .sig assets so concurrent build jobs cannot clobber each
   # other's platforms (tauri-action's own latest.json merge is read-modify-write).
