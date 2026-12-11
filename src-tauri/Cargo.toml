@@ -1,6 +1,6 @@
 [package]
 name = "nakhoda-desktop"
-version = "0.2.0"
+version = "0.3.0"
 description = "Nakhoda — Unified AI Agent Harness"
 authors = ["Alfonsus Manggala N Subiakto"]
 edition = "2021"
