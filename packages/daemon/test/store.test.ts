@@ -112,6 +112,7 @@ describe("DataStore", () => {
     await store.init();
     expect(store.getState()).toEqual({
       workspaces: [],
+      spaces: [],
       crew: [],
       jobs: [{ id: "job-1" }],
       schedules: [],

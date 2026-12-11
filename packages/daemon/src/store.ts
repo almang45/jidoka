@@ -9,16 +9,19 @@ import { migrateLegacyState, migrationChanged } from "./stateMigration.js";
 import { normalizeHierarchy } from "./hierarchy.js";
 import { writeFileAtomic } from "./safeFs.js";
 import { defaultSettings, normalizeSettings } from "./settings.js";
+import { normalizeSpaces, normalizeWorkspaceSpaces } from "./spaces.js";
 import type {
   CrewJob,
   CrewMember,
   JidokaSettings,
   ScheduledPrompt,
+  Space,
   Workspace,
 } from "@jidoka/shared";
 
 export interface PersistedState {
   workspaces: Workspace[];
+  spaces: Space[];
   crew: CrewMember[];
   jobs: CrewJob[];
   schedules: ScheduledPrompt[];
@@ -32,6 +35,7 @@ export class DataStore {
   readonly memoryDir: string;
   private state: PersistedState = {
     workspaces: [],
+    spaces: [],
     crew: [],
     jobs: [],
     schedules: [],
@@ -62,7 +66,9 @@ export class DataStore {
       // Persist right away so the migration (and its warning) runs once, not on every start.
       const legacyChanged = migrationChanged(migrateLegacyState(this.state));
       const tree = normalizeHierarchy(this.state.workspaces);
-      if (legacyChanged || tree.defaulted > 0 || tree.detached.length > 0) await this.flush();
+      // After the tree repair, so children follow the root they are attached to now.
+      const spacesFixed = normalizeWorkspaceSpaces(this.state.workspaces, this.state.spaces);
+      if (legacyChanged || tree.defaulted > 0 || tree.detached.length > 0 || spacesFixed > 0) await this.flush();
     } else {
       // Seed default crew member if brand new
       const defaultCrewId = "crew-concierge";
@@ -154,6 +160,7 @@ export class DataStore {
     const state = parsed as Partial<PersistedState>;
     return {
       workspaces: state.workspaces ?? [],
+      spaces: normalizeSpaces(state.spaces),
       crew: state.crew ?? [],
       jobs: state.jobs ?? [],
       schedules: state.schedules ?? [],

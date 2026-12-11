@@ -19,6 +19,7 @@ import type {
   SkillEntry,
   SkillManagerState,
   SkillUpdateStatus,
+  Space,
   StatusExplanation,
   TranscriptSearchHit,
   Workspace,
@@ -34,6 +35,13 @@ export interface SchedulePatch {
   engine?: AgentEngine;
   deliver?: string[];
   notifyOn?: ScheduleNotifyOn;
+}
+
+/** Editable space fields; account null falls back to the global default account. */
+export interface SpaceFields {
+  name: string;
+  color: string;
+  account: string | null;
 }
 
 export function getApiBase(): string {
@@ -91,6 +99,8 @@ export const api = {
     crewId?: string;
     worktree?: boolean;
     templateSlug?: string;
+    /** Space id; omitted for "No space". */
+    space?: string;
   }) =>
     req<Workspace>("/api/workspaces", {
       method: "POST",
@@ -270,6 +280,22 @@ export const api = {
 
   removeSkill: (name: string) =>
     req<SkillActionResult>("/api/skills/remove", { method: "POST", body: JSON.stringify({ name }) }),
+
+  createSpace: (payload: SpaceFields) =>
+    req<Space>("/api/spaces", { method: "POST", body: JSON.stringify(payload) }),
+
+  updateSpace: (id: string, patch: Partial<SpaceFields>) =>
+    req<Space>(`/api/spaces/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+
+  deleteSpace: (id: string) =>
+    req<{ ok: true; moved: number }>(`/api/spaces/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  /** Moves a root workspace and its children; null means "No space". */
+  moveWorkspaceToSpace: (workspaceId: string, spaceId: string | null) =>
+    req<Workspace[]>(`/api/workspaces/${encodeURIComponent(workspaceId)}/space`, {
+      method: "POST",
+      body: JSON.stringify({ space: spaceId }),
+    }),
 
   getSettings: () => req<JidokaSettings>("/api/settings"),
 

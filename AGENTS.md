@@ -44,6 +44,8 @@ jidoka/
 │   │       ├── agentContext.ts  # Context assembly + tmux context files
 │   │       ├── transcripts.ts   # Transcript snapshots (ANSI strip, caps) and ranked search
 │   │       ├── knowledgeRoutes.ts # REST + socket handlers for templates, memory, search
+│   │       ├── spaces.ts        # Spaces: validation, load normalization (children follow their root), SpaceService CRUD/move
+│   │       ├── spaceRoutes.ts   # REST + socket handlers for spaces
 │   │       └── store.ts         # Persistent JSON state & memory files (data dir, see README)
 │   ├── cli/                     # @jidoka/cli — `jidoka` CLI client talking over the Unix control socket
 │   └── web/                     # @jidoka/web — React 19 + Vite + Tailwind v4 + xterm.js PWA
@@ -94,6 +96,8 @@ jidoka schedule list
 jidoka schedule pause|resume|run <id|name>
 jidoka login-url   # Web UI login URL (contains the API token)
 jidoka new --template reviewer --backend tmux
+jidoka new --space Work "Triage the inbox"  # a child joins its parent's space; a different --space is an error
+jidoka space [list] | add <name> [--color #hex] [--account NAME] | edit <space> [...] | rm <space> | move <ws> <space|none>
 jidoka template list | show <slug>
 jidoka memory show [MEMORY|USER] | edit-path [MEMORY|USER] | append <MEMORY|USER> "<fact>"
 jidoka search "<query>" [-n N]
@@ -110,7 +114,7 @@ Every agent Jidoka launches receives a context built by `packages/daemon/src/age
 - **Keep the repository company-agnostic**: never commit real internal company names, personal usernames, private repo URLs, ticket keys, tokens, or credentials in code, tests, or docs. Use generic placeholders (`acme`, `example.com`, `PROJ-123`).
 - **Local configuration** lives outside the repo in `~/.config/jidoka/config.json` or environment variables:
   - `JIDOKA_DATA`: state/socket directory (default `~/.local/share/jidoka`; on Linux `$XDG_DATA_HOME/jidoka` with the socket in `$XDG_RUNTIME_DIR/jidoka/` when set). Path rules live in `packages/shared/src/paths.ts`, shared by daemon and CLI.
-  - `JIDOKA_ACCOUNTS`: comma-separated Claude profile names (default: auto-discovers `~/.claude-*`). The default account for plain `claude` is a setting, not an env var: `settings.defaultClaudeAccount` in `state.json` (`packages/daemon/src/settings.ts`), resolved once in `createWorkspace` so the workspace records the account it runs on
+  - `JIDOKA_ACCOUNTS`: comma-separated Claude profile names (default: auto-discovers `~/.claude-*`). The default account for plain `claude` is a setting, not an env var: `settings.defaultClaudeAccount` in `state.json` (`packages/daemon/src/settings.ts`), resolved once in `createWorkspace` so the workspace records the account it runs on; a space's `account` replaces it for workspaces created in that space (`settingsForSpace` in `spaces.ts`)
   - `JIDOKA_WORKTREE_ROOTS`: colon-separated directories to scan for `.claude/worktrees`
   - `JIDOKA_BOT_PREFIXES`: comma-separated launchd label (macOS) or systemd user unit (Linux) prefixes
   - `JIDOKA_MAX_CHECKPOINTS`: checkpoint refs kept per workspace (default 20)

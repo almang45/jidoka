@@ -57,6 +57,8 @@ export interface Workspace {
   worktree?: WorkspaceWorktree;
   /** Role template the workspace was launched from (see RoleTemplate). */
   templateSlug?: string;
+  /** Space the workspace is grouped under; null (or absent) for "No space". Children share their root's space. */
+  spaceId?: string | null;
   createdAt: number;
   updatedAt: number;
   usage: TokenUsage;
@@ -66,6 +68,29 @@ export interface Workspace {
   /** Tool permission requests waiting on a decision from the web UI; never persisted across restarts. */
   pendingApprovals?: PendingApproval[];
 }
+
+/** A named group of workspaces (e.g. work vs personal), optionally pinning plain `claude` to an account. */
+export interface Space {
+  id: string;
+  name: string;
+  /** One of SPACE_COLORS. */
+  color: string;
+  /** Claude profile plain `claude` resolves to for workspaces created here; null uses the global default. */
+  account: string | null;
+  createdAt: number;
+}
+
+/** Palette offered for spaces; the daemon rejects any other color. */
+export const SPACE_COLORS: readonly string[] = [
+  "#6366f1",
+  "#10b981",
+  "#f59e0b",
+  "#ef4444",
+  "#06b6d4",
+  "#ec4899",
+  "#84cc16",
+  "#a855f7",
+];
 
 export interface CrewPersonality {
   verbosity: number; // 1-5
@@ -354,7 +379,16 @@ export interface NotificationToast {
 }
 
 export type ServerEvent =
-  | { type: "snapshot"; workspaces: Workspace[]; crew: CrewMember[]; jobs: CrewJob[]; schedules: ScheduledPrompt[]; ops: OpsSnapshot }
+  | {
+      type: "snapshot";
+      workspaces: Workspace[];
+      spaces: Space[];
+      crew: CrewMember[];
+      jobs: CrewJob[];
+      schedules: ScheduledPrompt[];
+      ops: OpsSnapshot;
+    }
+  | { type: "spaces_updated"; spaces: Space[] }
   | { type: "workspace_updated"; workspace: Workspace }
   | { type: "workspace_removed"; id: string }
   | { type: "crew_updated"; crew: CrewMember[] }
