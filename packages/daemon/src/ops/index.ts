@@ -19,6 +19,7 @@ import { ValidationError, detectTools } from "../runtime/engines.js";
 import { botSourceForPlatform, type BotSource } from "./bots.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 import { nakhodaWorktreeRepos } from "../git/workspaceGit.js";
+import { LEGACY_APP_NAME } from "@nakhoda/shared/paths";
 
 const execFileAsync = promisify(execFile);
 
@@ -99,9 +100,10 @@ export class OpsManager {
   private lastExtraRepoKey = "";
 
   private async loadConfig(): Promise<NakhodaLocalConfig> {
-    const cfg = await readJsonSafe(
-      path.join(this.home, ".config", "nakhoda", "config.json")
-    );
+    const cfg =
+      (await readJsonSafe(path.join(this.home, ".config", "nakhoda", "config.json"))) ??
+      // 0.2 kept it under its old name; read it until the user moves it.
+      (await readJsonSafe(path.join(this.home, ".config", LEGACY_APP_NAME, "config.json")));
     return (cfg ?? {}) as NakhodaLocalConfig;
   }
 
@@ -320,7 +322,9 @@ export class OpsManager {
 
       const existing = await fs.readdir(this.andonDir).catch(() => []);
       for (const f of existing) {
-        if (f.startsWith("nakhoda-") && f.endsWith(".json") && !keepFiles.has(f)) {
+        // 0.2 wrote `jidoka-*` files; they would light the lamp forever if left behind.
+        const ours = f.startsWith("nakhoda-") || f.startsWith(`${LEGACY_APP_NAME}-`);
+        if (ours && f.endsWith(".json") && !keepFiles.has(f)) {
           await fs.unlink(path.join(this.andonDir, f)).catch(() => {});
         }
       }
@@ -502,6 +506,9 @@ export class OpsManager {
           "-o",
           "-path",
           "*/.nakhoda/worktrees",
+          "-o",
+          "-path",
+          `*/.${LEGACY_APP_NAME}/worktrees`,
           ")",
           "-print",
           "-prune",

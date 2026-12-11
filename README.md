@@ -5,15 +5,15 @@
 <h1 align="center">Nakhoda</h1>
 
 <p align="center">
-  <strong>Unified AI Agent Factory Harness</strong> — automation with a human touch.<br/>
+  <strong>Unified AI Agent Harness</strong> — you captain, your agents crew.<br/>
   Running <strong>Claude CLI</strong> and <strong>Antigravity CLI</strong> on <strong>Tmux</strong> with a <strong>Cmux</strong>-style UI, in one daemon, Web/PWA UI, and inter-agent CLI.
 </p>
 
 ---
 
-Inspired by [`havban/awak`](https://github.com/havban/awak) and the Japanese lean manufacturing principle of *Nakhoda* (stopping the line and lighting the andon when human judgment is needed).
+Inspired by [`havban/awak`](https://github.com/havban/awak). *Nakhoda* is Malay/Indonesian for a ship's captain, and *awak* its crew: your agents do the work, and Nakhoda calls you to the deck when a human decision is needed. (Called *Jidoka* up to 0.2; see [Upgrading from Jidoka](#upgrading-from-jidoka-02).)
 
-Nakhoda is **tmux-only**: tmux is its single terminal runtime and it does not shell out to the Herdr (`hc`) or Hermes Agent binaries. Features inspired by those tools (terminal discovery, persistent agent memory, scheduled prompts, skills) are implemented natively on top of tmux, with more landing in follow-up releases. When upgrading, saved herdr workspaces are removed on first start and their leftover viewer sessions on the `nakhoda` tmux socket are killed; both are logged as warnings.
+Nakhoda is **tmux-only**: tmux is its single terminal runtime and it does not shell out to the Herdr (`hc`) or Hermes Agent binaries. Features inspired by those tools (terminal discovery, persistent agent memory, scheduled prompts, skills) are implemented natively on top of tmux, with more landing in follow-up releases. When upgrading, saved herdr workspaces are removed on first start and their leftover viewer sessions on the `jidoka` tmux socket are killed; both are logged as warnings.
 
 ## Features
 
@@ -29,7 +29,7 @@ Nakhoda is **tmux-only**: tmux is its single terminal runtime and it does not sh
 - **Role Templates, Shared Memory & Transcript Search**: Reusable roles in `<data dir>/templates/<slug>.md` (frontmatter: `name`, `description`, `engine`, `skills`, `personality`; body = role instructions; `reviewer`, `implementer` and `researcher` are seeded into an empty dir). `MEMORY.md` (shared facts) and `USER.md` (user profile), 8 KB each, are injected into every agent Nakhoda launches together with the role and crew memory. Chat history and tmux scrollback are snapshotted into `<data dir>/transcripts/` and searchable from the **Memory & Search** view or `nakhoda search`. See [Role templates, memory & transcripts](#role-templates-memory--transcripts).
 - **Import from Herdr**: Reattach live Herdr terminals (`hc ls`) as tmux workspaces running `hc attach <address>`, from the welcome screen or the Launch dialog (`GET /api/herdr/terminals`, `POST /api/herdr/import {address}`). Detaching (ctrl+\\) or deleting the workspace leaves the Herdr terminal running. Herdr workspace records from 0.1.x are dropped when 0.2+ first starts; import the terminals again from here.
 - **Scheduled Prompts & Skills**: 5-field cron scheduled prompts (pause/resume, run now, last run status) with result delivery to Telegram, Slack, ntfy or a generic webhook, plus unified discovery of installed skills (`~/.config/skillshare/skills`, `~/.agents/skills`, `~/.gemini/config/skills`, `<data dir>/skills`). With the [skillshare](https://github.com/runkids/skillshare) CLI on PATH the Skills panel can add (`owner/repo`, git URL or local path), check, update, remove and sync skillshare skills; every change runs `skillshare sync` so all targets see it. Skills in `<data dir>/skills` can be removed; `~/.agents` and `~/.gemini` skills belong to other tools and stay read-only.
-- **Built-In Factory Floor Ops**:
+- **Built-In Ops**:
   - **Andon Bridge**: Atomically mirrors live agent status to `~/.cache/claude-andon/sessions/nakhoda-*.json` and drives the top-bar lamp.
   - **Account Guard**: Tracks 5h / 7d usage limits across auto-discovered `~/.claude-*` profiles via `session-migrate` state files. Its panel also sets the **default account**: each workspace created on plain `claude` is pinned to `claude:<default>` at creation. Crew members and schedules keep `claude` stored and use whichever default is current when each job or run creates its workspace (persisted in `state.json` as `settings.defaultClaudeAccount`; `GET`/`PATCH /api/settings`). With no default, plain `claude` inherits the daemon's `CLAUDE_CONFIG_DIR`, which for an app launched from the Dock means `~/.claude`.
   - **Infra Chip**: Live `kubectl` context/namespace + `gcloud` project indicator that flashes **red** on prod (`prod`/`prd`/`production`, excluding `nonprod`/`preprod`), with one-click switcher.
@@ -385,6 +385,20 @@ The daemon can spawn shells and agents, so the HTTP/WebSocket surface is locked 
 - The CLI uses the `0600` Unix control socket, which is its trust boundary; it needs no token.
 
 See [AGENTS.md](AGENTS.md) for architecture details and agent development conventions.
+
+## Upgrading from Jidoka (0.2)
+
+The project was renamed from Jidoka to Nakhoda in 0.3 (jidoka.sh is an unrelated agent tool with its own `jidoka` CLI). The first start of 0.3 adopts a 0.2 install; every step is logged as a `warn` event:
+
+- **Environment**: every `JIDOKA_*` variable is read as its `NAKHODA_*` name (the `NAKHODA_*` one wins when both are set) and removed from the environment, so agents never see it. Rename them at your convenience.
+- **Data dir**: `~/.local/share/jidoka` (or `$XDG_DATA_HOME/jidoka`) is moved to `…/nakhoda` and replaced by a symlink to it; absolute paths stored in `state.json` are rewritten. If both dirs exist nothing is moved or merged. A pinned `--data` / `NAKHODA_DATA` dir keeps its path. Its control socket is now `nakhoda.sock`.
+- **Config**: `~/.config/nakhoda/config.json` is read, else `~/.config/jidoka/config.json`.
+- **tmux**: while the `jidoka` tmux server still has sessions, the daemon keeps using it so running agents stay attached, and keeps `<data dir>/bin/jidoka` linked for their Claude hooks. Once they have all ended, the next start moves to the `nakhoda` socket and removes that link. A pinned `NAKHODA_TMUX_SOCKET` always wins.
+- **Checkpoints**: a workspace's `refs/jidoka/checkpoints/…` refs move to `refs/nakhoda/checkpoints/…` in one ref transaction the first time its checkpoints are used.
+- **Worktrees**: existing `<repo>/.jidoka/worktrees/<slug>` worktrees on `jidoka/<slug>` branches keep working and are still cleaned up and listed; new ones use `.nakhoda/` and `nakhoda/<slug>`.
+- **Webhooks**: signed deliveries carry both `X-Nakhoda-Signature` and the old `X-Jidoka-Signature` for now.
+- **Andon bridge**: leftover `jidoka-*.json` lamp files are removed.
+- **Desktop app**: the bundle id is now `dev.almang45.nakhoda`, so it installs as a new app; delete `Jidoka.app` (or the `jidoka` package) by hand.
 
 ## License
 

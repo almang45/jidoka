@@ -166,6 +166,7 @@ describe("buildRequest", () => {
     const req = buildRequest(ch, msg);
     const expected = crypto.createHmac("sha256", "s3cret").update(req.body).digest("hex");
     expect(req.headers["X-Nakhoda-Signature"]).toBe(`sha256=${expected}`);
+    expect(req.headers["X-Jidoka-Signature"]).toBe(`sha256=${expected}`);
     const unsigned = buildRequest(parseChannel({ id: "wh", type: "webhook", url: "https://hooks.example.com/x" }, "env"), msg);
     expect(unsigned.headers["X-Nakhoda-Signature"]).toBeUndefined();
   });

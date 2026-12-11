@@ -92,7 +92,7 @@ export const SPACE_COLORS: readonly string[] = [
   "#a855f7",
 ];
 
-export interface CrewPersonality {
+export interface AgentPersonality {
   verbosity: number; // 1-5
   formality: number; // 1-5
   warmth: number; // 1-5
@@ -107,7 +107,7 @@ export interface CrewMember {
   avatarColor: string;
   engine: AgentEngine;
   defaultCwd: string;
-  personality: CrewPersonality;
+  personality: AgentPersonality;
   memoryPath: string;
   /** Role template the member was hired from; its body is injected into every turn. */
   templateSlug?: string;
@@ -216,7 +216,7 @@ export interface RoleTemplate {
   description: string;
   engine: AgentEngine;
   skills: string[];
-  personality?: Partial<CrewPersonality>;
+  personality?: Partial<AgentPersonality>;
   /** Role instructions (markdown body after the frontmatter). */
   body: string;
   updatedAt: number;

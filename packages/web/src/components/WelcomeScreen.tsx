@@ -64,7 +64,7 @@ export function WelcomeScreen({ accounts, defaultAccount = null, onCreate, onImp
       </div>
       <h2 className="text-base font-semibold text-slate-100">Welcome to Nakhoda</h2>
       <p className="mt-1 max-w-md text-xs text-slate-400 leading-relaxed">
-        Unified AI Agent Factory Harness running Claude CLI and Antigravity CLI on tmux, with split panes, Crew
+        Unified AI Agent Harness running Claude CLI and Antigravity CLI on tmux, with split panes, Crew
         Kanban, scheduled prompts, and Andon ops telemetry.
       </p>
       {accounts.length > 0 && (

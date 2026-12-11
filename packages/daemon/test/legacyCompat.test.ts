@@ -1,0 +1,221 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  adoptLegacyEnv,
+  resolveCliSocketPath,
+  resolveLegacyDataDir,
+  resolveNakhodaPaths,
+} from "@nakhoda/shared/paths";
+import { adoptLegacyDataDir, rewriteLegacyPaths } from "../src/legacyDataDir.js";
+import { CLI_PATH_ENV, prepareCliBinDir } from "../src/cliBin.js";
+import { createCheckpoint, listCheckpoints, restoreCheckpoint } from "../src/git/checkpoints.js";
+import { DataStore } from "../src/store.js";
+import { TmuxBackend } from "../src/runtime/tmux.js";
+import { git, initRepo } from "./gitFixtures.js";
+
+async function exists(p: string): Promise<boolean> {
+  return fs.lstat(p).then(
+    () => true,
+    () => false
+  );
+}
+
+describe("jidoka → nakhoda upgrade compatibility", () => {
+  let tmp: string;
+
+  beforeEach(async () => {
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-legacy-")));
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    await fs.rm(tmp, { recursive: true, force: true });
+  });
+
+  describe("adoptLegacyEnv", () => {
+    it("moves JIDOKA_* to NAKHODA_* and removes the old names", () => {
+      const env: NodeJS.ProcessEnv = { JIDOKA_PORT: "4000", JIDOKA_TOKEN: "old", NAKHODA_TOKEN: "new", PATH: "/bin" };
+      const result = adoptLegacyEnv(env);
+      expect(env).toEqual({ NAKHODA_PORT: "4000", NAKHODA_TOKEN: "new", PATH: "/bin" });
+      expect(result).toEqual({ adopted: ["JIDOKA_PORT"], shadowed: ["JIDOKA_TOKEN"] });
+    });
+
+    it("is a no-op without legacy vars", () => {
+      const env: NodeJS.ProcessEnv = { NAKHODA_PORT: "1" };
+      expect(adoptLegacyEnv(env)).toEqual({ adopted: [], shadowed: [] });
+      expect(env).toEqual({ NAKHODA_PORT: "1" });
+    });
+  });
+
+  describe("path resolution", () => {
+    it("derives the legacy dir from the same XDG rules, and none for a pinned dir", () => {
+      const env = { XDG_DATA_HOME: "/xdg" };
+      expect(resolveLegacyDataDir(undefined, env, "linux")).toBe("/xdg/jidoka");
+      expect(resolveNakhodaPaths(undefined, env, "linux").dataDir).toBe("/xdg/nakhoda");
+      expect(resolveLegacyDataDir(undefined, { NAKHODA_DATA: "/pinned" }, "linux")).toBeNull();
+      expect(resolveLegacyDataDir("/explicit", {}, "darwin")).toBeNull();
+      expect(resolveLegacyDataDir(undefined, {}, "darwin")).toBe(path.join(os.homedir(), ".local", "share", "jidoka"));
+    });
+
+    it("lets the CLI fall back from an inherited socket that no longer exists", async () => {
+      const live = path.join(tmp, "live.sock");
+      await fs.writeFile(live, "");
+      expect(resolveCliSocketPath({ NAKHODA_SOCKET: live })).toBe(live);
+      expect(resolveCliSocketPath({ NAKHODA_SOCKET: path.join(tmp, "jidoka.sock"), NAKHODA_DATA: tmp })).toBe(
+        path.join(tmp, "nakhoda.sock")
+      );
+    });
+  });
+
+  describe("adoptLegacyDataDir", () => {
+    it("moves the old dir and leaves a relative symlink for running 0.2 sessions", async () => {
+      const legacy = path.join(tmp, "jidoka");
+      const next = path.join(tmp, "nakhoda");
+      await fs.mkdir(path.join(legacy, "memory"), { recursive: true });
+      await fs.writeFile(path.join(legacy, "memory", "lead.md"), "notes");
+
+      await expect(adoptLegacyDataDir(legacy, next)).resolves.toBe(legacy);
+      await expect(fs.readFile(path.join(next, "memory", "lead.md"), "utf8")).resolves.toBe("notes");
+      await expect(fs.readlink(legacy)).resolves.toBe("nakhoda");
+      await expect(fs.readFile(path.join(legacy, "memory", "lead.md"), "utf8")).resolves.toBe("notes");
+
+      // Second start: the old path is now our symlink, so nothing happens.
+      await expect(adoptLegacyDataDir(legacy, next)).resolves.toBeNull();
+    });
+
+    it("never merges when both dirs exist", async () => {
+      const legacy = path.join(tmp, "jidoka");
+      const next = path.join(tmp, "nakhoda");
+      await fs.mkdir(legacy);
+      await fs.mkdir(next);
+      await expect(adoptLegacyDataDir(legacy, next)).resolves.toBeNull();
+      expect((await fs.lstat(legacy)).isDirectory()).toBe(true);
+    });
+
+    it("does nothing without a legacy dir", async () => {
+      await expect(adoptLegacyDataDir(null, path.join(tmp, "nakhoda"))).resolves.toBeNull();
+      await expect(adoptLegacyDataDir(path.join(tmp, "missing"), path.join(tmp, "nakhoda"))).resolves.toBeNull();
+      expect(await exists(path.join(tmp, "nakhoda"))).toBe(false);
+    });
+  });
+
+  describe("rewriteLegacyPaths", () => {
+    it("rewrites only paths inside the old dir", () => {
+      const state = {
+        crew: [{ memoryPath: "/d/jidoka/memory/a.md" }, { memoryPath: "/d/jidoka-other/x" }],
+        cwd: "/d/jidoka",
+        n: 3,
+      };
+      const { value, rewritten } = rewriteLegacyPaths(state, "/d/jidoka", "/d/nakhoda");
+      expect(rewritten).toBe(2);
+      expect(value).toEqual({
+        crew: [{ memoryPath: "/d/nakhoda/memory/a.md" }, { memoryPath: "/d/jidoka-other/x" }],
+        cwd: "/d/nakhoda",
+        n: 3,
+      });
+    });
+  });
+
+  describe("DataStore", () => {
+    it("adopts a 0.2 data dir on init and repoints stored paths", async () => {
+      vi.stubEnv("NAKHODA_DATA", undefined);
+      vi.stubEnv("NAKHODA_TOKEN", undefined);
+      // os.homedir() follows HOME, and with no XDG vars Linux and macOS both use ~/.local/share.
+      vi.stubEnv("HOME", tmp);
+      vi.stubEnv("XDG_DATA_HOME", undefined);
+      vi.stubEnv("XDG_RUNTIME_DIR", undefined);
+      const share = path.join(tmp, ".local", "share");
+      const legacy = path.join(share, "jidoka");
+      await fs.mkdir(path.join(legacy, "memory"), { recursive: true });
+      const memoryPath = path.join(legacy, "memory", "jidoka-lead.md");
+      await fs.writeFile(memoryPath, "# lead");
+      const crew = [{ id: "crew-1", name: "Rina", role: "lead", avatarColor: "#000", engine: "claude", defaultCwd: tmp,
+        personality: { verbosity: 3, formality: 3, warmth: 3, directness: 3, humor: 3 }, memoryPath, createdAt: 1,
+        usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } }];
+      await fs.writeFile(path.join(legacy, "state.json"), JSON.stringify({ workspaces: [], crew, jobs: [], schedules: [] }));
+
+      const store = new DataStore();
+      await store.init();
+
+      const next = path.join(share, "nakhoda");
+      expect(store.dataDir).toBe(next);
+      expect(store.getState().crew[0].memoryPath).toBe(path.join(next, "memory", "jidoka-lead.md"));
+      const saved = JSON.parse(await fs.readFile(path.join(next, "state.json"), "utf8")) as { crew: Array<{ memoryPath: string }> };
+      expect(saved.crew[0].memoryPath).toBe(path.join(next, "memory", "jidoka-lead.md"));
+      await expect(fs.readlink(legacy)).resolves.toBe("nakhoda");
+    });
+  });
+
+  describe("prepareCliBinDir", () => {
+    let cli: string;
+
+    beforeEach(async () => {
+      cli = path.join(tmp, "nakhoda-cli");
+      await fs.writeFile(cli, "#!/bin/sh\n", { mode: 0o755 });
+      vi.stubEnv(CLI_PATH_ENV, cli);
+    });
+
+    it("links bin/jidoka only while 0.2 sessions are alive, then removes it", async () => {
+      const data = path.join(tmp, "data");
+      await prepareCliBinDir(data, { legacyLink: true });
+      await expect(fs.readlink(path.join(data, "bin", "jidoka"))).resolves.toBe(cli);
+      await expect(fs.readlink(path.join(data, "bin", "nakhoda"))).resolves.toBe(cli);
+
+      await prepareCliBinDir(data);
+      expect(await exists(path.join(data, "bin", "jidoka"))).toBe(false);
+      await expect(fs.readlink(path.join(data, "bin", "nakhoda"))).resolves.toBe(cli);
+    });
+  });
+
+  describe("TmuxBackend.adoptLegacySocket", () => {
+    it("keeps a pinned socket", async () => {
+      vi.stubEnv("NAKHODA_TMUX_SOCKET", "pinned");
+      const tmux = new TmuxBackend();
+      await expect(tmux.adoptLegacySocket()).resolves.toBe(false);
+      expect(tmux.getSocketName()).toBe("pinned");
+    });
+  });
+
+  describe("checkpoints", { timeout: 30_000 }, () => {
+    let repo: string;
+
+    beforeEach(async () => {
+      vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+      vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+      repo = path.join(tmp, "repo");
+      await fs.mkdir(repo);
+      initRepo(repo, { branch: "main" });
+      await fs.writeFile(path.join(repo, "a.txt"), "v1\n");
+      git(repo, "add", "-A");
+      git(repo, "commit", "-q", "-m", "init");
+    });
+
+    it("moves 0.2 refs under refs/nakhoda and keeps them restorable", async () => {
+      // Make a checkpoint the 0.3 way, then move it to where 0.2 stored it.
+      const cp = await createCheckpoint(repo, "ws-1", "from 0.2");
+      git(repo, "update-ref", "refs/jidoka/checkpoints/ws-1/1", cp.commit);
+      git(repo, "update-ref", "-d", cp.ref);
+
+      const list = await listCheckpoints(repo, "ws-1");
+      expect(list.map((c) => [c.id, c.ref, c.label])).toEqual([[1, "refs/nakhoda/checkpoints/ws-1/1", "from 0.2"]]);
+      expect(git(repo, "for-each-ref", "refs/jidoka/")).toBe("");
+
+      await fs.writeFile(path.join(repo, "a.txt"), "v2\n");
+      await restoreCheckpoint(repo, "ws-1", 1);
+      await expect(fs.readFile(path.join(repo, "a.txt"), "utf8")).resolves.toBe("v1\n");
+    });
+
+    it("keeps the old refs when the new ones already exist", async () => {
+      const cp = await createCheckpoint(repo, "ws-2", "new");
+      git(repo, "update-ref", "refs/jidoka/checkpoints/ws-2/1", cp.commit);
+
+      const list = await listCheckpoints(repo, "ws-2");
+      expect(list).toHaveLength(1);
+      expect(git(repo, "for-each-ref", "--format=%(refname)", "refs/jidoka/").trim()).toBe("refs/jidoka/checkpoints/ws-2/1");
+    });
+  });
+});

@@ -4,7 +4,7 @@ This file documents the architecture, build commands, conventions, and inter-age
 
 ## Overview
 
-**Nakhoda** (*automation with a human touch*) is a unified AI agent factory harness inspired by [`havban/awak`](https://github.com/havban/awak), combining:
+**Nakhoda** (Malay/Indonesian for *ship's captain*; called Jidoka up to 0.2) is a unified AI agent harness inspired by [`havban/awak`](https://github.com/havban/awak), combining:
 
 - **Claude CLI** (`claude` and multi-profile `claude:<profile>` via `CLAUDE_CONFIG_DIR`)
 - **Antigravity CLI** (`agy`)
@@ -15,7 +15,7 @@ This file documents the architecture, build commands, conventions, and inter-age
 
 Supported platforms: **macOS and Linux only** (Windows is permanently out of scope). Requires **tmux >= 3.2**.
 
-Nakhoda is **tmux-only**. It never shells out to the Hermes Agent binary, and runs Herdr's `hc` only for the explicit **Import from Herdr** action (`packages/daemon/src/herdr.ts`: `hc ls --json` to list live terminals, then a normal tmux workspace whose command is `<abs hc> attach <address>`, with the address validated against `^[A-Za-z0-9_-]{1,32}$`; the Herdr terminal itself is never modified). The `skillshare` CLI runs only from the Skills panel's explicit actions (`ops/skillManager.ts`: always `-g --json`, stdin closed, one process at a time, sources rejected when they start with `-`, names restricted to folder names because skillshare expands globs); features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces are removed and logged once as a `warn` event listing ids/names, and on every start any leftover `jdh-*` herdr viewer session on the `nakhoda` tmux socket is killed best-effort (logged, never fatal).
+Nakhoda is **tmux-only**. It never shells out to the Hermes Agent binary, and runs Herdr's `hc` only for the explicit **Import from Herdr** action (`packages/daemon/src/herdr.ts`: `hc ls --json` to list live terminals, then a normal tmux workspace whose command is `<abs hc> attach <address>`, with the address validated against `^[A-Za-z0-9_-]{1,32}$`; the Herdr terminal itself is never modified). The `skillshare` CLI runs only from the Skills panel's explicit actions (`ops/skillManager.ts`: always `-g --json`, stdin closed, one process at a time, sources rejected when they start with `-`, names restricted to folder names because skillshare expands globs); features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces are removed and logged once as a `warn` event listing ids/names, and on every start any leftover `jdh-*` herdr viewer session on the tmux socket (0.2 used the `jidoka` one) is killed best-effort (logged, never fatal). The 0.2 → 0.3 rename (Jidoka → Nakhoda) is adopted on first start; see README "Upgrading from Jidoka": never drop these compat paths (`JIDOKA_*` env, legacy data dir, `jidoka` tmux socket while it has sessions, `refs/jidoka/checkpoints`, `.jidoka/worktrees`, `X-Jidoka-Signature`) without a release note, and never put a `jidoka` binary on agents' PATH except the legacy-session link (it would shadow the unrelated jidoka.sh CLI).
 
 ## Repository Structure
 
@@ -39,6 +39,8 @@ nakhoda/
 │   │       ├── delivery/        # channels.ts (env + 0600 channels.json), format.ts, transport.ts (retry/backoff), index.ts
 │   │       ├── server.ts        # REST API, static web app, /ws/events, /ws/terminal/:id, Unix socket
 │   │       ├── stateMigration.ts # One-shot removal of legacy herdr state + viewer sessions
+│   │       ├── legacyEnv.ts     # Imported first: adopts JIDOKA_* env vars as NAKHODA_* (0.2 → 0.3 rename)
+│   │       ├── legacyDataDir.ts # Moves the 0.2 data dir to its nakhoda path (symlink left behind), rewrites stored paths
 │   │       ├── templates.ts     # Role templates (frontmatter parse/validate, CRUD, default seeds)
 │   │       ├── memory.ts        # MEMORY.md / USER.md with byte caps and serialized appends
 │   │       ├── agentContext.ts  # Context assembly + tmux context files

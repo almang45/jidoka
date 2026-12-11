@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./legacyEnv.js";
 import net from "node:net";
 import path from "node:path";
 import type { ScheduledPrompt, Space, StatusExplanation, Workspace, WorkspaceRemovalResult } from "@nakhoda/shared";

@@ -201,7 +201,7 @@ pub fn run() {
                 let _ = TrayIconBuilder::new()
                     .icon(icon)
                     .menu(&menu)
-                    .tooltip("Nakhoda — AI Agent Factory Harness")
+                    .tooltip("Nakhoda — AI Agent Harness")
                     .on_menu_event(|app, event| match event.id.as_ref() {
                         "show" => {
                             if let Some(win) = app.get_webview_window("main") {

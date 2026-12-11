@@ -11,7 +11,7 @@ import type {
   WorkspaceChanges,
   CrewJob,
   CrewMember,
-  CrewPersonality,
+  AgentPersonality,
   NotificationToast,
   OpsSnapshot,
   RuntimeBackend,
@@ -188,7 +188,8 @@ export class NakhodaHarness {
 
   async init(): Promise<void> {
     await this.store.init();
-    this.cliBinDir = (await prepareCliBinDir(this.store.dataDir)) ?? undefined;
+    const legacySessions = await this.tmux.adoptLegacySocket();
+    this.cliBinDir = (await prepareCliBinDir(this.store.dataDir, { legacyLink: legacySessions })) ?? undefined;
     await this.agentStatus.prepare(this.store.dataDir);
     await killLegacyHerdrViewerSessions(this.tmux, this.store.getState().workspaces);
     this.reconcileAfterRestart();
@@ -1074,7 +1075,7 @@ export class NakhodaHarness {
     engine?: AgentEngine;
     defaultCwd?: string;
     avatarColor?: string;
-    personality?: Partial<CrewPersonality>;
+    personality?: Partial<AgentPersonality>;
     templateSlug?: string;
   }): Promise<CrewMember> {
     const template = opts.templateSlug ? await this.templates.require(opts.templateSlug) : null;

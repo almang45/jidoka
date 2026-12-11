@@ -1,3 +1,4 @@
+import "./legacyEnv.js";
 import { startServer } from "./server.js";
 import { errorMessage, logEvent } from "./log.js";
 

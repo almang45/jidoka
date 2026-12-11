@@ -171,7 +171,10 @@ export function buildRequest(channel: ChannelConfig, msg: DeliveryMessage): Outb
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (channel.secret) {
         // Lets the receiver verify origin and integrity without a shared bearer on the wire.
-        headers["X-Nakhoda-Signature"] = `sha256=${crypto.createHmac("sha256", channel.secret).update(body).digest("hex")}`;
+        const signature = `sha256=${crypto.createHmac("sha256", channel.secret).update(body).digest("hex")}`;
+        headers["X-Nakhoda-Signature"] = signature;
+        // Receivers written for 0.2 verify the old header; drop it once they have moved.
+        headers["X-Jidoka-Signature"] = signature;
       }
       return { url: channel.url, headers, body };
     }

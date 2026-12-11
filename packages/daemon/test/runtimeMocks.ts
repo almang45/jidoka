@@ -10,6 +10,7 @@ const { ChatBusyError } = await vi.importActual<typeof import("../src/runtime/ch
 /** Stand-ins for the process-spawning runtimes; wire them in with vi.mock in each test file. */
 export class MockTmuxBackend {
   listSessions = vi.fn(async (): Promise<Array<{ name: string; currentCommand: string; activity: number }>> => []);
+  adoptLegacySocket = vi.fn(async (): Promise<boolean> => false);
   createSession = vi.fn(async (_options: {
     sessionName: string;
     cwd: string;
