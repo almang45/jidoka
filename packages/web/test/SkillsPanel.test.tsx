@@ -38,6 +38,8 @@ describe("skill helpers", () => {
     expect(skillFolder(SKILLS[0])).toBe("pdf-tools");
     expect(skillFolder({ ...SKILLS[0], path: "SKILL.md" })).toBe("pdf");
     expect(SKILLS.map(canRemove)).toEqual([true, false, true]);
+    expect(canRemove({ ...SKILLS[0], path: "/h/.config/skillshare/skills/_team/SKILL.md" })).toBe(true);
+    expect(canRemove({ ...SKILLS[0], path: "/h/.config/skillshare/skills/my skill/SKILL.md" })).toBe(false);
   });
 });
 
@@ -89,8 +91,14 @@ describe("SkillsPanel", () => {
 
     fireEvent.click(within(card("pdf")).getByRole("button", { name: "Update" }));
     await waitFor(() => expect(api.updateSkills).toHaveBeenCalledWith("pdf-tools"));
-    fireEvent.click(await screen.findByRole("button", { name: "Update all" }));
+    expect(await screen.findByText("Updated 1 skill, skipped 0")).toBeTruthy();
+    expect(within(card("pdf")).queryByText("update available")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check updates" }));
+    expect(await within(card("pdf")).findByText("update available")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Update all" }));
     await waitFor(() => expect(api.updateSkills).toHaveBeenLastCalledWith());
+    await waitFor(() => expect(within(card("pdf")).queryByText("update available")).toBeNull());
   });
 
   it("reports an up-to-date check, a check failure and an unsynced change", async () => {
@@ -107,8 +115,14 @@ describe("SkillsPanel", () => {
     expect(await screen.findByText("Synced to 0 targets (not synced)")).toBeTruthy();
   });
 
-  it("asks before removing, and can be cancelled", async () => {
-    vi.mocked(api.removeSkill).mockResolvedValue({ action: "remove", message: "Deleted /data/skills/mine", synced: false });
+  it("asks before removing, can be cancelled, and shows progress", async () => {
+    let finish: (() => void) | undefined;
+    vi.mocked(api.removeSkill).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ action: "remove", message: "Deleted /data/skills/mine", synced: false });
+        })
+    );
     render(<SkillsPanel />);
     await screen.findByText("Local");
     fireEvent.click(within(card("mine")).getByRole("button", { name: "Remove" }));
@@ -116,8 +130,19 @@ describe("SkillsPanel", () => {
     expect(api.removeSkill).not.toHaveBeenCalled();
     fireEvent.click(within(card("mine")).getByRole("button", { name: "Remove" }));
     fireEvent.click(within(card("mine")).getByRole("button", { name: "Remove mine" }));
+    expect(await within(card("mine")).findByRole("button", { name: "Removing…" })).toBeTruthy();
+    finish?.();
     expect(await screen.findByText("Deleted /data/skills/mine")).toBeTruthy();
     expect(api.removeSkill).toHaveBeenCalledWith("mine");
+  });
+
+  it("offers no actions for skillshare folders it cannot name", async () => {
+    vi.mocked(api.getSkills).mockResolvedValue([
+      { name: "odd", description: "Odd folder", path: "/h/.config/skillshare/skills/odd@1/SKILL.md", source: "skillshare" },
+    ]);
+    render(<SkillsPanel />);
+    await screen.findByText("Odd folder");
+    expect(within(card("odd")).queryByRole("button")).toBeNull();
   });
 
   it("explains a missing skillshare and keeps Jidoka's own skills removable", async () => {
@@ -135,6 +160,7 @@ describe("SkillsPanel", () => {
     expect(await screen.findByText("daemon down")).toBeTruthy();
     fireEvent.click(screen.getByTitle("Reload list"));
     expect(await screen.findByText("No skills discovered yet.")).toBeTruthy();
+    expect(screen.queryByText("daemon down")).toBeNull();
     fireEvent.click(screen.getByTitle("Reload list"));
     expect(await screen.findByText("still down")).toBeTruthy();
   });

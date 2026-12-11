@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { SkillActionResult, SkillEntry, SkillManagerState, SkillUpdateStatus } from "@jidoka/shared";
+import { isSkillFolderName, type SkillActionResult, type SkillEntry, type SkillManagerState, type SkillUpdateStatus } from "@jidoka/shared";
 import { BookOpen, Download, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../api";
 
@@ -8,7 +8,9 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
 /** skillshare names a skill by its folder, which may differ from the SKILL.md name shown. */
 export const skillFolder = (skill: SkillEntry): string => skill.path.split("/").slice(-2, -1)[0] ?? skill.name;
 
-export const canRemove = (skill: SkillEntry): boolean => skill.source === "skillshare" || skill.source === "jidoka";
+/** Jidoka can act on skillshare skills whose folder skillshare accepts by name, and on its own skills folder. */
+export const canRemove = (skill: SkillEntry): boolean =>
+  (skill.source === "skillshare" && isSkillFolderName(skillFolder(skill))) || skill.source === "jidoka";
 
 const STATUS_LABEL: Record<string, string> = {
   update_available: "update available",
@@ -52,6 +54,18 @@ export function SkillsPanel() {
   }, []);
 
   /** Runs one action at a time; the list is reloaded after every change, failed or not. */
+  const forgetUpdates = (key: string) => {
+    if (key === "update-all") setUpdates({});
+    const folder = key.startsWith("update:") || key.startsWith("remove:") ? key.slice(key.indexOf(":") + 1) : null;
+    if (folder) {
+      setUpdates((prev) => {
+        const next = { ...prev };
+        delete next[folder];
+        return next;
+      });
+    }
+  };
+
   const act = async (key: string, fn: () => Promise<SkillActionResult>) => {
     setBusy(key);
     setError(null);
@@ -59,6 +73,7 @@ export function SkillsPanel() {
     setConfirming(null);
     try {
       const result = await fn();
+      forgetUpdates(key);
       setNotice(result.synced || result.action === "remove" ? result.message : `${result.message} (not synced)`);
       return true;
     } catch (err) {
@@ -109,7 +124,13 @@ export function SkillsPanel() {
           <button onClick={() => void act("update-all", () => api.updateSkills())} disabled={!skillshare || locked} className={smallButton} title="Update every skill installed from a source, then sync">
             {busy === "update-all" ? "Updating…" : "Update all"}
           </button>
-          <button onClick={() => void reload().catch((err: unknown) => setError(errorText(err)))} disabled={locked} title="Reload list" className="text-slate-400 hover:text-white disabled:opacity-40">
+          <button
+            onClick={() => {
+              setError(null);
+              void reload().catch((err: unknown) => setError(errorText(err)));
+            }}
+            disabled={locked}
+            title="Reload list" className="text-slate-400 hover:text-white disabled:opacity-40">
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -167,6 +188,7 @@ export function SkillsPanel() {
             const folder = skillFolder(sk);
             const managed = sk.source === "skillshare";
             const status = managed ? updates[folder] : undefined;
+            const removing = busy === `remove:${folder}`;
             const statusLabel = status ? STATUS_LABEL[status.status] : undefined;
             return (
               <div key={sk.path} className="rounded-lg border border-slate-800 bg-[#121826] p-3 text-xs">
@@ -187,8 +209,8 @@ export function SkillsPanel() {
                 {canRemove(sk) && (
                   <div className="mt-2 flex justify-end gap-1.5">
                     {managed && (
-                      <button onClick={() => void act(`update:${sk.name}`, () => api.updateSkills(folder))} disabled={!skillshare || locked} className={smallButton}>
-                        {busy === `update:${sk.name}` ? "Updating…" : "Update"}
+                      <button onClick={() => void act(`update:${folder}`, () => api.updateSkills(folder))} disabled={!skillshare || locked} className={smallButton}>
+                        {busy === `update:${folder}` ? "Updating…" : "Update"}
                       </button>
                     )}
                     {confirming === sk.name ? (
@@ -197,11 +219,11 @@ export function SkillsPanel() {
                           Cancel
                         </button>
                         <button
-                          onClick={() => void act(`remove:${sk.name}`, () => api.removeSkill(sk.name))}
+                          onClick={() => void act(`remove:${folder}`, () => api.removeSkill(sk.name))}
                           disabled={locked}
                           className="rounded bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-40"
                         >
-                          {busy === `remove:${sk.name}` ? "Removing…" : `Remove ${sk.name}`}
+                          Remove {sk.name}
                         </button>
                       </>
                     ) : (
@@ -211,7 +233,7 @@ export function SkillsPanel() {
                         title="Remove"
                         className={`${smallButton} flex items-center gap-1`}
                       >
-                        <Trash2 className="h-3 w-3" /> Remove
+                        <Trash2 className="h-3 w-3" /> {removing ? "Removing…" : "Remove"}
                       </button>
                     )}
                   </div>

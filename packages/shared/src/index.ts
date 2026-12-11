@@ -146,6 +146,15 @@ export interface SkillEntry {
   source: "skillshare" | "agents" | "gemini" | "jidoka";
 }
 
+// Plain folder names (a leading "_" marks a skillshare tracked repo): skillshare expands * ? [ as globs,
+// and a leading "-" would parse as a flag.
+const SKILL_FOLDER_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+
+/** Whether a skill folder name can be passed to skillshare update/uninstall. */
+export function isSkillFolderName(name: string): boolean {
+  return SKILL_FOLDER_PATTERN.test(name);
+}
+
 /** Whether skills can be managed from the UI: skillshare's CLI, plus Jidoka's own skills folder. */
 export interface SkillManagerState {
   skillshare: boolean;

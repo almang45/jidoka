@@ -2,17 +2,18 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { SkillAction, SkillActionResult, SkillManagerState, SkillUpdateStatus } from "@jidoka/shared";
+import { isSkillFolderName, type SkillAction, type SkillActionResult, type SkillManagerState, type SkillUpdateStatus } from "@jidoka/shared";
 import { ValidationError, whichBin } from "../runtime/engines.js";
 import { discoverSkills } from "./skills.js";
+import { gitSshAuthSockOverride } from "../git/sshAuthSock.js";
+import { errorMessage, logEvent } from "../log.js";
 
 // Installs clone git repos and run skillshare's security audit, so allow minutes, not seconds.
 const RUN_TIMEOUT_MS = 5 * 60_000;
 const MAX_OUTPUT_CHARS = 4 * 1024 * 1024;
 const MAX_SOURCE_CHARS = 512;
 const MAX_MESSAGE_CHARS = 400;
-// Folder names only: skillshare treats * ? [ as globs, and a leading "-" would parse as a flag.
-const SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
 const ANSI_PATTERN = new RegExp(`${String.fromCodePoint(0x1b)}\\[[0-9;?]*[A-Za-z]`, "g");
 
 export class SkillshareUnavailableError extends Error {
@@ -48,21 +49,50 @@ export type SkillshareRunner = (bin: string, args: string[]) => Promise<RunResul
 const appendCapped = (acc: string, chunk: string): string =>
   acc.length >= MAX_OUTPUT_CHARS ? acc : acc + chunk.slice(0, MAX_OUTPUT_CHARS - acc.length);
 
-// stdin is closed so a prompt skillshare did not expect fails fast instead of hanging until the timeout.
-const defaultRunner: SkillshareRunner = (bin, args) =>
-  new Promise((resolve, reject) => {
-    const child = spawn(bin, args, {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, NO_COLOR: "1" },
-      timeout: RUN_TIMEOUT_MS,
+/**
+ * skillshare runs git, and git or ssh may prompt on /dev/tty for credentials or host keys even with stdin closed.
+ * Disable those prompts the way the daemon's own git does, so a private repo fails fast instead of holding the queue.
+ */
+export function skillshareEnv(base: NodeJS.ProcessEnv = process.env, sshAuthSock = gitSshAuthSockOverride()): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, NO_COLOR: "1", GIT_TERMINAL_PROMPT: "0" };
+  env.GIT_SSH_COMMAND ??= "ssh -o BatchMode=yes";
+  if (sshAuthSock) env.SSH_AUTH_SOCK = sshAuthSock;
+  return env;
+}
+
+/**
+ * Runs skillshare in its own session (detached, so no controlling tty to prompt on) with stdin closed.
+ * On timeout the whole process group is killed, including git/ssh children.
+ */
+export function createRunner(timeoutMs = RUN_TIMEOUT_MS): SkillshareRunner {
+  return (bin, args) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], env: skillshareEnv(), detached: true });
+      let stdout = "";
+      let stderr = "";
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          if (child.pid) process.kill(-child.pid, "SIGKILL");
+        } catch (err) {
+          logEvent("warn", "skills", "skillshare_kill_failed", { error: errorMessage(err) });
+        }
+      }, timeoutMs);
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout = appendCapped(stdout, chunk)));
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr = appendCapped(stderr, chunk)));
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        resolve({ code: timedOut ? null : code, stdout, stderr });
+      });
     });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout = appendCapped(stdout, chunk)));
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr = appendCapped(stderr, chunk)));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
-  });
+}
+
+const defaultRunner = createRunner();
 
 function clip(text: string): string {
   const clean = text.replace(ANSI_PATTERN, "").trim();
@@ -116,7 +146,7 @@ export function parseSkillSource(value: unknown): string {
 }
 
 export function parseSkillName(value: unknown): string {
-  if (typeof value !== "string" || !SKILL_NAME_PATTERN.test(value)) {
+  if (typeof value !== "string" || !isSkillFolderName(value)) {
     throw new ValidationError("name must be a skill folder name (letters, digits, '.', '_', '-')");
   }
   return value;

@@ -21,10 +21,12 @@ const {
   SkillNotFoundError,
   SkillshareCommandError,
   SkillshareUnavailableError,
+  createRunner,
   parseCheck,
   parseSkillName,
   parseSkillSource,
   readOutcome,
+  skillshareEnv,
 } = await import("../src/ops/skillManager.js");
 const { ValidationError } = await import("../src/runtime/engines.js");
 const { startServer } = await import("../src/server.js");
@@ -64,9 +66,48 @@ describe("skillshare input parsing", () => {
 
   it("accepts folder names only, no globs, paths or flags", () => {
     expect(parseSkillName("pdf-tools_v2.1")).toBe("pdf-tools_v2.1");
-    for (const bad of [undefined, "", "-all", "core-*", "a/b", "../x", "_repo", "a b"]) {
+    expect(parseSkillName("_team-repo")).toBe("_team-repo");
+    for (const bad of [undefined, "", "-all", "core-*", "a/b", "../x", ".hidden", "a b"]) {
       expect(() => parseSkillName(bad)).toThrow(ValidationError);
     }
+  });
+});
+
+describe("skillshare process", () => {
+  it("disables git and ssh prompts, keeping an explicit ssh command and the agent override", () => {
+    const env = skillshareEnv({ PATH: "/bin" }, "/run/agent.sock");
+    expect(env).toMatchObject({
+      PATH: "/bin",
+      NO_COLOR: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
+      SSH_AUTH_SOCK: "/run/agent.sock",
+    });
+    expect(skillshareEnv({ GIT_SSH_COMMAND: "ssh -i key", SSH_AUTH_SOCK: "/a" }, undefined)).toMatchObject({
+      GIT_SSH_COMMAND: "ssh -i key",
+      SSH_AUTH_SOCK: "/a",
+    });
+  });
+
+  it("kills a hung run and everything it started, then reports the timeout", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jidoka-skillshare-hang-"));
+    try {
+      const bin = path.join(dir, "skillshare");
+      const marker = path.join(dir, "child-alive");
+      // The grandchild would touch the marker after the kill if the process group survived.
+      await fs.writeFile(bin, `#!/bin/sh\n(sleep 1; touch "${marker}") &\nsleep 30\n`, { mode: 0o755 });
+      const started = Date.now();
+      expect(await createRunner(200)(bin, ["sync"])).toEqual({ code: null, stdout: "", stderr: "" });
+      expect(Date.now() - started).toBeLessThan(5000);
+      await new Promise((r) => setTimeout(r, 1200));
+      await expect(fs.stat(marker)).rejects.toThrow();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects when the binary cannot start", async () => {
+    await expect(createRunner()("/nonexistent/skillshare", ["sync"])).rejects.toThrow(/ENOENT/);
   });
 });
 
