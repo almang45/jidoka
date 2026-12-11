@@ -36,21 +36,24 @@ export function UpdateBanner({ updater = tauriUpdater, intervalMs = SIX_HOURS_MS
   // A version the user postponed is not offered again by automatic checks this session.
   const postponed = useRef<string | null>(null);
   const busy = useRef(false);
+  // Separate from busy: a check that was already running must not reset the UI or release the lock mid-install.
+  const installing = useRef(false);
 
   const runCheck = useCallback(
     async (requested: boolean) => {
-      if (busy.current) return;
+      if (busy.current || installing.current) return;
       busy.current = true;
       if (requested) setState({ kind: "checking" });
       try {
         const update = await updater.check();
+        if (installing.current) return;
         if (update && (requested || update.version !== postponed.current)) {
           setState({ kind: "available", update });
         } else if (requested) {
           setState({ kind: "upToDate" });
         }
       } catch (err) {
-        if (requested) setState({ kind: "error", message: `Update check failed: ${errorText(err)}` });
+        if (requested && !installing.current) setState({ kind: "error", message: `Update check failed: ${errorText(err)}` });
         else console.warn(JSON.stringify({ component: "updater", event: "check_failed", error: errorText(err) }));
       } finally {
         busy.current = false;
@@ -82,12 +85,13 @@ export function UpdateBanner({ updater = tauriUpdater, intervalMs = SIX_HOURS_MS
   }, [updater, intervalMs, runCheck]);
 
   const install = async (update: AvailableUpdate) => {
-    busy.current = true;
+    if (installing.current) return;
+    installing.current = true;
     setState({ kind: "installing", version: update.version, downloaded: 0, total: null });
     try {
       await update.install((downloaded, total) => setState({ kind: "installing", version: update.version, downloaded, total }));
     } catch (err) {
-      busy.current = false;
+      installing.current = false;
       setState({ kind: "error", message: `Update failed: ${errorText(err)}. Jidoka ${update.currentVersion} is still running.` });
       return;
     }
@@ -96,7 +100,7 @@ export function UpdateBanner({ updater = tauriUpdater, intervalMs = SIX_HOURS_MS
       await updater.stopDaemon();
       await updater.relaunch();
     } catch (err) {
-      busy.current = false;
+      installing.current = false;
       setState({ kind: "error", message: `Jidoka ${update.version} is installed but could not restart (${errorText(err)}). Quit and reopen Jidoka.` });
     }
   };
@@ -111,7 +115,7 @@ export function UpdateBanner({ updater = tauriUpdater, intervalMs = SIX_HOURS_MS
   const dismissible = state.kind === "upToDate" || state.kind === "error";
 
   return (
-    <div role="status" className="fixed bottom-4 right-4 z-50 w-80 rounded-xl border border-slate-700 bg-[#111622] p-3 text-xs text-slate-200 shadow-xl">
+    <div role="status" className="rounded-xl border border-slate-700 bg-[#111622] p-3 text-xs text-slate-200 shadow-xl">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1 space-y-1">
           {state.kind === "checking" && <p>Checking for updates…</p>}

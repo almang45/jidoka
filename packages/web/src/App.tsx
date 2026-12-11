@@ -505,7 +505,6 @@ export function App() {
         </div>
       </div>
 
-      {isDesktop() && <UpdateBanner />}
       {showHerdr && (
         <HerdrImportDialog
           onClose={() => setShowHerdr(false)}
@@ -629,29 +628,28 @@ export function App() {
         </div>
       )}
 
-      {/* Toasts */}
-      {toasts.length > 0 && (
-        <div className="fixed bottom-4 right-4 z-50 space-y-2 w-80">
-          {toasts.map((t) => (
-            <div
-              key={t.id}
-              onClick={() => {
-                if (t.workspaceId) {
-                  setActiveId(t.workspaceId);
-                  setNav("workspace");
-                }
-              }}
-              className="cursor-pointer rounded-xl border border-slate-700 bg-[#121826]/95 p-3 shadow-2xl backdrop-blur"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
-                <Bell className="h-3.5 w-3.5 text-indigo-400" />
-                {t.title}
-              </div>
-              <p className="mt-0.5 text-[11px] text-slate-400 line-clamp-2">{t.body}</p>
+      {/* Update card and toasts share one stack so neither covers the other */}
+      <div className="pointer-events-none fixed bottom-4 right-4 z-50 w-80 space-y-2 [&>*]:pointer-events-auto">
+        {isDesktop() && <UpdateBanner />}
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            onClick={() => {
+              if (t.workspaceId) {
+                setActiveId(t.workspaceId);
+                setNav("workspace");
+              }
+            }}
+            className="cursor-pointer rounded-xl border border-slate-700 bg-[#121826]/95 p-3 shadow-2xl backdrop-blur"
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
+              <Bell className="h-3.5 w-3.5 text-indigo-400" />
+              {t.title}
             </div>
-          ))}
-        </div>
-      )}
+            <p className="mt-0.5 text-[11px] text-slate-400 line-clamp-2">{t.body}</p>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

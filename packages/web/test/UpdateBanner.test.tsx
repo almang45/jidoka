@@ -133,6 +133,37 @@ describe("UpdateBanner", () => {
     expect(await screen.findByText("Jidoka 0.3.0 is available (you have 0.2.0).")).toBeTruthy();
   });
 
+  it("keeps an install running when a check that started earlier resolves", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let resolveLate: ((u: AvailableUpdate | null) => void) | undefined;
+    let finishInstall: (() => void) | undefined;
+    const found = update({
+      install: vi.fn(() => new Promise<void>((resolve) => (finishInstall = resolve))),
+    });
+    const { updater, tray } = fakeUpdater({
+      check: vi
+        .fn<Updater["check"]>()
+        .mockResolvedValueOnce(found)
+        .mockImplementationOnce(() => new Promise((resolve) => (resolveLate = resolve)))
+        .mockResolvedValue(found),
+    });
+    render(<UpdateBanner updater={updater} intervalMs={1000} />);
+    await screen.findByRole("button", { name: "Download & restart" });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(updater.check).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Download & restart" }));
+    await act(async () => resolveLate?.(found));
+    tray();
+    expect(screen.queryByRole("button", { name: "Download & restart" })).toBeNull();
+    expect(screen.getByText(/Installing Jidoka 0.3.0/)).toBeTruthy();
+    expect(updater.check).toHaveBeenCalledTimes(2);
+    expect(found.install).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishInstall?.());
+    await waitFor(() => expect(updater.relaunch).toHaveBeenCalled());
+  });
+
   it("ignores a tray request while a check is running and unsubscribes on unmount", async () => {
     let resolveCheck: ((u: AvailableUpdate | null) => void) | undefined;
     const { updater, tray, unlisten } = fakeUpdater({
