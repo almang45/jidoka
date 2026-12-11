@@ -1,6 +1,6 @@
 {
   "name": "@jidoka/daemon",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Jidoka daemon: HTTP/WebSocket API, Unix control socket, tmux control-mode runtimes, ops telemetry and cron scheduler",
   "keywords": [
     "jidoka",
