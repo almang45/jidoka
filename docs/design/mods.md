@@ -14,7 +14,7 @@ be in this repository:
 - an issue-tracker ticket: start an agent from a ticket key, show the ticket of the current branch
 - a worktree board, a skills panel, custom status chips
 
-Mods let a user add these without forking Jidoka, and let Jidoka move its own extras onto the same
+Mods let a user add these without forking Nakhoda, and let Nakhoda move its own extras onto the same
 mechanism.
 
 ## Goals and non-goals
@@ -38,7 +38,7 @@ Non-goals (for now):
 
 | Term | Meaning |
 |---|---|
-| Mod | `~/.config/jidoka/mods/<id>/` holding `mod.json` and its files |
+| Mod | `~/.config/nakhoda/mods/<id>/` holding `mod.json` and its files |
 | Provider | A command the daemon runs to fetch data; prints one JSON document to stdout |
 | Widget | A built-in renderer a provider's output targets: `chip`, `list`, `table`, `kv`, `log` |
 | Slot | Where a widget or action appears: `opsbar`, `drawer`, `workspace.header`, `workspace.menu`, `welcome` |
@@ -51,7 +51,7 @@ Non-goals (for now):
   "id": "agy-sessions",
   "name": "Antigravity sessions",
   "version": "1.0.0",
-  "jidokaApi": 1,
+  "nakhodaApi": 1,
   "spaces": ["*"],
   "env": ["AGY_HOME"],
   "providers": [
@@ -95,12 +95,12 @@ Rules:
 - `params` declare `type` (`string`, `enum`, `int`), plus `pattern`, `maxLength` and `required`. For
   example a ticket key: `{"key": {"type": "string", "pattern": "^[A-Z][A-Z0-9]+-\\d+$"}}`.
 - `env` lists the variables passed through from the daemon's environment. Every other variable is dropped
-  except `PATH`, `HOME`, `LANG` and the `JIDOKA_*` context below.
+  except `PATH`, `HOME`, `LANG` and the `NAKHODA_*` context below.
 - `spaces` holds space names or `*`. A mod outside the current space is hidden and its pollers pause.
-- `jidokaApi` gates schema changes. A mod declaring an unknown version is listed as incompatible, not loaded.
+- `nakhodaApi` gates schema changes. A mod declaring an unknown version is listed as incompatible, not loaded.
 
-Context passed to every run: `JIDOKA_MOD_DIR`, `JIDOKA_SOCKET` (so providers can call `jidoka …`),
-`JIDOKA_SPACE`, `JIDOKA_ACCOUNT`, and for workspace-scoped runs `JIDOKA_WORKSPACE` and `JIDOKA_CWD`. The
+Context passed to every run: `NAKHODA_MOD_DIR`, `NAKHODA_SOCKET` (so providers can call `nakhoda …`),
+`NAKHODA_SPACE`, `NAKHODA_ACCOUNT`, and for workspace-scoped runs `NAKHODA_WORKSPACE` and `NAKHODA_CWD`. The
 API token is never passed; the control socket is already restricted to the user.
 
 ## Widget output
@@ -125,7 +125,7 @@ through the OS opener after a hover preview. Item `id` values feed action placeh
 
 ## Daemon: `ModManager`
 
-- Discovery: scan the mods directory at start and on `jidoka mod reload`. Validate each manifest; record
+- Discovery: scan the mods directory at start and on `nakhoda mod reload`. Validate each manifest; record
   invalid mods with the reason.
 - Trust on first use: a mod stays disabled until the user enables it. Enabling pins a SHA-256 of
   `mod.json` plus every file named by a `run[0]` inside the mod folder. If the hash changes, the mod is
@@ -148,7 +148,7 @@ API:
 
 - REST: `GET /api/mods`, `POST /api/mods/:id/enable|disable|refresh`, `POST /api/mods/:id/actions/:action`.
 - Socket: `mod.list`, `mod.enable`, `mod.disable`, `mod.refresh`, `mod.run`.
-- CLI: `jidoka mod list | enable <id> | disable <id> | run <id> <action> [--param k=v] | logs <id> | new <id>`.
+- CLI: `nakhoda mod list | enable <id> | disable <id> | run <id> <action> [--param k=v] | logs <id> | new <id>`.
   `new` scaffolds a manifest and a provider script.
 
 ## Web
@@ -169,7 +169,7 @@ API:
 | Ticket | Tracker API for the branch's ticket key → `kv` in `workspace.header` | "Start from ticket": param `key`, opens a Claude workspace with the ticket as its first prompt |
 | Worktree board | `git worktree list` across configured roots → `table` | open workspace in worktree, prune (confirm) |
 
-Credentials stay with the mod (keychain, `pass`, a dotfile it owns). Jidoka never stores them and the
+Credentials stay with the mod (keychain, `pass`, a dotfile it owns). Nakhoda never stores them and the
 manifest cannot embed them: `env` only names variables.
 
 ## Built-ins on the same path
@@ -189,7 +189,7 @@ minor release, then are deprecated.
 | Script edited after approval | Hash mismatch: the mod is disabled and the UI asks to re-approve |
 | Mod spawns too much work | Global concurrency cap; per-provider single flight |
 | Daemon start with a bad mod | Mods load after the HTTP server is up; a mod error is never fatal |
-| Need everything off fast | `JIDOKA_SAFE_MODE=1` (or `jidoka mod disable --all`) starts with all user mods disabled |
+| Need everything off fast | `NAKHODA_SAFE_MODE=1` (or `nakhoda mod disable --all`) starts with all user mods disabled |
 
 Rollback: disable the mod or delete its folder. Pinned state for a missing mod is pruned on load. The
 built-in migration keeps the old snapshot fields until the bundled mods have shipped for a release.
@@ -200,7 +200,7 @@ built-in migration keeps the old snapshot fields until the bundled mods have shi
    widgets in `opsbar`/`drawer`, item actions with confirm, the CLI, and the Mods settings page. The first
    real mod is agy sessions; it is kept as an example under `examples/mods/`.
 2. **0.5:** `workspace.header`/`workspace.menu` slots, `open-workspace` actions, params with
-   validation, space scoping, `kv`/`log` widgets, and `jidoka mod new`.
+   validation, space scoping, `kv`/`log` widgets, and `nakhoda mod new`.
 3. **0.5+:** bundled mods for the current `OpsManager` extras, deprecating the fixed `OpsSnapshot` fields.
    Event hooks (`on: ["workspace.status", "job.done"]`) let mods react, for example an andon bridge.
 
