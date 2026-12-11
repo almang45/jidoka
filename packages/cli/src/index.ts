@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import net from "node:net";
 import path from "node:path";
-import type { StatusExplanation, Workspace } from "@jidoka/shared";
+import type { StatusExplanation, Workspace, WorkspaceRemovalResult } from "@jidoka/shared";
 import { resolveCliSocketPath } from "@jidoka/shared/paths";
 import { runHook } from "./hook.js";
 import { formatTreeLines, runReport, runWait } from "./hierarchyCommands.js";
+import { GIT_COMMANDS, reportRemoval, reportWorktree, requestTimeoutMs, runGitCommand } from "./gitCommands.js";
 
 // Same resolver as the daemon's DataStore, so both agree on JIDOKA_DATA and the XDG rules.
 const SOCKET_PATH = resolveCliSocketPath();
@@ -29,7 +30,7 @@ function callSocket(
     };
 
     // `send --wait` blocks for a whole agent turn, so only bounded commands get a timeout.
-    const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    const timeoutMs = opts.timeoutMs ?? requestTimeoutMs(cmd, REQUEST_TIMEOUT_MS);
     const timer = opts.wait
       ? null
       : setTimeout(() => {
@@ -81,7 +82,7 @@ function usage(): void {
 
 Usage:
   jidoka list
-  jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR]
+  jidoka new [--name NAME] [--engine claude|claude:<profile>|agy|shell] [--backend tmux|chat] [--cwd DIR] [--worktree]
              [--parent TARGET | --no-parent] [--no-notify] [--outlive-parent] [prompt]
                             inside a workspace the new agent is its child unless --no-parent
   jidoka report <message>   send a message to this workspace's parent, tagged [from <name>]
@@ -94,7 +95,10 @@ Usage:
   jidoka kill <target>
   jidoka notify <message>
   jidoka crew
-  jidoka job add <title> <instructions> [--crew ID]
+  jidoka job add <title> <instructions> [--crew ID] [--worktree]
+  jidoka checkpoint <target> [label]     snapshot the workspace's files (HEAD/index/stash untouched)
+  jidoka checkpoints <target>            list checkpoints
+  jidoka rollback <target> <id> [--force]  restore files to a checkpoint (saves a pre-rollback one first)
   jidoka ops
   jidoka login-url          print the Web UI login URL (contains the API token)
   jidoka hook <event>       internal: Claude Code hook entry point (reads hook JSON on stdin)
@@ -130,6 +134,7 @@ async function main(): Promise<void> {
     let noParent = false;
     let notify = true;
     let outliveParent = false;
+    let worktree = false;
     const rest: string[] = [];
 
     for (let i = 1; i < argv.length; i++) {
@@ -143,6 +148,7 @@ async function main(): Promise<void> {
       else if (a === "--no-parent") noParent = true;
       else if (a === "--no-notify") notify = false;
       else if (a === "--outlive-parent") outliveParent = true;
+      else if (a === "--worktree") worktree = true;
       else rest.push(a);
     }
     if (parent && noParent) throw new Error("--parent and --no-parent are mutually exclusive");
@@ -159,9 +165,11 @@ async function main(): Promise<void> {
       parent,
       notify,
       outliveParent,
+      worktree,
     })) as Workspace;
     const parentNote = ws.parentId ? ` child of ${ws.parentId}` : "";
     console.log(`Created ${ws.id} (${ws.name}) [${ws.engine} / ${ws.backend}]${parentNote}`);
+    reportWorktree(ws, console);
     return;
   }
 
@@ -256,8 +264,14 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "kill") {
-    await callSocket("kill", { target: argv[1] });
+    const res = (await callSocket("kill", { target: argv[1] })) as WorkspaceRemovalResult;
     console.log(`Removed ${argv[1]}`);
+    reportRemoval(res, console);
+    return;
+  }
+
+  if (GIT_COMMANDS.has(cmd)) {
+    await runGitCommand(argv, (c, args) => callSocket(c, args), console);
     return;
   }
 
@@ -278,14 +292,17 @@ async function main(): Promise<void> {
     const title = argv[2];
     const instructions = argv[3] || "";
     let crewId: string | undefined;
+    let worktree = false;
     for (let i = 4; i < argv.length; i++) {
       if (argv[i] === "--crew" && argv[i + 1]) crewId = argv[++i];
+      else if (argv[i] === "--worktree") worktree = true;
     }
     const job = await callSocket("job.add", {
       title,
       instructions,
       crewId,
       cwd: process.cwd(),
+      worktree,
     });
     console.log(JSON.stringify(job, null, 2));
     return;

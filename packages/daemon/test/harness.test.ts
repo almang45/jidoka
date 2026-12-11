@@ -359,7 +359,7 @@ describe("JidokaHarness", () => {
     });
 
     it("removeWorkspace ignores unknown workspaces", async () => {
-      await expect(harness.removeWorkspace("nope")).resolves.toBeUndefined();
+      await expect(harness.removeWorkspace("nope")).resolves.toEqual({ ok: true });
       expect(eventsOf("workspace_removed")).toEqual([]);
     });
 

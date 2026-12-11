@@ -12,6 +12,7 @@ import {
   FolderOpen,
 } from "lucide-react";
 import { api } from "../api";
+import { CheckpointsButton } from "./CheckpointsButton";
 
 interface Props {
   workspace: Workspace;
@@ -63,6 +64,7 @@ export function ChatPane({ workspace, onDelete }: Props) {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <CheckpointsButton workspace={workspace} />
           <span className="flex items-center gap-1 rounded bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-300 font-mono">
             <Coins className="h-3 w-3 text-emerald-400" />
             {(workspace.usage.inputTokens + workspace.usage.outputTokens).toLocaleString()} tok

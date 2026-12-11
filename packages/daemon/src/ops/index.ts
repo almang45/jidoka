@@ -18,6 +18,7 @@ import type {
 import { ValidationError, detectTools } from "../runtime/engines.js";
 import { botSourceForPlatform, type BotSource } from "./bots.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
+import { jidokaWorktreeRepos } from "../git/workspaceGit.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -95,6 +96,7 @@ export class OpsManager {
   private lastWorktrees: WorktreeRepo[] = [];
   private lastWorktreeScan = 0;
   private worktreeScanInFlight: Promise<WorktreeRepo[]> | null = null;
+  private lastExtraRepoKey = "";
 
   private async loadConfig(): Promise<JidokaLocalConfig> {
     const cfg = await readJsonSafe(
@@ -400,19 +402,28 @@ export class OpsManager {
     return { bots, unavailableReason: listing.unavailableReason };
   }
 
-  async readWorktrees(force = false): Promise<WorktreeRepo[]> {
+  /** `extraRepos`: repos hosting Jidoka worktrees, listed even when they sit outside the scan roots. */
+  async readWorktrees(force = false, extraRepos: readonly string[] = []): Promise<WorktreeRepo[]> {
+    const extraKey = [...new Set(extraRepos)].sort((a, b) => a.localeCompare(b)).join("\0");
+    const extraChanged = extraKey !== this.lastExtraRepoKey;
     // Time-based regardless of result: an empty scan is just as expensive to repeat.
-    if (!force && this.lastWorktreeScan > 0 && Date.now() - this.lastWorktreeScan < WORKTREE_CACHE_MS) {
+    if (
+      !force &&
+      !extraChanged &&
+      this.lastWorktreeScan > 0 &&
+      Date.now() - this.lastWorktreeScan < WORKTREE_CACHE_MS
+    ) {
       return this.lastWorktrees;
     }
     if (this.worktreeScanInFlight) return this.worktreeScanInFlight;
-    this.worktreeScanInFlight = this.scanWorktrees().finally(() => {
+    this.lastExtraRepoKey = extraKey;
+    this.worktreeScanInFlight = this.scanWorktrees(extraKey ? extraKey.split("\0") : []).finally(() => {
       this.worktreeScanInFlight = null;
     });
     return this.worktreeScanInFlight;
   }
 
-  private async scanWorktrees(): Promise<WorktreeRepo[]> {
+  private async scanWorktrees(extraRepos: string[]): Promise<WorktreeRepo[]> {
 
     const localCfg = await this.loadConfig();
     const roots = (
@@ -435,13 +446,37 @@ export class OpsManager {
       }
     }
 
-    if (existingRoots.length === 0) {
-      this.lastWorktrees = [];
-      this.lastWorktreeScan = Date.now();
-      return [];
-    }
-
     const repos: WorktreeRepo[] = [];
+    const seen = new Set<string>();
+    const addRepo = async (repoPath: string): Promise<void> => {
+      if (seen.has(repoPath)) return;
+      seen.add(repoPath);
+      const worktrees = await this.inspectRepoWorktrees(repoPath);
+      const relParent = path
+        .relative(this.home, path.dirname(repoPath))
+        .split(path.sep)
+        .slice(0, 2)
+        .join("/");
+      repos.push({
+        path: repoPath,
+        name: path.basename(repoPath),
+        group: relParent || "workspace",
+        account: null,
+        worktrees,
+      });
+    };
+
+    // The discovered list is capped; repos hosting Jidoka worktrees are appended below regardless.
+    const discovered = existingRoots.length > 0 ? await this.findWorktreeRepos(existingRoots) : [];
+    for (const repoPath of discovered) await addRepo(repoPath);
+    for (const repoPath of extraRepos) await addRepo(repoPath);
+
+    this.lastWorktrees = repos;
+    this.lastWorktreeScan = Date.now();
+    return repos;
+  }
+
+  private async findWorktreeRepos(existingRoots: string[]): Promise<string[]> {
     try {
       const { stdout } = await execFileAsync(
         "/usr/bin/find",
@@ -460,37 +495,28 @@ export class OpsManager {
           "-o",
           "-type",
           "d",
+          "(",
           "-path",
           "*/.claude/worktrees",
+          "-o",
+          "-path",
+          "*/.jidoka/worktrees",
+          ")",
           "-print",
           "-prune",
         ],
         { timeout: 15000 }
       );
 
-      for (const dir of stdout.split("\n").filter(Boolean).slice(0, 15)) {
-        const repoPath = dir.replace(/\/\.claude\/worktrees$/, "");
-        const worktrees = await this.inspectRepoWorktrees(repoPath);
-        const relParent = path
-          .relative(this.home, path.dirname(repoPath))
-          .split(path.sep)
-          .slice(0, 2)
-          .join("/");
-        repos.push({
-          path: repoPath,
-          name: path.basename(repoPath),
-          group: relParent || "workspace",
-          account: null,
-          worktrees,
-        });
-      }
-    } catch {
-      // find failed or sandboxed
+      return stdout
+        .split("\n")
+        .filter(Boolean)
+        .slice(0, 15)
+        .map((dir) => dir.replace(/\/\.(claude|jidoka)\/worktrees$/, ""));
+    } catch (err) {
+      logEvent("debug", "ops", "worktree_scan_failed", { error: errorMessage(err) });
+      return [];
     }
-
-    this.lastWorktrees = repos;
-    this.lastWorktreeScan = Date.now();
-    return repos;
   }
 
   private async inspectRepoWorktrees(repoPath: string): Promise<WorktreeItem[]> {
@@ -546,6 +572,7 @@ export class OpsManager {
           behind,
           upstream,
           isMain: wtPath === repoPath,
+          jidoka: wtPath.includes(`${path.sep}.jidoka${path.sep}worktrees${path.sep}`) || undefined,
         });
       }
       return items;
@@ -562,7 +589,7 @@ export class OpsManager {
         this.syncAndonBridge(workspaces),
         this.readBgJobs(),
         this.readBots(),
-        this.readWorktrees(false),
+        this.readWorktrees(false, jidokaWorktreeRepos(workspaces)),
         detectTools(),
       ]);
 

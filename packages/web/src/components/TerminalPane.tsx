@@ -5,6 +5,7 @@ import type { Workspace } from "@jidoka/shared";
 import { Columns2, Rows2, Square, Terminal as TerminalIcon, Trash2 } from "lucide-react";
 import { api, getWsBase } from "../api";
 import { wsProtocols } from "../auth";
+import { CheckpointsButton } from "./CheckpointsButton";
 
 interface Props {
   workspace: Workspace;
@@ -110,6 +111,7 @@ export function TerminalPane({ workspace, onDelete }: Props) {
           <span className="text-slate-500 truncate font-mono text-[11px]">{workspace.cwd}</span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          <CheckpointsButton workspace={workspace} />
           {workspace.backend === "tmux" && (
             <>
               <button

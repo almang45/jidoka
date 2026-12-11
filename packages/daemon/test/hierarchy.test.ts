@@ -439,8 +439,10 @@ describe("agent hierarchy", () => {
     it("fails when the parent itself is removed, and on daemon stop", async () => {
       const outlive = await harness.createWorkspace({ engine: "shell", parent: parent.id, outliveParent: true });
       const wait = harness.hierarchy.waitChildren(parent.id, "all");
+      // Observe the rejection before removal awaits git cleanup, so it never counts as unhandled.
+      const failed = expect(wait).rejects.toThrow(/was removed while waiting/);
       await harness.removeWorkspace(parent.id);
-      await expect(wait).rejects.toThrow(/was removed while waiting/);
+      await failed;
       expect(outlive.parentId).toBeNull();
 
       const other = harness.hierarchy.waitChildren(outlive.id, "all");
@@ -454,8 +456,10 @@ describe("agent hierarchy", () => {
 
     it("fails the parent's wait when it is killed, even though its children go first", async () => {
       const wait = harness.hierarchy.waitChildren(parent.id, "all");
+      // Observe the rejection before removal awaits git cleanup, so it never counts as unhandled.
+      const failed = expect(wait).rejects.toThrow(/was removed while waiting/);
       await harness.removeWorkspace(parent.id);
-      await expect(wait).rejects.toThrow(/was removed while waiting/);
+      await failed;
     });
 
     it("rejects an unknown target", async () => {

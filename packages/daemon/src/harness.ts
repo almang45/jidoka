@@ -5,6 +5,7 @@ import os from "node:os";
 import type {
   AgentEngine,
   ChatMessage,
+  Checkpoint,
   CrewJob,
   CrewMember,
   CrewPersonality,
@@ -12,8 +13,11 @@ import type {
   OpsSnapshot,
   RuntimeBackend,
   ScheduledPrompt,
+  RollbackResult,
   ServerEvent,
   Workspace,
+  WorkspaceRemovalResult,
+  WorkspaceWorktree,
 } from "@jidoka/shared";
 import { DataStore } from "./store.js";
 import { TmuxBackend } from "./runtime/tmux.js";
@@ -33,6 +37,9 @@ import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
 import { AgentStatusService, type HookReply } from "./agentStatus/statusService.js";
 import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
 import { prepareCliBinDir } from "./cliBin.js";
+import { removeJidokaWorktree } from "./git/worktree.js";
+import { createCheckpoint, listCheckpoints, restoreCheckpoint } from "./git/checkpoints.js";
+import { autoCheckpoint, jidokaWorktreeRepos, prepareWorktree, releaseWorkspaceGit } from "./git/workspaceGit.js";
 
 export type EventListener = (event: ServerEvent) => void;
 
@@ -41,6 +48,11 @@ const OPS_POLL_MS = 15_000;
 const STATUS_POLL_MS = 3_000;
 
 const DEFAULT_MAX_MESSAGES = 500;
+
+function skippedNote(result: RollbackResult): string {
+  const skipped = result.skippedPaths ?? [];
+  return skipped.length > 0 ? ` Left untouched: ${skipped.join(", ")}.` : "";
+}
 
 function tmuxSessionNameFor(workspaceId: string): string {
   return `jd-${workspaceId.slice(-6)}`;
@@ -253,7 +265,7 @@ export class JidokaHarness {
 
   async refreshOps(forceWorktrees = false): Promise<OpsSnapshot> {
     if (forceWorktrees) {
-      await this.ops.readWorktrees(true);
+      await this.ops.readWorktrees(true, jidokaWorktreeRepos(this.store.getState().workspaces));
     }
     this.opsCache = await this.ops.snapshot(this.store.getState().workspaces);
     this.emit({ type: "ops_updated", ops: this.opsCache });
@@ -332,14 +344,29 @@ export class JidokaHarness {
     parent?: string;
     notifyParent?: boolean;
     outliveParent?: boolean;
+    /** Run in a fresh git worktree branched from HEAD of the repo containing cwd. */
+    worktree?: boolean;
+    /** A retried job's previous worktree, reused while git still has it registered. */
+    reuseWorktree?: WorkspaceWorktree;
+    /** Checkpoint taken before the initial prompt is sent (job start). */
+    checkpointLabel?: string;
   }): Promise<Workspace> {
     const parent = opts.parent ? this.hierarchy.resolveParent(opts.parent) : null;
     const id = `ws-${crypto.randomBytes(4).toString("hex")}`;
-    const cwd = opts.cwd || os.homedir();
+    let cwd = opts.cwd || os.homedir();
     const backend: RuntimeBackend =
       opts.backend || (opts.engine === "shell" ? "tmux" : "chat");
     const name =
       opts.name?.trim() || `${opts.engine}-${id.slice(-4)}`;
+
+    let worktree: WorkspaceWorktree | undefined;
+    let worktreeCreated = false;
+    if (opts.worktree) {
+      const prepared = await prepareWorktree({ cwd, name, fallbackSlug: id, previous: opts.reuseWorktree });
+      worktree = prepared.worktree;
+      worktreeCreated = prepared.created;
+      cwd = prepared.agentCwd;
+    }
 
     const ws: Workspace = {
       id,
@@ -357,6 +384,7 @@ export class JidokaHarness {
       ...(parent && opts.notifyParent === false ? { notifyParent: false } : {}),
       ...(parent && opts.outliveParent ? { outliveParent: true } : {}),
       account: claudeProfileFromEngine(opts.engine) ?? "default",
+      worktree,
       createdAt: Date.now(),
       updatedAt: Date.now(),
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
@@ -377,12 +405,18 @@ export class JidokaHarness {
 
     if (backend === "tmux" && agentEnv) {
       const sessionName = tmuxSessionNameFor(id);
-      await this.tmux.createSession({
-        sessionName,
-        cwd,
-        command: this.agentCommand(ws),
-        sessionEnv: sessionEnv(agentEnv),
-      });
+      try {
+        await this.tmux.createSession({
+          sessionName,
+          cwd,
+          command: this.agentCommand(ws),
+          sessionEnv: sessionEnv(agentEnv),
+        });
+      } catch (err) {
+        // Roll back the fresh (still clean) worktree so a failed launch leaves nothing behind.
+        if (worktree && worktreeCreated) await this.discardWorktree(worktree);
+        throw err;
+      }
       ws.externalRef = sessionName;
       ws.activity = `tmux · ${opts.engine}`;
     }
@@ -401,6 +435,8 @@ export class JidokaHarness {
     if (ws.externalRef) this.hierarchy.markSessionStarted(ws.id);
     this.store.scheduleSave();
     this.emit({ type: "workspace_updated", workspace: ws });
+    if (worktree) this.refreshWorktreeBoard();
+    if (opts.checkpointLabel) await this.startCheckpoint(ws, opts.checkpointLabel);
 
     if (opts.prompt) {
       await this.sendMessage(ws.id, opts.prompt);
@@ -632,13 +668,19 @@ export class JidokaHarness {
   }
 
   /** Kills ws and its descendants (except --outlive-parent children, which become roots). */
-  async removeWorkspace(idOrName: string): Promise<void> {
+  async removeWorkspace(idOrName: string): Promise<WorkspaceRemovalResult> {
     const ws = this.findWorkspace(idOrName);
-    if (!ws) return;
-    await this.hierarchy.removeTree(ws, (w) => this.removeSingleWorkspace(w));
+    if (!ws) return { ok: true };
+    const warnings: string[] = [];
+    await this.hierarchy.removeTree(ws, async (w) => {
+      const warning = await this.removeSingleWorkspace(w);
+      if (warning) warnings.push(w.id === ws.id ? warning : `${w.name}: ${warning}`);
+    });
+    return warnings.length > 0 ? { ok: true, warning: warnings.join("; ") } : { ok: true };
   }
 
-  private async removeSingleWorkspace(ws: Workspace): Promise<void> {
+  /** Returns a warning when git cleanup left something behind (a dirty worktree that was kept). */
+  private async removeSingleWorkspace(ws: Workspace): Promise<string | undefined> {
     if (ws.backend === "tmux" && ws.externalRef) {
       await this.tmux.killSession(ws.externalRef);
     } else {
@@ -649,6 +691,83 @@ export class JidokaHarness {
     state.workspaces = state.workspaces.filter((w) => w.id !== ws.id);
     this.store.scheduleSave();
     this.emit({ type: "workspace_removed", id: ws.id });
+
+    const worktreeInUse = Boolean(ws.worktree) && state.workspaces.some((w) => w.worktree?.path === ws.worktree?.path);
+    const warning = await releaseWorkspaceGit(ws, { worktreeInUse });
+    if (warning) this.notify(`${ws.name}: worktree kept`, warning, "warning");
+    if (ws.worktree) this.refreshWorktreeBoard();
+    return warning;
+  }
+
+  // ---- Git worktrees & checkpoints ----
+
+  private async discardWorktree(worktree: WorkspaceWorktree): Promise<void> {
+    try {
+      const res = await removeJidokaWorktree(worktree);
+      if (res.warning) logEvent("warn", "harness", "worktree_rollback_incomplete", { path: worktree.path, warning: res.warning });
+    } catch (err) {
+      logEvent("error", "harness", "worktree_rollback_failed", { path: worktree.path, error: errorMessage(err) });
+    }
+  }
+
+  /** A failed start checkpoint must not block the agent, but the user has to see it. */
+  private async startCheckpoint(ws: Workspace, label: string): Promise<void> {
+    const res = await autoCheckpoint(ws, label);
+    if (res.kind !== "failed") return;
+    this.appendMessage(ws, {
+      id: crypto.randomUUID(),
+      role: "system",
+      content: `Warning: start checkpoint not created, rollback to the start state is unavailable. ${res.error}`,
+      timestamp: Date.now(),
+    });
+    this.emit({ type: "workspace_updated", workspace: ws });
+    this.store.scheduleSave();
+    this.notify(`${ws.name}: checkpoint failed`, res.error.slice(0, 200), "warning", ws.id);
+  }
+
+  private refreshWorktreeBoard(): void {
+    this.refreshOps(true).catch((err: unknown) => {
+      logEvent("warn", "harness", "worktree_board_refresh_failed", { error: errorMessage(err) });
+    });
+  }
+
+  private requireWorkspace(idOrName: string): Workspace {
+    const ws = this.findWorkspace(idOrName);
+    if (!ws) throw new ValidationError(`Workspace not found: ${idOrName}`);
+    return ws;
+  }
+
+  async checkpointWorkspace(idOrName: string, label: string): Promise<Checkpoint> {
+    const ws = this.requireWorkspace(idOrName);
+    return createCheckpoint(ws.cwd, ws.id, label);
+  }
+
+  async listWorkspaceCheckpoints(idOrName: string): Promise<Checkpoint[]> {
+    const ws = this.requireWorkspace(idOrName);
+    return listCheckpoints(ws.cwd, ws.id);
+  }
+
+  /** Restore a checkpoint: refuses while the agent works unless forced; always interrupts and snapshots first. */
+  async rollbackWorkspace(idOrName: string, checkpointId: number, opts: { force?: boolean } = {}): Promise<RollbackResult> {
+    const ws = this.requireWorkspace(idOrName);
+    const busy = ws.status === "working" || this.chat.isRunning(ws.id);
+    if (busy && !opts.force) {
+      throw new ValidationError(`${ws.name} is working; interrupt it first or pass force to roll back anyway`);
+    }
+    // An agent writing files mid-restore would interleave with checkout-index.
+    if (busy) await this.interruptWorkspace(ws.id);
+    const result = await restoreCheckpoint(ws.cwd, ws.id, checkpointId);
+    this.appendMessage(ws, {
+      id: crypto.randomUUID(),
+      role: "system",
+      content: `Rolled back files to checkpoint #${result.restored.id} (${result.restored.label}); previous state saved as #${result.preRollback.id}.${skippedNote(result)}`,
+      timestamp: Date.now(),
+    });
+    ws.updatedAt = Date.now();
+    this.store.scheduleSave();
+    this.emit({ type: "workspace_updated", workspace: ws });
+    this.notify(`${ws.name} rolled back`, `Restored checkpoint #${result.restored.id}; undo with #${result.preRollback.id}.`, "success", ws.id);
+    return result;
   }
 
   /** Forwarded from `jidoka hook <event>`; `signal` aborts when the hook process disconnects. */
@@ -728,6 +847,7 @@ export class JidokaHarness {
     crewId: string;
     cwd?: string;
     autoStart?: boolean;
+    worktree?: boolean;
   }): Promise<CrewJob> {
     const member = this.store.getState().crew.find((c) => c.id === opts.crewId);
     if (!member) throw new Error(`Crew member not found: ${opts.crewId}`);
@@ -739,6 +859,7 @@ export class JidokaHarness {
       crewId: member.id,
       cwd: opts.cwd || member.defaultCwd,
       status: "todo",
+      worktree: opts.worktree === true ? true : undefined,
       createdAt: Date.now(),
       updatedAt: Date.now(),
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
@@ -774,6 +895,9 @@ export class JidokaHarness {
         cwd: job.cwd,
         crewId: member.id,
         jobId: job.id,
+        worktree: job.worktree === true,
+        reuseWorktree: job.worktreeInfo,
+        checkpointLabel: `job start: ${job.title}`,
         prompt: `Job: ${job.title}\n\nInstructions:\n${job.instructions}`,
       });
     } catch (err) {
@@ -785,6 +909,7 @@ export class JidokaHarness {
       throw err;
     }
     job.workspaceId = ws.id;
+    if (ws.worktree) job.worktreeInfo = ws.worktree;
     this.store.scheduleSave();
     this.emit({ type: "jobs_updated", jobs: this.store.getState().jobs });
     return job;
