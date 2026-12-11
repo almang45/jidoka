@@ -1,83 +1,20 @@
 #!/usr/bin/env node
 import "./legacyEnv.js";
-import net from "node:net";
 import path from "node:path";
 import type { ScheduledPrompt, Space, StatusExplanation, Workspace, WorkspaceRemovalResult } from "@nakhoda/shared";
 import { runKnowledgeCommand } from "./knowledge.js";
 import { formatSpaceGroups, runSpaceCommand } from "./spaceCommands.js";
-import { resolveCliSocketPath } from "@nakhoda/shared/paths";
+import { resolveCliSocketPaths } from "@nakhoda/shared/paths";
+import { request, type RequestOptions } from "./socketClient.js";
 import { runHook } from "./hook.js";
 import { runReport, runWait } from "./hierarchyCommands.js";
-import { GIT_COMMANDS, reportRemoval, reportWorktree, requestTimeoutMs, runGitCommand } from "./gitCommands.js";
+import { GIT_COMMANDS, reportRemoval, reportWorktree, runGitCommand } from "./gitCommands.js";
 
 // Same resolver as the daemon's DataStore, so both agree on NAKHODA_DATA and the XDG rules.
-const SOCKET_PATH = resolveCliSocketPath();
-// Non-waiting commands answer quickly; `ops` refreshes kubectl/gcloud/gh and is the slowest.
-const REQUEST_TIMEOUT_MS = 60_000;
+const SOCKET_PATHS = resolveCliSocketPaths();
 
-function callSocket(
-  cmd: string,
-  args: Record<string, unknown> = {},
-  opts: { wait?: boolean; timeoutMs?: number } = {}
-): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const conn = net.createConnection(SOCKET_PATH);
-    let buf = "";
-    let settled = false;
-
-    const settle = (fn: () => void): void => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      fn();
-    };
-
-    // `send --wait` blocks for a whole agent turn, so only bounded commands get a timeout.
-    const timeoutMs = opts.timeoutMs ?? requestTimeoutMs(cmd, REQUEST_TIMEOUT_MS);
-    const timer = opts.wait
-      ? null
-      : setTimeout(() => {
-          settle(() =>
-            reject(new Error(`Timed out after ${timeoutMs / 1000}s waiting for the daemon (${cmd})`))
-          );
-          conn.destroy();
-        }, timeoutMs);
-
-    conn.on("connect", () => {
-      conn.write(`${JSON.stringify({ cmd, args })}\n`);
-    });
-
-    conn.on("data", (chunk) => {
-      buf += chunk.toString("utf8");
-      const idx = buf.indexOf("\n");
-      if (idx < 0) return;
-      const line = buf.slice(0, idx);
-      conn.end();
-      settle(() => {
-        try {
-          const parsed = JSON.parse(line) as { ok: boolean; data?: unknown; error?: string };
-          if (parsed.ok) resolve(parsed.data);
-          else reject(new Error(parsed.error || "Unknown daemon error"));
-        } catch (err) {
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
-    });
-
-    conn.on("error", (err) => {
-      settle(() =>
-        reject(
-          new Error(
-            `Cannot connect to Nakhoda daemon at ${SOCKET_PATH} (${err.message}). Is the daemon running?`
-          )
-        )
-      );
-    });
-
-    conn.on("close", () => {
-      settle(() => reject(new Error(`Nakhoda daemon closed the connection without a response (${cmd})`)));
-    });
-  });
+function callSocket(cmd: string, args: Record<string, unknown> = {}, opts: RequestOptions = {}): Promise<unknown> {
+  return request(SOCKET_PATHS, cmd, args, opts);
 }
 
 function usage(): void {

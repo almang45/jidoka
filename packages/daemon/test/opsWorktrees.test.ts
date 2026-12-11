@@ -41,6 +41,17 @@ describe("Worktree Board", { timeout: 30_000 }, () => {
     expect(items.find((w) => w.branch === "nakhoda/agent")).toMatchObject({ nakhoda: true, dirty: 0 });
   });
 
+  it("lists a repo with 0.2 .jidoka/worktrees by the repo path", async () => {
+    const roots = path.join(tmp, "roots");
+    const repo = path.join(roots, "old");
+    await makeRepo(repo);
+    git(repo, "worktree", "add", "-q", "-b", "jidoka/legacy", path.join(repo, ".jidoka", "worktrees", "legacy"));
+    vi.stubEnv("NAKHODA_WORKTREE_ROOTS", roots);
+
+    const repos = await new OpsManager().readWorktrees(true);
+    expect(repos.map((r) => r.path)).toEqual([repo]);
+  });
+
   it("always lists repos hosting workspace worktrees, rescanning when that set changes", async () => {
     vi.stubEnv("NAKHODA_WORKTREE_ROOTS", path.join(tmp, "empty-root"));
     await fs.mkdir(path.join(tmp, "empty-root"));

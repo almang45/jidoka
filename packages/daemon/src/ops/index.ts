@@ -90,6 +90,9 @@ function iniValue(text: string, section: string, key: string): string | null {
   return null;
 }
 
+// Must match every pattern the find below prunes at, or a 0.2 repo is listed by its worktrees folder.
+const WORKTREE_PARENT_RE = new RegExp(String.raw`/\.(claude|nakhoda|${LEGACY_APP_NAME})/worktrees$`);
+
 export class OpsManager {
   private readonly home = os.homedir();
   private readonly andonDir = path.join(this.home, ".cache", "claude-andon", "sessions");
@@ -520,7 +523,7 @@ export class OpsManager {
         .split("\n")
         .filter(Boolean)
         .slice(0, 15)
-        .map((dir) => dir.replace(/\/\.(claude|nakhoda)\/worktrees$/, ""));
+        .map((dir) => dir.replace(WORKTREE_PARENT_RE, ""));
     } catch (err) {
       logEvent("debug", "ops", "worktree_scan_failed", { error: errorMessage(err) });
       return [];

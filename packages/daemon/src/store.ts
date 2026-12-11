@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import { resolveLegacyDataDir, resolveNakhodaPaths } from "@nakhoda/shared/paths";
+import { resolveLegacyDataDir, resolveLegacySocketPath, resolveNakhodaPaths } from "@nakhoda/shared/paths";
 import { adoptLegacyDataDir, rewriteLegacyPaths } from "./legacyDataDir.js";
 import { assertValidToken } from "./auth.js";
 import { logEvent } from "./log.js";
@@ -34,6 +34,8 @@ export class DataStore {
   readonly socketPath: string;
   readonly privateSocketDir: string | null;
   readonly memoryDir: string;
+  /** Control socket of a 0.2 daemon on the same data; it must not be live while the data is adopted. */
+  readonly legacySocketPath: string;
   /** The 0.2 data dir, adopted on first start; null for a pinned data dir. */
   private readonly legacyDataDir: string | null;
   private state: PersistedState = {
@@ -55,6 +57,7 @@ export class DataStore {
     this.privateSocketDir = paths.privateSocketDir;
     this.memoryDir = path.join(this.dataDir, "memory");
     this.legacyDataDir = resolveLegacyDataDir(dataDir);
+    this.legacySocketPath = resolveLegacySocketPath(dataDir);
   }
 
   async init(): Promise<void> {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   adoptLegacyEnv,
-  resolveCliSocketPath,
+  resolveCliSocketPaths,
   resolveLegacyDataDir,
   resolveNakhodaPaths,
 } from "@nakhoda/shared/paths";
@@ -61,13 +61,12 @@ describe("jidoka → nakhoda upgrade compatibility", () => {
       expect(resolveLegacyDataDir(undefined, {}, "darwin")).toBe(path.join(os.homedir(), ".local", "share", "jidoka"));
     });
 
-    it("lets the CLI fall back from an inherited socket that no longer exists", async () => {
-      const live = path.join(tmp, "live.sock");
-      await fs.writeFile(live, "");
-      expect(resolveCliSocketPath({ NAKHODA_SOCKET: live })).toBe(live);
-      expect(resolveCliSocketPath({ NAKHODA_SOCKET: path.join(tmp, "jidoka.sock"), NAKHODA_DATA: tmp })).toBe(
-        path.join(tmp, "nakhoda.sock")
-      );
+    it("has the CLI try an inherited socket first, then the default", () => {
+      const old = path.join(tmp, "jidoka.sock");
+      const fallback = path.join(tmp, "nakhoda.sock");
+      expect(resolveCliSocketPaths({ NAKHODA_SOCKET: old, NAKHODA_DATA: tmp })).toEqual([old, fallback]);
+      expect(resolveCliSocketPaths({ NAKHODA_SOCKET: fallback, NAKHODA_DATA: tmp })).toEqual([fallback]);
+      expect(resolveCliSocketPaths({ NAKHODA_DATA: tmp })).toEqual([fallback]);
     });
   });
 
@@ -83,7 +82,15 @@ describe("jidoka → nakhoda upgrade compatibility", () => {
       await expect(fs.readlink(legacy)).resolves.toBe("nakhoda");
       await expect(fs.readFile(path.join(legacy, "memory", "lead.md"), "utf8")).resolves.toBe("notes");
 
-      // Second start: the old path is now our symlink, so nothing happens.
+      // Later starts: the old path is our symlink, so nothing moves but paths under it are still repointed.
+      await expect(adoptLegacyDataDir(legacy, next)).resolves.toBe(legacy);
+      await expect(fs.readlink(legacy)).resolves.toBe("nakhoda");
+
+      // A link to somewhere else, or a dangling one, is not ours.
+      const elsewhere = path.join(tmp, "elsewhere");
+      await fs.mkdir(elsewhere);
+      await expect(adoptLegacyDataDir(legacy, elsewhere)).resolves.toBeNull();
+      await fs.rm(next, { recursive: true });
       await expect(adoptLegacyDataDir(legacy, next)).resolves.toBeNull();
     });
 
@@ -147,6 +154,15 @@ describe("jidoka → nakhoda upgrade compatibility", () => {
       const saved = JSON.parse(await fs.readFile(path.join(next, "state.json"), "utf8")) as { crew: Array<{ memoryPath: string }> };
       expect(saved.crew[0].memoryPath).toBe(path.join(next, "memory", "jidoka-lead.md"));
       await expect(fs.readlink(legacy)).resolves.toBe("nakhoda");
+
+      // A crash before that flush leaves old paths behind: the next start still repoints them.
+      const stale = JSON.parse(await fs.readFile(path.join(next, "state.json"), "utf8")) as { crew: Array<{ memoryPath: string }> };
+      stale.crew[0].memoryPath = memoryPath;
+      await fs.writeFile(path.join(next, "state.json"), JSON.stringify(stale));
+      const again = new DataStore();
+      await again.init();
+      expect(again.getState().crew[0].memoryPath).toBe(path.join(next, "memory", "jidoka-lead.md"));
+      expect(again.legacySocketPath).toBe(path.join(legacy, "jidoka.sock"));
     });
   });
 

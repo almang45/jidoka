@@ -12,14 +12,26 @@ async function lstatOrNull(p: string): Promise<Stats | null> {
   }
 }
 
+async function linksTo(link: string, dir: string): Promise<boolean> {
+  try {
+    return (await fs.realpath(link)) === (await fs.realpath(dir));
+  } catch (err) {
+    // A dangling link points nowhere we own.
+    if (errorCode(err) === "ENOENT") return false;
+    throw err;
+  }
+}
+
 /**
  * Moves the 0.2 data dir to its nakhoda path and leaves a symlink behind, because sessions started by 0.2
- * keep running and their Claude hooks call `<old data dir>/bin/jidoka`. Returns the old dir when it moved.
+ * keep running and their Claude hooks call `<old data dir>/bin/jidoka`. Returns the old dir when it has been
+ * adopted, now or on an earlier start, so its stored paths keep being repointed until that sticks.
  * Never merges: when both dirs exist the old one is left alone and logged.
  */
 export async function adoptLegacyDataDir(legacyDir: string | null, dataDir: string): Promise<string | null> {
   if (!legacyDir || legacyDir === dataDir) return null;
   const legacy = await lstatOrNull(legacyDir);
+  if (legacy?.isSymbolicLink()) return (await linksTo(legacyDir, dataDir)) ? legacyDir : null;
   if (!legacy?.isDirectory()) return null;
 
   if (await lstatOrNull(dataDir)) {

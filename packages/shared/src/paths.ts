@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -74,14 +73,24 @@ export function resolveLegacyDataDir(
   return resolveFor(LEGACY_APP_NAME, undefined, env, platform).dataDir;
 }
 
+/** Where a 0.2 daemon for the same data dir listens, so startup can refuse to migrate under it. */
+export function resolveLegacySocketPath(
+  explicitDataDir?: string,
+  env: Env = process.env,
+  platform: NodeJS.Platform = process.platform
+): string {
+  return resolveFor(LEGACY_APP_NAME, explicitDataDir, env, platform).socketPath;
+}
+
 /**
- * CLI view: an inherited NAKHODA_SOCKET (set for every agent the daemon spawns) wins while it exists.
- * Agents started by 0.2 carry the old socket path, which is gone after the upgrade.
+ * CLI view, in the order to try: an inherited NAKHODA_SOCKET (set for every agent the daemon spawns), then the
+ * default. Agents started by 0.2 carry the old socket path, which may still exist as a dead file after the upgrade,
+ * so the caller falls through to the default whenever nothing listens on the first.
  */
-export function resolveCliSocketPath(env: Env = process.env): string {
+export function resolveCliSocketPaths(env: Env = process.env): string[] {
+  const fallback = resolveNakhodaPaths(undefined, env).socketPath;
   const inherited = env.NAKHODA_SOCKET;
-  if (inherited && fs.existsSync(inherited)) return inherited;
-  return resolveNakhodaPaths(undefined, env).socketPath;
+  return inherited && inherited !== fallback ? [inherited, fallback] : [fallback];
 }
 
 export interface LegacyEnvAdoption {

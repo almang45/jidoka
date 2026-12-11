@@ -219,6 +219,11 @@ export async function startServer(options: {
   if (await isControlSocketLive(socketPath)) {
     throw new Error(`Nakhoda daemon already running (control socket ${socketPath} is accepting connections)`);
   }
+  // A live 0.2 daemon keeps writing state.json through the old path, undoing the migration init is about to do.
+  const legacySocketPath = harness.store.legacySocketPath;
+  if (await isControlSocketLive(legacySocketPath)) {
+    throw new Error(`Jidoka 0.2 is still running (control socket ${legacySocketPath}); quit it, then start Nakhoda`);
+  }
   // Before init: restored workspaces may run git (worktree checks) right away.
   await configureGitSshAuthSock();
   await harness.init();
