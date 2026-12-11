@@ -55,6 +55,22 @@ describe("applyPaneTitles", () => {
     expect(chat.title).toBeUndefined();
   });
 
+  it("keeps a raw shell's own name but titles a Herdr import", () => {
+    const shell = ws("s", { engine: "shell" });
+    const herdr = ws("h", { engine: "shell", herdr: { address: "t2t" } as Workspace["herdr"] });
+    const changed = applyPaneTitles(
+      [shell, herdr],
+      [
+        { name: "jd-s", title: "me@box: ~/repo" },
+        { name: "jd-h", title: "✳ Orchestrator plugin" },
+      ],
+      hosts
+    );
+    expect(changed).toEqual([herdr]);
+    expect(shell.title).toBeUndefined();
+    expect(herdr.title).toBe("Orchestrator plugin");
+  });
+
   it("skips workspaces without a live session", () => {
     const a = ws("a");
     expect(applyPaneTitles([a, ws("x", { externalRef: undefined })], [], hosts)).toEqual([]);
