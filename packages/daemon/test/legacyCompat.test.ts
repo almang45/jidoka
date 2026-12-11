@@ -178,6 +178,52 @@ describe("jidoka → nakhoda upgrade compatibility", () => {
       await expect(tmux.adoptLegacySocket()).resolves.toBe(false);
       expect(tmux.getSocketName()).toBe("pinned");
     });
+
+    async function fakeTmux(script: string): Promise<TmuxBackend> {
+      const bin = path.join(tmp, "tmux");
+      await fs.writeFile(bin, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      vi.stubEnv("NAKHODA_TMUX_SOCKET", "");
+      const tmux = new TmuxBackend();
+      vi.spyOn(tmux, "ensureSupported").mockResolvedValue(bin);
+      return tmux;
+    }
+
+    it("stays on the jidoka server while it still has sessions", async () => {
+      const tmux = await fakeTmux('[ "$2" = jidoka ] && printf "a\\nb\\n"');
+      await expect(tmux.adoptLegacySocket()).resolves.toBe(true);
+      expect(tmux.getSocketName()).toBe("jidoka");
+    });
+
+    it("moves on when the jidoka server is empty, absent or tmux is unusable", async () => {
+      const empty = await fakeTmux("exit 0");
+      await expect(empty.adoptLegacySocket()).resolves.toBe(false);
+      expect(empty.getSocketName()).toBe("nakhoda");
+
+      const absent = await fakeTmux("echo 'no server running' >&2; exit 1");
+      await expect(absent.adoptLegacySocket()).resolves.toBe(false);
+
+      const missing = new TmuxBackend();
+      vi.spyOn(missing, "ensureSupported").mockRejectedValue(new Error("tmux not found"));
+      await expect(missing.adoptLegacySocket()).resolves.toBe(false);
+    });
+  });
+
+  describe("legacy env adoption at daemon start", () => {
+    it("adopts JIDOKA_* names and warns about shadowed ones", async () => {
+      const writes = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      vi.stubEnv("JIDOKA_ONLY_OLD", "1");
+      vi.stubEnv("JIDOKA_BOTH", "old");
+      vi.stubEnv("NAKHODA_BOTH", "new");
+      vi.resetModules();
+      await import("../src/legacyEnv.js");
+      expect(process.env.NAKHODA_ONLY_OLD).toBe("1");
+      expect(process.env.NAKHODA_BOTH).toBe("new");
+      expect(process.env.JIDOKA_ONLY_OLD).toBeUndefined();
+      const events = writes.mock.calls.map((c) => String(c[0]));
+      expect(events.some((e) => e.includes("legacy_env_adopted"))).toBe(true);
+      expect(events.some((e) => e.includes("legacy_env_ignored"))).toBe(true);
+      delete process.env.NAKHODA_ONLY_OLD;
+    });
   });
 
   describe("checkpoints", { timeout: 30_000 }, () => {

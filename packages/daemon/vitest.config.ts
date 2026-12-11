@@ -22,7 +22,9 @@ export default defineConfig({
     unstubEnvs: true,
     coverage: {
       provider: "v8",
-      include: ["src/**/*.ts"],
+      // shared/src/paths.ts is Node-only and exercised here through the alias above; shared has no test runner.
+      include: ["src/**/*.ts", "../shared/src/paths.ts"],
+      allowExternal: true,
       // Sonar runs from the repo root, so lcov paths must be repo-relative (packages/daemon/src/...).
       reporter: ["text", "text-summary", ["lcov", { projectRoot: "../.." }], "json-summary"],
       reportsDirectory: "coverage",
