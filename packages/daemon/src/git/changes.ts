@@ -3,7 +3,7 @@ import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import type { ChangedFile, ChangeStatus, FileDiff, WorkspaceChanges } from "@jidoka/shared";
 import { NotFoundError } from "../knowledgeRoutes.js";
-import { errorCode } from "../log.js";
+import { errorCode, errorMessage, logEvent } from "../log.js";
 import { ValidationError } from "../runtime/engines.js";
 import { runGit, tryGit } from "./gitExec.js";
 import { gitTopLevel } from "./worktree.js";
@@ -139,10 +139,12 @@ async function untrackedCounts(top: string, rel: string): Promise<Counts> {
     if (content.kind === "text") return { additions: splitLines(content.text).length, deletions: 0, binary: false };
     return { additions: null, deletions: 0, binary: content.kind === "binary" };
   } catch (err) {
-    // The file vanished between status and read: an agent is still writing; counts are cosmetic.
     const code = errorCode(err);
-    if (code === "ENOENT" || code === "ENOTDIR") return { additions: null, deletions: 0, binary: false };
-    throw err;
+    if (!code) throw err;
+    // Counts are cosmetic: a file that vanished mid-write or that git lists but we cannot read (EACCES from a
+    // container's root-owned output) must not take the whole list down; its diff request reports the error.
+    if (code !== "ENOENT" && code !== "ENOTDIR") logEvent("debug", "git", "untracked_count_skipped", { path: rel, code, error: errorMessage(err) });
+    return { additions: null, deletions: 0, binary: false };
   }
 }
 

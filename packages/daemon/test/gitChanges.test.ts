@@ -142,6 +142,24 @@ describe("listChanges / fileDiff", { timeout: 30_000 }, () => {
     expect(await fileDiff(repo, "later.txt")).toMatchObject({ status: "added", binary: false });
   });
 
+  it.skipIf(process.getuid?.() === 0)("still lists the other changes when an untracked file is unreadable", async () => {
+    await write("seed.txt", "s\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "init");
+    await write("locked.txt", "secret\n");
+    await fs.chmod(path.join(repo, "locked.txt"), 0o000);
+    await write("open.txt", "o\n");
+    try {
+      expect((await listChanges(repo)).files).toEqual([
+        { path: "locked.txt", status: "untracked", additions: null, deletions: 0, binary: false },
+        { path: "open.txt", status: "untracked", additions: 1, deletions: 0, binary: false },
+      ]);
+      await expect(fileDiff(repo, "locked.txt")).rejects.toMatchObject({ code: "EACCES" });
+    } finally {
+      await fs.chmod(path.join(repo, "locked.txt"), 0o600);
+    }
+  });
+
   it("serves only paths git reports as changed", async () => {
     await write("clean.txt", "c\n");
     git(repo, "add", "-A");
