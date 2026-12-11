@@ -15,7 +15,7 @@ This file documents the architecture, build commands, conventions, and inter-age
 
 Supported platforms: **macOS and Linux only** (Windows is permanently out of scope). Requires **tmux >= 3.2**.
 
-Jidoka is **tmux-only**. It never shells out to the Herdr (`hc`) or Hermes Agent binaries; features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces are removed and logged once as a `warn` event listing ids/names, and on every start any leftover `jdh-*` herdr viewer session on the `jidoka` tmux socket is killed best-effort (logged, never fatal).
+Jidoka is **tmux-only**. It never shells out to the Hermes Agent binary, and runs Herdr's `hc` only for the explicit **Import from Herdr** action (`packages/daemon/src/herdr.ts`: `hc ls --json` to list live terminals, then a normal tmux workspace whose command is `<abs hc> attach <address>`, with the address validated against `^[A-Za-z0-9_-]{1,32}$`; the Herdr terminal itself is never modified); features inspired by them are implemented natively on tmux (more in follow-up PRs). Engines: `claude`, `claude:<profile>`, `agy`, `shell`. Backends: `tmux`, `chat`. State persisted by older versions is migrated on load by `packages/daemon/src/stateMigration.ts`: `herdr` workspaces are removed and logged once as a `warn` event listing ids/names, and on every start any leftover `jdh-*` herdr viewer session on the `jidoka` tmux socket is killed best-effort (logged, never fatal).
 
 ## Repository Structure
 

@@ -29,6 +29,7 @@ import { ChatPane } from "./components/ChatPane";
 import { CrewBoard } from "./components/CrewBoard";
 import { EngineSelect } from "./components/EngineSelect";
 import { WelcomeScreen } from "./components/WelcomeScreen";
+import { HerdrImportDialog } from "./components/HerdrImportDialog";
 import { SchedulesSkillsView } from "./components/SchedulesSkillsView";
 import { OpsDrawer } from "./components/OpsDrawer";
 import { ApprovalPrompt } from "./components/ApprovalPrompt";
@@ -85,6 +86,7 @@ export function App() {
 
   // New workspace modal
   const [showNew, setShowNew] = useState(false);
+  const [showHerdr, setShowHerdr] = useState(false);
   const [newName, setNewName] = useState("");
   const [newEngine, setNewEngine] = useState<AgentEngine>("claude");
   const [newBackend, setNewBackend] = useState<RuntimeBackend>("tmux");
@@ -264,6 +266,7 @@ export function App() {
             setActiveId(created.id);
             setNav("workspace");
           }}
+          onImportHerdr={() => setShowHerdr(true)}
         />
       );
     }
@@ -500,15 +503,36 @@ export function App() {
         </div>
       </div>
 
+      {showHerdr && (
+        <HerdrImportDialog
+          onClose={() => setShowHerdr(false)}
+          onOpenWorkspace={(id) => {
+            setActiveId(id);
+            setNav("workspace");
+          }}
+        />
+      )}
+
       {/* New Workspace Modal */}
       {showNew && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#111622] p-5 space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-100">Launch Agent / Terminal</h2>
-              <button onClick={() => setShowNew(false)} className="text-slate-400">
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => {
+                    setShowNew(false);
+                    setShowHerdr(true);
+                  }}
+                  className="text-[11px] text-indigo-300 hover:text-indigo-200"
+                >
+                  Import from Herdr…
+                </button>
+                <button onClick={() => setShowNew(false)} className="text-slate-400">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
             <input
               value={newName}

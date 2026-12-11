@@ -5,6 +5,7 @@ import type {
   CrewJob,
   CrewMember,
   DeliveryChannelsState,
+  HerdrTerminalList,
   JidokaSettings,
   MemoryFile,
   MemoryKind,
@@ -72,6 +73,11 @@ export const api = {
     await req<{ ok: boolean }>("/api/auth/check");
     markAuthorized();
   },
+
+  listHerdrTerminals: () => req<HerdrTerminalList>("/api/herdr/terminals"),
+
+  importHerdrTerminal: (address: string) =>
+    req<Workspace>("/api/herdr/import", { method: "POST", body: JSON.stringify({ address }) }),
 
   createWorkspace: (payload: {
     name?: string;
