@@ -36,6 +36,8 @@ import { ApprovalPrompt } from "./components/ApprovalPrompt";
 import { maybeOsNotify, requestOsNotifyPermissionOnFirstGesture } from "./osNotify";
 import { childStatusSummary, flattenWorkspaceTree } from "./workspaceTree";
 import { MemoryView } from "./components/MemoryView";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { isDesktop } from "./updater";
 
 type NavMode = "workspace" | "crew" | "schedules" | "memory";
 
@@ -503,6 +505,7 @@ export function App() {
         </div>
       </div>
 
+      {isDesktop() && <UpdateBanner />}
       {showHerdr && (
         <HerdrImportDialog
           onClose={() => setShowHerdr(false)}

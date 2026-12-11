@@ -56,7 +56,7 @@ Tailscale address with `--bind 100.x.y.z:3210`; every API and terminal request s
 
 ## Native Desktop Apps (macOS + Linux — Tauri v2)
 
-Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the compiled daemon and the `jidoka` CLI as sidecars, adds a native system tray, OS notifications, and signed auto-updates from GitHub Releases (`latest.json`).
+Jidoka includes a **Tauri v2** desktop shell (`src-tauri/`) that bundles the compiled daemon and the `jidoka` CLI as sidecars, adds a native system tray, OS notifications, and signed auto-updates from GitHub Releases (`latest.json`). The app checks on launch, every six hours and from the tray's **Check for Updates…**; when a release is newer it offers **Download & restart**, which verifies the signature, installs, stops the daemon sidecar and relaunches. Agents keep running because their tmux sessions outlive the daemon. **Later** hides that version until you check from the tray. Builds without an updater `pubkey` never check (the tray item is disabled). Installs older than the first release with this banner (v0.2.0) must be updated by hand once.
 
 Desktop releases cover:
 
@@ -80,7 +80,7 @@ Windows is not supported: terminals and agent sessions run on tmux (>= 3.2, cont
 
 ### Local desktop dev
 
-Requires Rust, Bun and the Tauri CLI (on Linux, also the WebKitGTK 4.1 / appindicator dev packages listed in `.github/workflows/release.yml`). The committed config has an empty updater `pubkey`, so local builds start fine but update checks fail verification by design.
+Requires Rust, Bun and the Tauri CLI (on Linux, also the WebKitGTK 4.1 / appindicator dev packages listed in `.github/workflows/release.yml`). The committed config has an empty updater `pubkey`, so local builds start fine and the updater stays off.
 
 ```bash
 pnpm build
