@@ -27,6 +27,8 @@ import { TopOpsBar } from "./components/TopOpsBar";
 import { TerminalPane } from "./components/TerminalPane";
 import { ChatPane } from "./components/ChatPane";
 import { CrewBoard } from "./components/CrewBoard";
+import { EngineSelect } from "./components/EngineSelect";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import { SchedulesSkillsView } from "./components/SchedulesSkillsView";
 import { OpsDrawer } from "./components/OpsDrawer";
 import { ApprovalPrompt } from "./components/ApprovalPrompt";
@@ -71,6 +73,7 @@ export function App() {
   const [jobs, setJobs] = useState<CrewJob[]>([]);
   const [schedules, setSchedules] = useState<ScheduledPrompt[]>([]);
   const [ops, setOps] = useState<OpsSnapshot | null>(null);
+  const accounts = useMemo(() => ops?.accountGuard.availableAccounts ?? [], [ops]);
   const [toasts, setToasts] = useState<NotificationToast[]>([]);
 
   const [nav, setNav] = useState<NavMode>("workspace");
@@ -252,38 +255,14 @@ export function App() {
   const renderWorkspacePane = (ws: Workspace | null) => {
     if (!ws) {
       return (
-        <div className="flex h-full flex-col items-center justify-center bg-[#0b0e14] p-6 text-center">
-          <div className="mb-4 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-700/80 shadow-lg">
-            <img src="/icon-192.png" alt="Jidoka" className="h-full w-full object-cover" />
-          </div>
-          <h2 className="text-base font-semibold text-slate-100">Welcome to Jidoka</h2>
-          <p className="mt-1 max-w-md text-xs text-slate-400 leading-relaxed">
-            Unified AI Agent Factory Harness running Claude CLI and Antigravity CLI on tmux, with
-            split panes, Crew Kanban, scheduled prompts, and Andon ops telemetry.
-          </p>
-          <div className="mt-5 flex flex-wrap justify-center gap-2">
-            {(
-              [
-                ["Claude Tmux", "claude", "tmux"],
-                ["Claude Chat", "claude", "chat"],
-                ["Antigravity (agy)", "agy", "tmux"],
-                ["Tmux Shell", "shell", "tmux"],
-              ] as const
-            ).map(([label, engine, backend]) => (
-              <button
-                key={label}
-                onClick={async () => {
-                  const created = await api.createWorkspace({ engine, backend });
-                  setActiveId(created.id);
-                  setNav("workspace");
-                }}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-indigo-500 hover:bg-slate-800"
-              >
-                + {label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <WelcomeScreen
+          accounts={accounts}
+          onCreate={async (engine, backend) => {
+            const created = await api.createWorkspace({ engine, backend });
+            setActiveId(created.id);
+            setNav("workspace");
+          }}
+        />
       );
     }
 
@@ -474,13 +453,14 @@ export function App() {
               <CrewBoard
                 crew={crew}
                 jobs={jobs}
+                accounts={accounts}
                 onOpenWorkspace={(id) => {
                   setActiveId(id);
                   setNav("workspace");
                 }}
               />
             ) : nav === "schedules" ? (
-              <SchedulesSkillsView schedules={schedules} />
+              <SchedulesSkillsView schedules={schedules} accounts={accounts} />
             ) : nav === "memory" ? (
               <MemoryView
                 onOpenWorkspace={(id) => {
@@ -558,20 +538,13 @@ export function App() {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-[10px] uppercase text-slate-400 mb-1">Engine</label>
-                <select
+                <EngineSelect
                   value={newEngine}
-                  onChange={(e) => setNewEngine(e.target.value as AgentEngine)}
+                  onChange={setNewEngine}
+                  accounts={accounts}
+                  shell
                   className="w-full rounded-lg border border-slate-700 bg-black/40 px-2.5 py-2 text-slate-100"
-                >
-                  <option value="claude">Claude (default)</option>
-                  {(ops?.accountGuard.availableAccounts ?? []).map((acc) => (
-                    <option key={acc} value={`claude:${acc}`}>
-                      Claude ({acc})
-                    </option>
-                  ))}
-                  <option value="agy">Antigravity CLI (agy)</option>
-                  <option value="shell">Raw Shell</option>
-                </select>
+                />
               </div>
               <div>
                 <label className="block text-[10px] uppercase text-slate-400 mb-1">Runtime Backend</label>
