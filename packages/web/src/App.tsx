@@ -52,6 +52,7 @@ import { MemoryView } from "./components/MemoryView";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { isDesktop, onOpenSettings } from "./updater";
 import { SettingsView } from "./components/SettingsView";
+import { useEscape } from "./escape";
 
 type NavMode = "workspace" | "crew" | "schedules" | "memory" | "settings";
 
@@ -145,15 +146,10 @@ export function App() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!showNew) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      // A field that handles Escape itself (an open picker) calls preventDefault first.
-      if (e.key === "Escape" && !e.defaultPrevented) setShowNew(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showNew]);
+  useEscape(showNew, () => setShowNew(false));
+  useEscape(opsDrawerOpen, () => setOpsDrawerOpen(false));
+  // Crew, Schedules, Memory and Settings go back to the workspaces once no popup is left open.
+  useEscape(nav !== "workspace", () => setNav("workspace"), true);
 
   useEffect(() => {
     if (!showNew) return;
@@ -435,6 +431,43 @@ export function App() {
             )}
           </button>
 
+        </div>
+
+        {/* Live Workspaces List (cmux sidebar with status dots & orange notification rings) */}
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Active Agents & Terminals
+          </div>
+          <SpaceBar
+            spaces={spaces}
+            workspaces={workspaces}
+            filter={spaceFilter}
+            onFilter={(f) => {
+              setSpaceFilter(f);
+              setNav("workspace");
+            }}
+            onEdit={setEditingSpace}
+          />
+          {visibleWorkspaces.length === 0 ? (
+            <div className="px-2 py-4 text-center text-[11px] text-slate-500">
+              {workspaces.length === 0 ? "No active workspaces." : "Nothing in this space yet."} Click{" "}
+              <span className="text-indigo-400">+</span> to spawn one.
+            </div>
+          ) : (
+            <WorkspaceList
+              rows={treeRows}
+              spaces={spaces}
+              grouped={groupedBySpace}
+              selectedId={nav === "workspace" ? (activeWs?.id ?? null) : null}
+              secondaryId={nav === "workspace" && splitMode ? (secondaryWs?.id ?? null) : null}
+              onSelect={handleSelectWorkspace}
+              onMove={moveToSpace}
+            />
+          )}
+        </div>
+
+        {/* Secondary navigation, kept at the bottom so the workspace list sits right under the main views */}
+        <div className="p-2 space-y-0.5 border-t border-slate-800/80 text-xs">
           <button
             onClick={() => setNav("schedules")}
             className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 font-medium ${
@@ -474,39 +507,6 @@ export function App() {
               <Settings className="h-3.5 w-3.5" /> Settings
             </span>
           </button>
-        </div>
-
-        {/* Live Workspaces List (cmux sidebar with status dots & orange notification rings) */}
-        <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Active Agents & Terminals
-          </div>
-          <SpaceBar
-            spaces={spaces}
-            workspaces={workspaces}
-            filter={spaceFilter}
-            onFilter={(f) => {
-              setSpaceFilter(f);
-              setNav("workspace");
-            }}
-            onEdit={setEditingSpace}
-          />
-          {visibleWorkspaces.length === 0 ? (
-            <div className="px-2 py-4 text-center text-[11px] text-slate-500">
-              {workspaces.length === 0 ? "No active workspaces." : "Nothing in this space yet."} Click{" "}
-              <span className="text-indigo-400">+</span> to spawn one.
-            </div>
-          ) : (
-            <WorkspaceList
-              rows={treeRows}
-              spaces={spaces}
-              grouped={groupedBySpace}
-              selectedId={nav === "workspace" ? (activeWs?.id ?? null) : null}
-              secondaryId={nav === "workspace" && splitMode ? (secondaryWs?.id ?? null) : null}
-              onSelect={handleSelectWorkspace}
-              onMove={moveToSpace}
-            />
-          )}
         </div>
 
         {/* Footer Hints */}

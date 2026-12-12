@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import { useEscape } from "../escape";
 import type { ChangedFile, ChangeStatus, FileDiff, Workspace, WorkspaceChanges } from "@nakhoda/shared";
 import { FileDiff as FileDiffIcon, GitCompare, RefreshCw, X } from "lucide-react";
 import { api } from "../api";
@@ -68,6 +69,7 @@ function DiffBody({ diff }: { diff: FileDiff }) {
 /** Header button + drawer listing uncommitted changes (against HEAD) with a per-file diff. */
 export function ChangesPanel({ workspace }: Props) {
   const [open, setOpen] = useState(false);
+  useEscape(open, () => setOpen(false));
   const [changes, setChanges] = useState<WorkspaceChanges | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);

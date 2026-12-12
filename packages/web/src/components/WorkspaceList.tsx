@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react";
+import { useEscape } from "../escape";
 import type { Space, Workspace } from "@nakhoda/shared";
 import { Bot, Check, Terminal } from "lucide-react";
 import { ApprovalPrompt } from "./ApprovalPrompt";
@@ -143,19 +144,13 @@ function MoveMenu({
 /** cmux-style sidebar list: status dots, attention rings, child summaries, grouped by space in the All view. */
 export function WorkspaceList({ rows, spaces, grouped, selectedId, secondaryId, onSelect, onMove }: Readonly<Props>) {
   const [menu, setMenu] = useState<MenuState | null>(null);
+  useEscape(menu !== null, () => setMenu(null));
 
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
     window.addEventListener("click", close);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("click", close);
   }, [menu]);
 
   const renderRow = (row: WorkspaceTreeRow) => (

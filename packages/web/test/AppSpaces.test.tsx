@@ -174,6 +174,15 @@ describe("App spaces", () => {
     expect(await screen.findByText("Working directories")).toBeTruthy();
   });
 
+  it("Escape goes back from Settings to the workspaces", async () => {
+    render(<App />);
+    FakeSocket.last?.emit(snapshot([], [work]));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull());
+  });
+
   it("closes the launch form with Escape", async () => {
     render(<App />);
     FakeSocket.last?.emit(snapshot([], [work]));

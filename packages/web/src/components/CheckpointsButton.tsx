@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { useEscape } from "../escape";
 import type { Checkpoint, Workspace } from "@nakhoda/shared";
 import { GitBranch, History, RotateCcw, Save, X } from "lucide-react";
 import { api } from "../api";
@@ -20,6 +21,8 @@ export function CheckpointsButton({ workspace }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Checkpoint | null>(null);
   const [force, setForce] = useState(false);
+  useEscape(open, () => setOpen(false));
+  useEscape(confirm !== null, () => setConfirm(null));
   const working = workspace.status === "working";
 
   const load = useCallback(async () => {

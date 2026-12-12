@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { HerdrTerminal } from "@nakhoda/shared";
 import { ValidationError, whichBin } from "./runtime/engines.js";
+import { cleanPaneTitle } from "./runtime/paneTitle.js";
+import { errorMessage, logEvent } from "./log.js";
 
 const execFileAsync = promisify(execFile);
 const HC_TIMEOUT_MS = 10_000;
@@ -62,6 +64,8 @@ export function parseHerdrList(stdout: string): Omit<HerdrTerminal, "importedAs"
     live.push({
       address: t.address,
       name: optionalLabel(t.name),
+      // hc ls has no title; listLive fills it from hc get.
+      title: null,
       agent: optionalLabel(t.agent) ?? "unknown",
       cwd: typeof t.cwd === "string" && t.cwd.startsWith("/") ? t.cwd : null,
       status: optionalLabel(t.status),
@@ -101,7 +105,19 @@ export class HerdrClient {
     } catch (err) {
       throw new HerdrUnavailableError(`hc ls failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-    return parseHerdrList(stdout);
+    const live = parseHerdrList(stdout);
+    // One hc get per terminal (a few ms each); a failure only loses that terminal's title.
+    return Promise.all(live.map(async (t) => ({ ...t, title: await this.title(bin, t.address) })));
+  }
+
+  private async title(bin: string, address: string): Promise<string | null> {
+    try {
+      const detail = JSON.parse(await this.run(bin, ["get", address])) as { title?: unknown } | null;
+      return typeof detail?.title === "string" ? cleanPaneTitle(detail.title) : null;
+    } catch (err) {
+      logEvent("warn", "herdr", "title_read_failed", { address, error: errorMessage(err) });
+      return null;
+    }
   }
 
   async attachCommand(address: string): Promise<string[]> {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useEscape } from "../escape";
 import type { HerdrTerminalList } from "@nakhoda/shared";
 import { RefreshCw, X } from "lucide-react";
 import { api } from "../api";
@@ -16,6 +17,7 @@ export function HerdrImportDialog({ onClose, onOpenWorkspace }: Readonly<Props>)
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState<string | null>(null);
+  useEscape(true, onClose);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -91,9 +93,10 @@ export function HerdrImportDialog({ onClose, onOpenWorkspace }: Readonly<Props>)
             <div key={t.address} className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-2">
               <div className="min-w-0">
                 <div className="truncate font-medium text-slate-100">
-                  {t.name ?? t.where ?? t.address} <span className="font-mono text-slate-500">{t.address}</span>
+                  {t.title ?? t.name ?? t.where ?? t.address} <span className="font-mono text-slate-500">{t.address}</span>
                 </div>
                 <div className="truncate text-[11px] text-slate-400">
+                  {t.title && t.where ? `${t.where} · ` : ""}
                   {t.agent}
                   {t.status ? ` · ${t.status}` : ""}
                   {t.cwd ? ` · ${t.cwd}` : ""}

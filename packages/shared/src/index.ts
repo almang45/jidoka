@@ -587,6 +587,8 @@ export interface HerdrLink {
 export interface HerdrTerminal {
   address: string;
   name: string | null;
+  /** Session name the program set as its terminal title (Claude Code's session title); null when unset. */
+  title: string | null;
   /** Program hc detected, e.g. "claude-code" or "bash". */
   agent: string;
   cwd: string | null;

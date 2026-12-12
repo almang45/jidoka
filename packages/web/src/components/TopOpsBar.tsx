@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useEscape } from "../escape";
 import type { OpsSnapshot } from "@nakhoda/shared";
 import {
   Activity,
@@ -35,6 +36,8 @@ export function TopOpsBar({
   const [infraOpen, setInfraOpen] = useState(false);
   const [acctOpen, setAcctOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  useEscape(acctOpen, () => setAcctOpen(false));
+  useEscape(infraOpen, () => setInfraOpen(false));
 
   const lamp = ops?.andon.lamp ?? "green";
   const lampCls =
