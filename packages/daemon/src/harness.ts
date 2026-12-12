@@ -46,7 +46,7 @@ import { nextCronRun, PromptScheduler, validateCron } from "./scheduler.js";
 import { AgentStatusService, type HookReply } from "./agentStatus/statusService.js";
 import { killLegacyHerdrViewerSessions } from "./stateMigration.js";
 import { SkillManager } from "./ops/skillManager.js";
-import { HerdrClient, HerdrUnavailableError, herdrWorkspaceName, parseHerdrAddress } from "./herdr.js";
+import { HerdrClient, HerdrUnavailableError, herdrWorkspaceName, isShellAgent, parseHerdrAddress } from "./herdr.js";
 import { assertWorkdirsExist, parseSettingsPatch, resolveDefaultEngine } from "./settings.js";
 import { SpaceService, herdrSpaceName, settingsForSpace } from "./spaces.js";
 import { prepareCliBinDir } from "./cliBin.js";
@@ -436,7 +436,7 @@ export class NakhodaHarness {
   /** Live Herdr terminals, each marked with the workspace already attached to it. */
   async listHerdrTerminals(): Promise<HerdrTerminalList> {
     try {
-      const live = await this.herdr.listLive();
+      const live = await this.herdr.withTitles(await this.herdr.listLive());
       const imported = new Map(
         this.store
           .getState()
@@ -471,7 +471,7 @@ export class NakhodaHarness {
         backend: "tmux",
         name: herdrWorkspaceName(terminal),
         cwd: terminal.cwd ?? undefined,
-        herdr: { address: target },
+        herdr: { address: target, ...(isShellAgent(terminal.agent) ? { shell: true } : {}) },
         space: space?.id,
       });
       logEvent("info", "herdr", "terminal_imported", { address: target, workspaceId: ws.id, agent: terminal.agent });
@@ -575,7 +575,7 @@ export class NakhodaHarness {
       ...(parent && opts.outliveParent ? { outliveParent: true } : {}),
       templateSlug: template?.slug,
       spaceId: space?.id ?? null,
-      ...(opts.herdr ? { herdr: { address: opts.herdr.address } } : {}),
+      ...(opts.herdr ? { herdr: { address: opts.herdr.address, ...(opts.herdr.shell ? { shell: true } : {}) } } : {}),
       account: claudeProfileFromEngine(engine) ?? "default",
       worktree,
       createdAt: Date.now(),

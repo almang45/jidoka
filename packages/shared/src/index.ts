@@ -581,6 +581,8 @@ export interface ScheduleDeliveryResult {
 export interface HerdrLink {
   /** hc terminal address, e.g. "t2p". */
   address: string;
+  /** hc saw a plain shell there: its prompt titles ("user@host: ~/dir") are not session names. */
+  shell?: boolean;
 }
 
 /** A live Herdr terminal as listed by `hc ls --json`. */

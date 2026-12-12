@@ -42,8 +42,8 @@ export function applyPaneTitles(
   const changed: Workspace[] = [];
   for (const ws of workspaces) {
     if (ws.backend !== "tmux" || !ws.externalRef) continue;
-    // A shell's prompt sets titles like "user@host: ~/dir"; Herdr imports run as shells but carry the agent's title.
-    if (ws.engine === "shell" && !ws.herdr) continue;
+    // A shell's prompt sets titles like "user@host: ~/dir"; a Herdr import of an agent carries the agent's title.
+    if (ws.engine === "shell" && (!ws.herdr || ws.herdr.shell)) continue;
     const title = titles.get(ws.externalRef);
     if (!title || title === ws.title) continue;
     ws.title = title;

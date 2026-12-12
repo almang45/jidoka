@@ -56,6 +56,15 @@ describe("HerdrImportDialog", () => {
     expect(screen.getByText("GDN / 2 · claude-code · done")).toBeTruthy();
   });
 
+  it("keeps a name given in Herdr over the program's title", async () => {
+    vi.mocked(api.listHerdrTerminals).mockResolvedValue(
+      listOf(terminal({ address: "t2t", name: "api", title: "Orchestrator plugin", where: "GDN / 2" }))
+    );
+    renderDialog();
+    expect(await screen.findByText("api")).toBeTruthy();
+    expect(screen.queryByText("Orchestrator plugin")).toBeNull();
+  });
+
   it("imports a terminal, opens the new workspace and closes", async () => {
     vi.mocked(api.listHerdrTerminals).mockResolvedValue(listOf(terminal({ address: "a1", name: "api" })));
     vi.mocked(api.importHerdrTerminal).mockResolvedValue({ id: "ws-9" } as Awaited<ReturnType<typeof api.importHerdrTerminal>>);

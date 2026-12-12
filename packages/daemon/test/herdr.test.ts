@@ -88,13 +88,19 @@ describe("HerdrClient", () => {
       if (args[1] === "t2r") return JSON.stringify({ address: "t2r", title: null });
       throw new Error("gone");
     });
-    const titles = (await new HerdrClient(run, async () => "/opt/hc").listLive()).map((t) => [t.address, t.title]);
+    const client = new HerdrClient(run, async () => "/opt/hc");
+    const live = await client.listLive();
+    expect(run).toHaveBeenCalledTimes(1);
+    const shell = { ...live[0], address: "t5", agent: "zsh" };
+    const titles = (await client.withTitles([...live, shell])).map((t) => [t.address, t.title]);
     expect(titles).toEqual([
       ["t2p", "Orchestrator plugin"],
       ["t2r", null],
       ["t9", null],
+      ["t5", null],
     ]);
     expect(run).toHaveBeenCalledWith("/opt/hc", ["get", "t2p"]);
+    expect(run).not.toHaveBeenCalledWith("/opt/hc", ["get", "t5"]);
   });
 
   it("reports a missing binary or a failing hc as unavailable", async () => {

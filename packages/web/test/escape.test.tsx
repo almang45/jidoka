@@ -4,7 +4,7 @@ import { useEscape } from "../src/escape";
 
 afterEach(cleanup);
 
-const esc = (target: EventTarget = window) => fireEvent.keyDown(target, { key: "Escape" });
+const esc = (target: Window | Element = window) => fireEvent.keyDown(target, { key: "Escape" });
 
 describe("useEscape", () => {
   it("closes only the most recently opened overlay, and an underneath one last", () => {
