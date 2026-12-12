@@ -5,7 +5,7 @@ import type { ScheduledPrompt } from "@nakhoda/shared";
 vi.mock("../src/api", () => ({
   api: {
     listTemplates: vi.fn(async () => []),
-    getSettings: vi.fn(async () => ({ defaultClaudeAccount: null, workdirs: [] })),
+    getSettings: vi.fn(async () => ({ defaultClaudeAccount: null, workdirs: [], disabledMods: [] })),
     hireCrew: vi.fn(async () => ({})),
     getSkills: vi.fn(async () => []),
     getSkillManager: vi.fn(async () => ({ skillshare: false, nakhodaSkillsDir: "/data/skills" })),

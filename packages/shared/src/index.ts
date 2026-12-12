@@ -264,6 +264,13 @@ export interface AccountGuardState {
   defaultAccount: string | null;
 }
 
+/**
+ * Built-in ops extras that can be switched off in Settings. Off means the daemon stops polling or writing
+ * for it and the UI hides it; the account guard is not listed because engine pickers depend on it.
+ */
+export const BUILTIN_MODS = ["andon", "infra", "bgJobs", "bots", "worktrees"] as const;
+export type BuiltinModId = (typeof BUILTIN_MODS)[number];
+
 /** User settings persisted in state.json. */
 export interface NakhodaSettings {
   /**
@@ -273,6 +280,8 @@ export interface NakhodaSettings {
   defaultClaudeAccount: string | null;
   /** Registered working directories offered in launch forms; absolute paths, in the user's order. */
   workdirs: string[];
+  /** Built-in mods switched off; every other one is on. */
+  disabledMods: BuiltinModId[];
 }
 
 export interface InfraState {
@@ -364,6 +373,8 @@ export interface OpsSnapshot {
   /** Why bots cannot be listed on this host (unsupported platform, no systemd user manager, ...). */
   botsUnavailableReason?: string | null;
   worktrees: WorktreeRepo[];
+  /** Built-in mods switched off in Settings; their fields above hold empty values. */
+  disabledMods: BuiltinModId[];
   tools: {
     tmux: boolean;
     claude: boolean;
@@ -570,12 +581,16 @@ export interface ScheduleDeliveryResult {
 export interface HerdrLink {
   /** hc terminal address, e.g. "t2p". */
   address: string;
+  /** hc saw a plain shell there: its prompt titles ("user@host: ~/dir") are not session names. */
+  shell?: boolean;
 }
 
 /** A live Herdr terminal as listed by `hc ls --json`. */
 export interface HerdrTerminal {
   address: string;
   name: string | null;
+  /** Session name the program set as its terminal title (Claude Code's session title); null when unset. */
+  title: string | null;
   /** Program hc detected, e.g. "claude-code" or "bash". */
   agent: string;
   cwd: string | null;

@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { HerdrTerminal } from "@nakhoda/shared";
 import { ValidationError, whichBin } from "./runtime/engines.js";
+import { cleanPaneTitle } from "./runtime/paneTitle.js";
+import { errorMessage, logEvent } from "./log.js";
 
 const execFileAsync = promisify(execFile);
 const HC_TIMEOUT_MS = 10_000;
@@ -9,6 +11,12 @@ const HC_MAX_BUFFER = 4 * 1024 * 1024;
 // hc addresses look like t7 or t1b; anything else never reaches a command line.
 const ADDRESS_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 const MAX_LABEL_CHARS = 120;
+const SHELL_AGENTS = new Set(["bash", "zsh", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh"]);
+
+/** True when hc detected a plain shell rather than an agent. */
+export function isShellAgent(agent: string): boolean {
+  return SHELL_AGENTS.has(agent);
+}
 
 export class HerdrUnavailableError extends Error {
   constructor(message: string) {
@@ -62,6 +70,8 @@ export function parseHerdrList(stdout: string): Omit<HerdrTerminal, "importedAs"
     live.push({
       address: t.address,
       name: optionalLabel(t.name),
+      // hc ls has no title; withTitles fills it from hc get.
+      title: null,
       agent: optionalLabel(t.agent) ?? "unknown",
       cwd: typeof t.cwd === "string" && t.cwd.startsWith("/") ? t.cwd : null,
       status: optionalLabel(t.status),
@@ -102,6 +112,24 @@ export class HerdrClient {
       throw new HerdrUnavailableError(`hc ls failed: ${err instanceof Error ? err.message : String(err)}`);
     }
     return parseHerdrList(stdout);
+  }
+
+  /** Fills each agent's session title (one hc get each, a few ms); shells keep null, a failure loses one title. */
+  async withTitles(live: Omit<HerdrTerminal, "importedAs">[]): Promise<Omit<HerdrTerminal, "importedAs">[]> {
+    const bin = await this.resolveBin();
+    return Promise.all(
+      live.map(async (t) => ({ ...t, title: isShellAgent(t.agent) ? null : await this.title(bin, t.address) }))
+    );
+  }
+
+  private async title(bin: string, address: string): Promise<string | null> {
+    try {
+      const detail = JSON.parse(await this.run(bin, ["get", address])) as { title?: unknown } | null;
+      return typeof detail?.title === "string" ? cleanPaneTitle(detail.title) : null;
+    } catch (err) {
+      logEvent("warn", "herdr", "title_read_failed", { address, error: errorMessage(err) });
+      return null;
+    }
   }
 
   async attachCommand(address: string): Promise<string[]> {

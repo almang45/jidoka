@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useEscape } from "../escape";
 import type { CrewJob, CrewMember, RoleTemplate } from "@nakhoda/shared";
 import {
   CheckCircle2,
@@ -85,6 +86,9 @@ export function CrewBoard({ crew, jobs, onOpenWorkspace, accounts, defaultAccoun
     setMemoryCrew(null);
     setMemoryLoading(false);
   };
+  useEscape(showHire, () => setShowHire(false));
+  useEscape(showNewJob, () => setShowNewJob(false));
+  useEscape(memoryCrew !== null, closeMemory);
 
   const saveMemory = async () => {
     if (!memoryCrew || memoryLoading || memoryError) return;

@@ -1,15 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpsSnapshot } from "@nakhoda/shared";
 
-vi.mock("../src/api", () => ({
-  api: {
-    updateSettings: vi.fn(async () => ({ defaultClaudeAccount: "work" })),
-    refreshOps: vi.fn(async () => ({})),
-  },
-}));
+vi.mock("../src/api", () => ({ api: { refreshOps: vi.fn(async () => ({})) } }));
 
-const { api } = await import("../src/api");
 const { TopOpsBar } = await import("../src/components/TopOpsBar");
 const { EngineSelect } = await import("../src/components/EngineSelect");
 
@@ -31,7 +25,7 @@ function ops(defaultAccount: string | null, availableAccounts = ["personal", "wo
   } as unknown as OpsSnapshot;
 }
 
-const renderBar = (snapshot: OpsSnapshot, onOpsUpdated = vi.fn()) => {
+const openAccounts = (snapshot: OpsSnapshot, onOpenSettings = vi.fn()) => {
   render(
     <TopOpsBar
       ops={snapshot}
@@ -39,55 +33,29 @@ const renderBar = (snapshot: OpsSnapshot, onOpsUpdated = vi.fn()) => {
       onToggleSplit={vi.fn()}
       opsDrawerOpen={false}
       onToggleOpsDrawer={vi.fn()}
-      onOpsUpdated={onOpsUpdated}
+      onOpsUpdated={vi.fn()}
+      onOpenSettings={onOpenSettings}
     />
   );
   fireEvent.click(screen.getByText(/^(personal|accounts)$/, { selector: "button *" }).closest<HTMLButtonElement>("button")!);
-  return screen.getByLabelText<HTMLSelectElement>(/Default account for plain/);
 };
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
 
-describe("default Claude account picker", () => {
-  it("shows the current default and marks it", () => {
-    const select = renderBar(ops("personal"));
-    expect(select.value).toBe("personal");
+describe("Account Guard popup", () => {
+  it("shows the default account and sends changes to Settings", () => {
+    const onOpenSettings = vi.fn();
+    openAccounts(ops("personal"), onOpenSettings);
     expect(screen.getByText("Claude (personal) · default")).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change in Settings" }));
+    expect(onOpenSettings).toHaveBeenCalledOnce();
   });
 
-  it("saves a new default and pushes the refreshed ops", async () => {
-    const onOpsUpdated = vi.fn();
-    const fresh = ops("work");
-    vi.mocked(api.refreshOps).mockResolvedValueOnce(fresh);
-    const select = renderBar(ops(null), onOpsUpdated);
-    expect(select.value).toBe("");
-    fireEvent.change(select, { target: { value: "work" } });
-    await waitFor(() => expect(onOpsUpdated).toHaveBeenCalledWith(fresh));
-    expect(api.updateSettings).toHaveBeenCalledWith({ defaultClaudeAccount: "work" });
-
-    fireEvent.change(select, { target: { value: "" } });
-    await waitFor(() => expect(api.updateSettings).toHaveBeenLastCalledWith({ defaultClaudeAccount: null }));
-  });
-
-  it("keeps an undetected default visible so it can be cleared", async () => {
-    const select = renderBar(ops("gone"));
-    expect(select.value).toBe("gone");
-    expect(screen.getByRole("option", { name: "gone (not detected)" })).toBeTruthy();
-    fireEvent.change(select, { target: { value: "" } });
-    await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ defaultClaudeAccount: null }));
-  });
-
-  it("still offers the picker when no profile is discovered but a default is set", () => {
-    const select = renderBar(ops("gone", []));
-    expect(select.value).toBe("gone");
-  });
-
-  it("shows a rejected save", async () => {
-    vi.mocked(api.updateSettings).mockRejectedValueOnce(new Error('Unknown Claude account "work"'));
-    const select = renderBar(ops(null));
-    fireEvent.change(select, { target: { value: "work" } });
-    expect(await screen.findByText('Unknown Claude account "work"')).toBeTruthy();
+  it("says inherit without a default", () => {
+    openAccounts(ops(null));
+    expect(screen.getByText("inherit")).toBeTruthy();
   });
 });
 

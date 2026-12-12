@@ -4,12 +4,16 @@ const invoke = vi.fn();
 const listen = vi.fn();
 const check = vi.fn();
 const relaunch = vi.fn();
+const emit = vi.fn();
+const getVersion = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
-vi.mock("@tauri-apps/api/event", () => ({ listen }));
+vi.mock("@tauri-apps/api/event", () => ({ listen, emit }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch }));
 
-const { UPDATE_CHECK_EVENT, isDesktop, tauriUpdater } = await import("../src/updater");
+const { OPEN_SETTINGS_EVENT, UPDATE_CHECK_EVENT, desktopVersion, isDesktop, onOpenSettings, requestUpdateCheck, tauriUpdater } =
+  await import("../src/updater");
 
 afterEach(() => {
   vi.resetAllMocks();
@@ -80,5 +84,30 @@ describe("tauriUpdater", () => {
     expect(listener).toHaveBeenCalled();
     await tauriUpdater.relaunch();
     expect(relaunch).toHaveBeenCalled();
+  });
+});
+
+describe("settings page helpers", () => {
+  it("requests an update check through the same event as the menus", async () => {
+    await requestUpdateCheck();
+    expect(emit).toHaveBeenCalledWith(UPDATE_CHECK_EVENT);
+  });
+
+  it("listens for Settings… from the native menus", async () => {
+    const stop = vi.fn();
+    listen.mockResolvedValue(stop);
+    const listener = vi.fn();
+    expect(await onOpenSettings(listener)).toBe(stop);
+    expect(listen).toHaveBeenCalledWith(OPEN_SETTINGS_EVENT, expect.any(Function));
+    (listen.mock.calls[0][1] as () => void)();
+    expect(listener).toHaveBeenCalledOnce();
+  });
+
+  it("reads the app version only on desktop", async () => {
+    expect(await desktopVersion()).toBeNull();
+    expect(getVersion).not.toHaveBeenCalled();
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    getVersion.mockResolvedValue("0.3.0");
+    expect(await desktopVersion()).toBe("0.3.0");
   });
 });

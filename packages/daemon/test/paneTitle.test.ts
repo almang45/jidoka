@@ -55,19 +55,22 @@ describe("applyPaneTitles", () => {
     expect(chat.title).toBeUndefined();
   });
 
-  it("keeps a raw shell's own name but titles a Herdr import", () => {
+  it("keeps a raw shell's own name but titles a Herdr import of an agent", () => {
     const shell = ws("s", { engine: "shell" });
+    const herdrShell = ws("z", { engine: "shell", herdr: { address: "t5", shell: true } });
     const herdr = ws("h", { engine: "shell", herdr: { address: "t2t" } });
     const changed = applyPaneTitles(
-      [shell, herdr],
+      [shell, herdrShell, herdr],
       [
         { name: "jd-s", title: "me@box: ~/repo" },
+        { name: "jd-z", title: "me@box: ~/repo" },
         { name: "jd-h", title: "✳ Orchestrator plugin" },
       ],
       hosts
     );
     expect(changed).toEqual([herdr]);
     expect(shell.title).toBeUndefined();
+    expect(herdrShell.title).toBeUndefined();
     expect(herdr.title).toBe("Orchestrator plugin");
   });
 

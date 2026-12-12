@@ -8,6 +8,7 @@ import type {
   AccountUsageWindow,
   AndonState,
   BgJobItem,
+  BuiltinModId,
   InfraState,
   LaunchdBotItem,
   OpsSnapshot,
@@ -20,6 +21,20 @@ import { botSourceForPlatform, type BotSource } from "./bots.js";
 import { errorCode, errorMessage, logEvent } from "../log.js";
 import { nakhodaWorktreeRepos } from "../git/workspaceGit.js";
 import { LEGACY_APP_NAME } from "@nakhoda/shared/paths";
+
+export function emptyInfra(): InfraState {
+  return {
+    kubeContext: null,
+    kubeNamespace: null,
+    kubeIsProd: false,
+    gcloudConfig: null,
+    gcloudProject: null,
+    gcloudIsProd: false,
+    isProd: false,
+    availableContexts: [],
+    availableGcloudConfigs: [],
+  };
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -284,7 +299,8 @@ export class OpsManager {
     });
   }
 
-  async syncAndonBridge(workspaces: Workspace[]): Promise<AndonState> {
+  /** With mirror off (the andon mod disabled) the lamp is still computed, but our bridge files are removed. */
+  async syncAndonBridge(workspaces: Workspace[], mirror = true): Promise<AndonState> {
     const blockedCount = workspaces.filter(
       (w) => w.status === "blocked" || w.status === "error" || w.needsAttention
     ).length;
@@ -294,11 +310,11 @@ export class OpsManager {
 
     // Mirror status to ~/.cache/claude-andon/sessions/nakhoda-<id>.json (atomic write)
     try {
-      await fs.mkdir(this.andonDir, { recursive: true });
+      if (mirror) await fs.mkdir(this.andonDir, { recursive: true });
       const keepFiles = new Set<string>();
       const nowS = Math.floor(Date.now() / 1000);
 
-      for (const w of workspaces) {
+      for (const w of mirror ? workspaces : []) {
         const safeId = w.id.replace(/[^A-Za-z0-9._-]/g, "_");
         const filename = `nakhoda-${safeId}.json`;
         keepFiles.add(filename);
@@ -592,15 +608,21 @@ export class OpsManager {
     }
   }
 
-  async snapshot(workspaces: Workspace[], opts: { defaultAccount?: string | null } = {}): Promise<OpsSnapshot> {
+  async snapshot(
+    workspaces: Workspace[],
+    opts: { defaultAccount?: string | null; disabledMods?: BuiltinModId[] } = {}
+  ): Promise<OpsSnapshot> {
+    const disabledMods = opts.disabledMods ?? [];
+    const on = (id: BuiltinModId) => !disabledMods.includes(id);
+    // A disabled mod is not polled at all: infra and bots shell out to kubectl, gcloud, launchctl or systemctl.
     const [accountGuard, infra, andon, bgJobs, bots, worktrees, tools] =
       await Promise.all([
         this.readAccountGuard(opts.defaultAccount ?? null),
-        this.readInfra(),
-        this.syncAndonBridge(workspaces),
-        this.readBgJobs(),
-        this.readBots(),
-        this.readWorktrees(false, nakhodaWorktreeRepos(workspaces)),
+        on("infra") ? this.readInfra() : Promise.resolve(emptyInfra()),
+        this.syncAndonBridge(workspaces, on("andon")),
+        on("bgJobs") ? this.readBgJobs() : Promise.resolve([]),
+        on("bots") ? this.readBots() : Promise.resolve({ bots: [], unavailableReason: null }),
+        on("worktrees") ? this.readWorktrees(false, nakhodaWorktreeRepos(workspaces)) : Promise.resolve([]),
         detectTools(),
       ]);
 
@@ -612,6 +634,7 @@ export class OpsManager {
       bots: bots.bots,
       botsUnavailableReason: bots.unavailableReason,
       worktrees,
+      disabledMods,
       tools,
     };
   }

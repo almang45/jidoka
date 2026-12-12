@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useEscape } from "../escape";
 import type { OpsSnapshot } from "@nakhoda/shared";
 import {
   Activity,
@@ -19,6 +20,8 @@ interface Props {
   opsDrawerOpen: boolean;
   onToggleOpsDrawer: () => void;
   onOpsUpdated: (ops: OpsSnapshot) => void;
+  /** The default account is set on the Settings page. */
+  onOpenSettings: () => void;
 }
 
 export function TopOpsBar({
@@ -28,11 +31,13 @@ export function TopOpsBar({
   opsDrawerOpen,
   onToggleOpsDrawer,
   onOpsUpdated,
+  onOpenSettings,
 }: Props) {
   const [infraOpen, setInfraOpen] = useState(false);
   const [acctOpen, setAcctOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [acctError, setAcctError] = useState<string | null>(null);
+  useEscape(acctOpen, () => setAcctOpen(false));
+  useEscape(infraOpen, () => setInfraOpen(false));
 
   const lamp = ops?.andon.lamp ?? "green";
   const lampCls =
@@ -47,20 +52,10 @@ export function TopOpsBar({
     v === null || v === undefined ? "–" : `${Math.round(v)}%`;
 
   const infra = ops?.infra;
+  // Mods switched off in Settings; an older daemon sends no list, which means all on.
+  const off = new Set(ops?.disabledMods ?? []);
+  const drawerHasContent = !(off.has("worktrees") && off.has("bgJobs") && off.has("bots"));
   const defaultAccount = ops?.accountGuard.defaultAccount ?? null;
-
-  const handleDefaultAccount = async (account: string) => {
-    setBusy(true);
-    setAcctError(null);
-    try {
-      await api.updateSettings({ defaultClaudeAccount: account || null });
-      onOpsUpdated(await api.refreshOps());
-    } catch (err) {
-      setAcctError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleSwitchKube = async (ctx: string) => {
     setBusy(true);
@@ -88,19 +83,21 @@ export function TopOpsBar({
     <header className="relative flex h-11 shrink-0 items-center justify-between border-b border-slate-800/90 bg-[#0c1018] px-3 text-xs">
       {/* Left: Andon Lamp + Tool badges */}
       <div className="flex items-center gap-2.5 shrink-0">
-        <div
-          title={`Andon Bridge (${ops?.andon.workingCount ?? 0} working, ${ops?.andon.blockedCount ?? 0} blocked)`}
-          className="flex items-center gap-2 whitespace-nowrap rounded-full border border-slate-800 bg-slate-900/90 px-2.5 py-1"
-        >
-          <span className={`h-2.5 w-2.5 rounded-full ${lampCls}`} />
-          <span className="font-medium text-slate-200">
-            {lamp === "red"
-              ? `${ops?.andon.blockedCount ?? 0} needs you`
-              : lamp === "yellow"
-                ? `${ops?.andon.workingCount ?? 0} working`
-                : "All clear"}
-          </span>
-        </div>
+        {!off.has("andon") && (
+          <div
+            title={`Andon Bridge (${ops?.andon.workingCount ?? 0} working, ${ops?.andon.blockedCount ?? 0} blocked)`}
+            className="flex items-center gap-2 whitespace-nowrap rounded-full border border-slate-800 bg-slate-900/90 px-2.5 py-1"
+          >
+            <span className={`h-2.5 w-2.5 rounded-full ${lampCls}`} />
+            <span className="font-medium text-slate-200">
+              {lamp === "red"
+                ? `${ops?.andon.blockedCount ?? 0} needs you`
+                : lamp === "yellow"
+                  ? `${ops?.andon.workingCount ?? 0} working`
+                  : "All clear"}
+            </span>
+          </div>
+        )}
 
         {ops && (
           <div className="hidden lg:flex items-center gap-1 text-[10px] font-mono">
@@ -158,34 +155,36 @@ export function TopOpsBar({
         </button>
 
         {/* Infra Chip (kube + gcloud, RED on prod!) */}
-        <button
-          onClick={() => {
-            setInfraOpen((v) => !v);
-            setAcctOpen(false);
-          }}
-          className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] transition ${
-            infra?.isProd
-              ? "border-rose-500/80 bg-rose-500/20 text-rose-200 animate-pulse"
-              : "border-slate-700/80 bg-slate-900/90 text-slate-200 hover:bg-slate-800"
-          }`}
-        >
-          {infra?.isProd ? (
-            <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
-          ) : (
-            <Cloud className="h-3.5 w-3.5 text-cyan-400" />
-          )}
-          <span className="max-w-[140px] truncate">
-            {infra?.kubeContext || "no-kube"}
-          </span>
-          {infra?.gcloudProject && (
-            <>
-              <span className="text-slate-500">·</span>
-              <span className="max-w-[110px] truncate text-slate-300">
-                {infra.gcloudProject}
-              </span>
-            </>
-          )}
-        </button>
+        {!off.has("infra") && (
+          <button
+            onClick={() => {
+              setInfraOpen((v) => !v);
+              setAcctOpen(false);
+            }}
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] transition ${
+              infra?.isProd
+                ? "border-rose-500/80 bg-rose-500/20 text-rose-200 animate-pulse"
+                : "border-slate-700/80 bg-slate-900/90 text-slate-200 hover:bg-slate-800"
+            }`}
+          >
+            {infra?.isProd ? (
+              <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
+            ) : (
+              <Cloud className="h-3.5 w-3.5 text-cyan-400" />
+            )}
+            <span className="max-w-[140px] truncate">
+              {infra?.kubeContext || "no-kube"}
+            </span>
+            {infra?.gcloudProject && (
+              <>
+                <span className="text-slate-500">·</span>
+                <span className="max-w-[110px] truncate text-slate-300">
+                  {infra.gcloudProject}
+                </span>
+              </>
+            )}
+          </button>
+        )}
 
         <button
           onClick={onToggleSplit}
@@ -200,24 +199,26 @@ export function TopOpsBar({
           <span className="hidden sm:inline">Split</span>
         </button>
 
-        <button
-          onClick={onToggleOpsDrawer}
-          title="Toggle Ops Panel (Worktrees, Bg Jobs, Bots)"
-          className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 ${
-            opsDrawerOpen
-              ? "border-indigo-500 bg-indigo-500/20 text-indigo-200"
-              : "border-slate-700/80 bg-slate-900/90 text-slate-300 hover:bg-slate-800"
-          }`}
-        >
-          <PanelRight className="h-3.5 w-3.5" />
-          <span>Ops</span>
-          {(ops?.bgJobs.filter((j) => j.state === "working" || j.state === "blocked")
-            .length ?? 0) > 0 && (
-            <span className="ml-0.5 rounded-full bg-amber-500/20 px-1.5 text-[10px] text-amber-300">
-              {ops?.bgJobs.filter((j) => j.state === "working" || j.state === "blocked").length}
-            </span>
-          )}
-        </button>
+        {drawerHasContent && (
+          <button
+            onClick={onToggleOpsDrawer}
+            title="Toggle Ops Panel (Worktrees, Bg Jobs, Bots)"
+            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 ${
+              opsDrawerOpen
+                ? "border-indigo-500 bg-indigo-500/20 text-indigo-200"
+                : "border-slate-700/80 bg-slate-900/90 text-slate-300 hover:bg-slate-800"
+            }`}
+          >
+            <PanelRight className="h-3.5 w-3.5" />
+            <span>Ops</span>
+            {(ops?.bgJobs.filter((j) => j.state === "working" || j.state === "blocked")
+              .length ?? 0) > 0 && (
+              <span className="ml-0.5 rounded-full bg-amber-500/20 px-1.5 text-[10px] text-amber-300">
+                {ops?.bgJobs.filter((j) => j.state === "working" || j.state === "blocked").length}
+              </span>
+            )}
+          </button>
+        )}
       </div>
 
       {/* Account Guard Popup */}
@@ -231,32 +232,20 @@ export function TopOpsBar({
               <X className="h-4 w-4" />
             </button>
           </div>
-          {(accountNames.length > 0 || defaultAccount) && (
-            <label className="mb-2.5 block text-[11px] text-slate-400">
-              Default account for plain <code className="text-slate-300">claude</code>
-              <select
-                value={defaultAccount ?? ""}
-                disabled={busy}
-                onChange={(e) => void handleDefaultAccount(e.target.value)}
-                className="mt-1 w-full rounded border border-slate-700 bg-black/40 px-2 py-1 text-xs text-slate-100"
-              >
-                <option value="">Inherit (daemon CLAUDE_CONFIG_DIR, else ~/.claude)</option>
-                {/* Keep a default that dropped out of discovery visible, so it can be seen and cleared. */}
-                {defaultAccount && !accountNames.includes(defaultAccount) && (
-                  <option value={defaultAccount}>{defaultAccount} (not detected)</option>
-                )}
-                {accountNames.map((acc) => (
-                  <option key={acc} value={acc}>
-                    {acc} (~/.claude-{acc})
-                  </option>
-                ))}
-              </select>
-              <span className="mt-1 block text-slate-500">
-                Each new plain Claude workspace is pinned to it when created; crew jobs and schedule runs use the default current at each run.
-              </span>
-              {acctError && <span className="mt-1 block text-rose-400">{acctError}</span>}
-            </label>
-          )}
+          <div className="mb-2.5 flex items-center justify-between text-[11px] text-slate-400">
+            <span>
+              Default account: <span className="text-slate-200">{defaultAccount ?? "inherit"}</span>
+            </span>
+            <button
+              onClick={() => {
+                setAcctOpen(false);
+                onOpenSettings();
+              }}
+              className="text-indigo-300 hover:text-indigo-200"
+            >
+              Change in Settings
+            </button>
+          </div>
           <div className="space-y-2.5">
             {accountNames.length === 0 ? (
               <div className="text-[11px] text-slate-400">
@@ -303,7 +292,7 @@ export function TopOpsBar({
       )}
 
       {/* Infra Switcher Popup */}
-      {infraOpen && (
+      {infraOpen && !off.has("infra") && (
         <div className="absolute right-3 top-12 z-50 w-96 rounded-xl border border-slate-700 bg-[#111622] p-3.5 shadow-2xl">
           <div className="flex items-center justify-between mb-2.5">
             <span className="font-semibold text-slate-100 flex items-center gap-1.5">

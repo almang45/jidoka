@@ -16,6 +16,7 @@ import {
   Brain,
   Clock,
   Plus,
+  Settings,
   Terminal,
   Users,
   X,
@@ -49,9 +50,11 @@ import {
 } from "./spaceView";
 import { MemoryView } from "./components/MemoryView";
 import { UpdateBanner } from "./components/UpdateBanner";
-import { isDesktop } from "./updater";
+import { isDesktop, onOpenSettings } from "./updater";
+import { SettingsView } from "./components/SettingsView";
+import { useEscape } from "./escape";
 
-type NavMode = "workspace" | "crew" | "schedules" | "memory";
+type NavMode = "workspace" | "crew" | "schedules" | "memory" | "settings";
 
 function UnauthorizedScreen() {
   return (
@@ -125,15 +128,28 @@ export function App() {
   const currentSpaceId = spaces.some((s) => s.id === spaceFilter) ? spaceFilter : undefined;
 
 
+  // "Settings…" in the macOS app menu (⌘,) and the tray.
   useEffect(() => {
-    if (!showNew) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      // A field that handles Escape itself (an open picker) calls preventDefault first.
-      if (e.key === "Escape" && !e.defaultPrevented) setShowNew(false);
+    if (!isDesktop()) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    onOpenSettings(() => setNav("settings")).then(
+      (stop) => {
+        if (cancelled) stop();
+        else unlisten = stop;
+      },
+      (err: unknown) => console.warn(JSON.stringify({ component: "settings", event: "menu_listen_failed", error: String(err) }))
+    );
+    return () => {
+      cancelled = true;
+      unlisten?.();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showNew]);
+  }, []);
+
+  useEscape(showNew, () => setShowNew(false));
+  useEscape(opsDrawerOpen, () => setOpsDrawerOpen(false));
+  // Crew, Schedules, Memory and Settings go back to the workspaces once no popup is left open.
+  useEscape(nav !== "workspace", () => setNav("workspace"), true);
 
   useEffect(() => {
     if (!showNew) return;
@@ -415,32 +431,6 @@ export function App() {
             )}
           </button>
 
-          <button
-            onClick={() => setNav("schedules")}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 font-medium ${
-              nav === "schedules"
-                ? "bg-indigo-600/20 text-indigo-200"
-                : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Clock className="h-3.5 w-3.5" /> Schedules & Skills
-            </span>
-            <span className="rounded bg-black/40 px-1.5 text-[10px]">{schedules.length}</span>
-          </button>
-
-          <button
-            onClick={() => setNav("memory")}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 font-medium ${
-              nav === "memory"
-                ? "bg-indigo-600/20 text-indigo-200"
-                : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Brain className="h-3.5 w-3.5" /> Memory & Search
-            </span>
-          </button>
         </div>
 
         {/* Live Workspaces List (cmux sidebar with status dots & orange notification rings) */}
@@ -476,6 +466,49 @@ export function App() {
           )}
         </div>
 
+        {/* Secondary navigation, kept at the bottom so the workspace list sits right under the main views */}
+        <div className="p-2 space-y-0.5 border-t border-slate-800/80 text-xs">
+          <button
+            onClick={() => setNav("schedules")}
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 font-medium ${
+              nav === "schedules"
+                ? "bg-indigo-600/20 text-indigo-200"
+                : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Clock className="h-3.5 w-3.5" /> Schedules & Skills
+            </span>
+            <span className="rounded bg-black/40 px-1.5 text-[10px]">{schedules.length}</span>
+          </button>
+
+          <button
+            onClick={() => setNav("memory")}
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 font-medium ${
+              nav === "memory"
+                ? "bg-indigo-600/20 text-indigo-200"
+                : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Brain className="h-3.5 w-3.5" /> Memory & Search
+            </span>
+          </button>
+
+          <button
+            onClick={() => setNav("settings")}
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 font-medium ${
+              nav === "settings"
+                ? "bg-indigo-600/20 text-indigo-200"
+                : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Settings className="h-3.5 w-3.5" /> Settings
+            </span>
+          </button>
+        </div>
+
         {/* Footer Hints */}
         <div className="border-t border-slate-800/90 px-3 py-2 text-[10px] text-slate-500 font-mono flex items-center justify-between">
           <span>Alt+U urgent · Alt+↑↓ nav{spaces.length > 0 ? " · Alt+0-9 space" : ""}</span>
@@ -492,6 +525,7 @@ export function App() {
           opsDrawerOpen={opsDrawerOpen}
           onToggleOpsDrawer={() => setOpsDrawerOpen((v) => !v)}
           onOpsUpdated={setOps}
+          onOpenSettings={() => setNav("settings")}
         />
 
         <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -508,6 +542,8 @@ export function App() {
               />
             ) : nav === "schedules" ? (
               <SchedulesSkillsView schedules={schedules} accounts={accounts} defaultAccount={defaultAccount} />
+            ) : nav === "settings" ? (
+              <SettingsView ops={ops} />
             ) : nav === "memory" ? (
               <MemoryView
                 onOpenWorkspace={(id) => {

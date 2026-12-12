@@ -38,6 +38,55 @@ struct UpdaterEnabled(AtomicBool);
 
 // Must match UPDATE_CHECK_EVENT in packages/web/src/updater.ts.
 const UPDATE_CHECK_EVENT: &str = "nakhoda://check-for-updates";
+// Must match OPEN_SETTINGS_EVENT in packages/web/src/updater.ts.
+const OPEN_SETTINGS_EVENT: &str = "nakhoda://open-settings";
+
+// App-menu ids differ from the tray's, so a click is never handled by both menu handlers.
+#[cfg(target_os = "macos")]
+const APP_MENU_CHECK_UPDATES: &str = "app_check_updates";
+#[cfg(target_os = "macos")]
+const APP_MENU_SETTINGS: &str = "app_settings";
+
+fn focus_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        if let Err(err) = win.show().and_then(|()| win.set_focus()) {
+            eprintln!("[nakhoda] failed to focus the main window: {err}");
+        }
+    }
+}
+
+/// Shows the window and asks the web UI to act; it owns the update and settings flows, so every entry point shares one.
+fn send_to_web_ui(app: &AppHandle, event: &str) {
+    focus_main_window(app);
+    if let Err(err) = app.emit(event, ()) {
+        eprintln!("[nakhoda] failed to send {event} to the web UI: {err}");
+    }
+}
+
+/// Adds Check for Updates… and Settings… (⌘,) to the macOS app menu, right after About.
+#[cfg(target_os = "macos")]
+fn install_app_menu(app: &tauri::App, updates_enabled: bool) -> tauri::Result<()> {
+    use tauri::menu::{MenuItemKind, PredefinedMenuItem};
+
+    let menu = Menu::default(app.handle())?;
+    let items = menu.items()?;
+    let Some(MenuItemKind::Submenu(app_menu)) = items.first() else {
+        eprintln!("[nakhoda] default menu has no app submenu; update and settings items not added");
+        return Ok(());
+    };
+    let update = MenuItem::with_id(app, APP_MENU_CHECK_UPDATES, "Check for Updates…", updates_enabled, None::<&str>)?;
+    let settings = MenuItem::with_id(app, APP_MENU_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
+    app_menu.insert(&PredefinedMenuItem::separator(app)?, 1)?;
+    app_menu.insert(&update, 2)?;
+    app_menu.insert(&settings, 3)?;
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| match event.id().as_ref() {
+        APP_MENU_CHECK_UPDATES => send_to_web_ui(app, UPDATE_CHECK_EVENT),
+        APP_MENU_SETTINGS => send_to_web_ui(app, OPEN_SETTINGS_EVENT),
+        _ => {}
+    });
+    Ok(())
+}
 
 fn kill_daemon(state: &DaemonState) {
     match state.0.lock() {
@@ -208,12 +257,18 @@ pub fn run() {
 
             spawn_daemon(app);
 
-            // Native system tray (Show / Check for Updates / Quit)
-            let show_i = MenuItem::with_id(app, "show", "Open Nakhoda", true, None::<&str>)?;
             let updates_enabled = app.state::<UpdaterEnabled>().0.load(Ordering::Relaxed);
+            #[cfg(target_os = "macos")]
+            if let Err(err) = install_app_menu(app, updates_enabled) {
+                eprintln!("[nakhoda] failed to install the app menu: {err}");
+            }
+
+            // Native system tray (Show / Settings / Check for Updates / Quit)
+            let show_i = MenuItem::with_id(app, "show", "Open Nakhoda", true, None::<&str>)?;
+            let settings_i = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
             let update_i = MenuItem::with_id(app, "check_updates", "Check for Updates…", updates_enabled, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit Nakhoda", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &update_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&show_i, &settings_i, &update_i, &quit_i])?;
 
             if let Some(icon) = tray_icon(app) {
                 let builder = if cfg!(target_os = "macos") {
@@ -225,22 +280,9 @@ pub fn run() {
                     .menu(&menu)
                     .tooltip("Nakhoda — AI Agent Harness")
                     .on_menu_event(|app, event| match event.id.as_ref() {
-                        "show" => {
-                            if let Some(win) = app.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.set_focus();
-                            }
-                        }
-                        "check_updates" => {
-                            if let Some(win) = app.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.set_focus();
-                            }
-                            // The web UI runs the check, so the tray and the banner share one flow.
-                            if let Err(err) = app.emit(UPDATE_CHECK_EVENT, ()) {
-                                eprintln!("[nakhoda] failed to request an update check: {err}");
-                            }
-                        }
+                        "show" => focus_main_window(app),
+                        "settings" => send_to_web_ui(app, OPEN_SETTINGS_EVENT),
+                        "check_updates" => send_to_web_ui(app, UPDATE_CHECK_EVENT),
                         "quit" => {
                             app.exit(0);
                         }

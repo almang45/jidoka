@@ -15,6 +15,7 @@ const { HerdrImportDialog } = await import("../src/components/HerdrImportDialog"
 const terminal = (over: Partial<HerdrTerminal>): HerdrTerminal => ({
   address: "a1",
   name: null,
+  title: null,
   agent: "claude-code",
   cwd: null,
   status: null,
@@ -44,6 +45,24 @@ describe("HerdrImportDialog", () => {
     expect(await screen.findByText("claude-code · working · /repo")).toBeTruthy();
     expect(screen.getByText("main / 2")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Import" })).toHaveLength(2);
+  });
+
+  it("leads with the session title and keeps the location beside it", async () => {
+    vi.mocked(api.listHerdrTerminals).mockResolvedValue(
+      listOf(terminal({ address: "t2t", title: "Orchestrator plugin", where: "GDN / 2", status: "done" }))
+    );
+    renderDialog();
+    expect(await screen.findByText("Orchestrator plugin")).toBeTruthy();
+    expect(screen.getByText("GDN / 2 · claude-code · done")).toBeTruthy();
+  });
+
+  it("keeps a name given in Herdr over the program's title", async () => {
+    vi.mocked(api.listHerdrTerminals).mockResolvedValue(
+      listOf(terminal({ address: "t2t", name: "api", title: "Orchestrator plugin", where: "GDN / 2" }))
+    );
+    renderDialog();
+    expect(await screen.findByText("api")).toBeTruthy();
+    expect(screen.queryByText("Orchestrator plugin")).toBeNull();
   });
 
   it("imports a terminal, opens the new workspace and closes", async () => {

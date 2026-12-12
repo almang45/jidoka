@@ -13,7 +13,7 @@ const { WorkdirInput, workdirSuggestions } = await import("../src/components/Wor
 
 afterEach(cleanup);
 beforeEach(() => {
-  vi.mocked(api.getSettings).mockReset().mockResolvedValue({ defaultClaudeAccount: null, workdirs: ["/repo/a"] });
+  vi.mocked(api.getSettings).mockReset().mockResolvedValue({ defaultClaudeAccount: null, workdirs: ["/repo/a"], disabledMods: [] });
   vi.mocked(api.updateSettings).mockReset();
 });
 
@@ -33,7 +33,7 @@ describe("WorkdirInput", () => {
   });
 
   it("registers the typed folder and shows it as the daemon stored it", async () => {
-    vi.mocked(api.updateSettings).mockResolvedValue({ defaultClaudeAccount: null, workdirs: ["/repo/a", "/Users/me/b"] });
+    vi.mocked(api.updateSettings).mockResolvedValue({ defaultClaudeAccount: null, workdirs: ["/repo/a", "/Users/me/b"], disabledMods: [] });
     const onChange = vi.fn();
     render(<WorkdirInput value="~/b" onChange={onChange} />);
     await waitFor(() => expect(options()).toEqual(["/repo/a"]));
@@ -43,7 +43,7 @@ describe("WorkdirInput", () => {
   });
 
   it("removes a registered folder", async () => {
-    vi.mocked(api.updateSettings).mockResolvedValue({ defaultClaudeAccount: null, workdirs: [] });
+    vi.mocked(api.updateSettings).mockResolvedValue({ defaultClaudeAccount: null, workdirs: [], disabledMods: [] });
     render(<WorkdirInput value="/repo/a" onChange={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Remove from registered folders" }));
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ workdirs: [] }));

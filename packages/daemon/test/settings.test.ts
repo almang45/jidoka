@@ -47,9 +47,9 @@ describe("normalizeSettings", () => {
   });
 
   it("keeps a valid profile and drops an invalid one", () => {
-    expect(normalizeSettings({ defaultClaudeAccount: "personal" })).toEqual({ defaultClaudeAccount: "personal", workdirs: [] });
-    expect(normalizeSettings({ defaultClaudeAccount: "../etc" })).toEqual({ defaultClaudeAccount: null, workdirs: [] });
-    expect(normalizeSettings({ defaultClaudeAccount: 7 })).toEqual({ defaultClaudeAccount: null, workdirs: [] });
+    expect(normalizeSettings({ defaultClaudeAccount: "personal" })).toEqual({ defaultClaudeAccount: "personal", workdirs: [], disabledMods: [] });
+    expect(normalizeSettings({ defaultClaudeAccount: "../etc" })).toEqual({ defaultClaudeAccount: null, workdirs: [], disabledMods: [] });
+    expect(normalizeSettings({ defaultClaudeAccount: 7 })).toEqual({ defaultClaudeAccount: null, workdirs: [], disabledMods: [] });
   });
 
   it("keeps valid workdirs, normalized and unique, and drops the rest", () => {
@@ -138,6 +138,19 @@ describe("parseSettingsPatch workdirs", () => {
   });
 });
 
+describe("disabledMods", () => {
+  it("normalizes to known ids in canonical order", () => {
+    expect(normalizeSettings({ disabledMods: ["bots", "future", "andon", "bots"] }).disabledMods).toEqual(["andon", "bots"]);
+    expect(normalizeSettings({ disabledMods: "bots" }).disabledMods).toEqual([]);
+  });
+
+  it("parses a patch and rejects unknown ids or a non-array", () => {
+    expect(parseSettingsPatch({ disabledMods: ["worktrees", "infra"] }, [])).toEqual({ disabledMods: ["infra", "worktrees"] });
+    expect(() => parseSettingsPatch({ disabledMods: ["nope"] }, [])).toThrow(/Unknown mod: nope/);
+    expect(() => parseSettingsPatch({ disabledMods: "infra" }, [])).toThrow(/array of mod ids/);
+  });
+});
+
 describe("assertWorkdirsExist", () => {
   it("accepts existing directories and already-registered entries, rejects new missing ones and files", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nakhoda-workdirs-"));
@@ -159,12 +172,12 @@ describe("settings persistence", () => {
     try {
       const store = new DataStore(dir);
       await store.init();
-      expect(store.getState().settings).toEqual({ defaultClaudeAccount: null, workdirs: [] });
+      expect(store.getState().settings).toEqual({ defaultClaudeAccount: null, workdirs: [], disabledMods: [] });
       store.getState().settings.defaultClaudeAccount = "personal";
       await store.flush();
       const reloaded = new DataStore(dir);
       await reloaded.init();
-      expect(reloaded.getState().settings).toEqual({ defaultClaudeAccount: "personal", workdirs: [] });
+      expect(reloaded.getState().settings).toEqual({ defaultClaudeAccount: "personal", workdirs: [], disabledMods: [] });
 
       const file = path.join(dir, "state.json");
       const raw = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>;
@@ -172,7 +185,7 @@ describe("settings persistence", () => {
       await fs.writeFile(file, JSON.stringify(raw));
       const sanitized = new DataStore(dir);
       await sanitized.init();
-      expect(sanitized.getState().settings).toEqual({ defaultClaudeAccount: null, workdirs: [] });
+      expect(sanitized.getState().settings).toEqual({ defaultClaudeAccount: null, workdirs: [], disabledMods: [] });
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -210,7 +223,7 @@ describe("settings API", () => {
   });
 
   it("GET returns defaults; PATCH validates, persists and refreshes ops with the default", async () => {
-    expect(await (await api("/api/settings")).json()).toEqual({ defaultClaudeAccount: null, workdirs: [] });
+    expect(await (await api("/api/settings")).json()).toEqual({ defaultClaudeAccount: null, workdirs: [], disabledMods: [] });
 
     const bad = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ defaultClaudeAccount: "other" }) });
     expect(bad.status).toBe(400);
@@ -218,12 +231,19 @@ describe("settings API", () => {
 
     const ok = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ defaultClaudeAccount: "personal" }) });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ defaultClaudeAccount: "personal", workdirs: [] });
+    expect(await ok.json()).toEqual({ defaultClaudeAccount: "personal", workdirs: [], disabledMods: [] });
     expect(server.harness.store.getState().settings.defaultClaudeAccount).toBe("personal");
-    expect(ops().snapshot).toHaveBeenLastCalledWith(expect.any(Array), { defaultAccount: "personal" });
+    expect(ops().snapshot).toHaveBeenLastCalledWith(expect.any(Array), { defaultAccount: "personal", disabledMods: [] });
 
     const cleared = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ defaultClaudeAccount: null }) });
-    expect(await cleared.json()).toEqual({ defaultClaudeAccount: null, workdirs: [] });
+    expect(await cleared.json()).toEqual({ defaultClaudeAccount: null, workdirs: [], disabledMods: [] });
+  });
+
+  it("PATCH disabledMods persists and passes them to the ops snapshot", async () => {
+    const res = await api("/api/settings", { method: "PATCH", body: JSON.stringify({ disabledMods: ["infra"] }) });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { disabledMods: string[] }).disabledMods).toEqual(["infra"]);
+    expect(ops().snapshot).toHaveBeenLastCalledWith(expect.any(Array), { defaultAccount: null, disabledMods: ["infra"] });
   });
 
   it("PATCH registers existing workdirs and rejects a missing one", async () => {

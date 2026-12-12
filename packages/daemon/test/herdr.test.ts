@@ -39,9 +39,9 @@ const HC_LS = JSON.stringify({
 describe("parseHerdrList", () => {
   it("keeps live terminals with valid addresses and sanitizes labels", () => {
     expect(parseHerdrList(HC_LS)).toEqual([
-      { address: "t2p", name: null, agent: "claude-code", cwd: "/repo", status: "working", where: "Pro / 1" },
-      { address: "t2r", name: "pr123-review", agent: "env", cwd: "/acme", status: null, where: "ACME / pr123-review" },
-      { address: "t9", name: null, agent: "bash[31m", cwd: null, status: null, where: "Term / 2" },
+      { address: "t2p", name: null, title: null, agent: "claude-code", cwd: "/repo", status: "working", where: "Pro / 1" },
+      { address: "t2r", name: "pr123-review", title: null, agent: "env", cwd: "/acme", status: null, where: "ACME / pr123-review" },
+      { address: "t9", name: null, title: null, agent: "bash[31m", cwd: null, status: null, where: "Term / 2" },
     ]);
   });
 
@@ -73,12 +73,34 @@ describe("herdr helpers", () => {
 
 describe("HerdrClient", () => {
   it("runs hc ls --json through the resolved binary and builds the attach command", async () => {
-    const run = vi.fn(async () => HC_LS);
+    const run = vi.fn(async (_bin: string, args: string[]) => (args[0] === "ls" ? HC_LS : "{}"));
     const client = new HerdrClient(run, async () => "/opt/hc");
     expect((await client.listLive()).map((t) => t.address)).toEqual(["t2p", "t2r", "t9"]);
     expect(run).toHaveBeenCalledWith("/opt/hc", ["ls", "--json"]);
     await expect(client.attachCommand("t2p")).resolves.toEqual(["/opt/hc", "attach", "t2p"]);
     await expect(client.attachCommand("t2p; x")).rejects.toThrow(ValidationError);
+  });
+
+  it("adds each terminal's session title from hc get, and survives a failed read", async () => {
+    const run = vi.fn(async (_bin: string, args: string[]) => {
+      if (args[0] === "ls") return HC_LS;
+      if (args[1] === "t2p") return JSON.stringify({ address: "t2p", title: "✳ Orchestrator plugin" });
+      if (args[1] === "t2r") return JSON.stringify({ address: "t2r", title: null });
+      throw new Error("gone");
+    });
+    const client = new HerdrClient(run, async () => "/opt/hc");
+    const live = await client.listLive();
+    expect(run).toHaveBeenCalledTimes(1);
+    const shell = { ...live[0], address: "t5", agent: "zsh" };
+    const titles = (await client.withTitles([...live, shell])).map((t) => [t.address, t.title]);
+    expect(titles).toEqual([
+      ["t2p", "Orchestrator plugin"],
+      ["t2r", null],
+      ["t9", null],
+      ["t5", null],
+    ]);
+    expect(run).toHaveBeenCalledWith("/opt/hc", ["get", "t2p"]);
+    expect(run).not.toHaveBeenCalledWith("/opt/hc", ["get", "t5"]);
   });
 
   it("reports a missing binary or a failing hc as unavailable", async () => {

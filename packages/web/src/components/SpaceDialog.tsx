@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useEscape } from "../escape";
 import { SPACE_COLORS, type Space } from "@nakhoda/shared";
 import { Check, Trash2, X } from "lucide-react";
 import { api } from "../api";
@@ -22,6 +23,7 @@ export function SpaceDialog({ space, accounts, memberCount, onClose, onSaved }: 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  useEscape(true, onClose);
   // Keep a stale account (profile dir removed) selectable so saving other fields does not clear it silently.
   const accountOptions = account && !accounts.includes(account) ? [...accounts, account] : accounts;
 

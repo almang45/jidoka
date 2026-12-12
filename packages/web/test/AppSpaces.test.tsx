@@ -8,7 +8,7 @@ vi.mock("../src/api", () => ({
     checkAuth: vi.fn(async () => undefined),
     markRead: vi.fn(async () => ({ ok: true })),
     listTemplates: vi.fn(async () => []),
-    getSettings: vi.fn(async () => ({ defaultClaudeAccount: null, workdirs: [] })),
+    getSettings: vi.fn(async () => ({ defaultClaudeAccount: null, workdirs: [], disabledMods: [] })),
     createWorkspace: vi.fn(async (p: { space?: string }) => ({ id: "ws-new", name: "new", spaceId: p.space ?? null })),
     moveWorkspaceToSpace: vi.fn(async () => []),
     createSpace: vi.fn(),
@@ -164,6 +164,23 @@ describe("App spaces", () => {
     fireEvent.click(screen.getByText("Launch"));
     await waitFor(() => expect(api.createWorkspace).toHaveBeenLastCalledWith(expect.objectContaining({ space: "sp-1" })));
     await waitFor(() => expect(screen.getByTitle("Work (Alt+1)").getAttribute("aria-pressed")).toBe("true"));
+  });
+
+  it("opens the Settings page from the sidebar", async () => {
+    render(<App />);
+    FakeSocket.last?.emit(snapshot([], [work]));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+    expect(await screen.findByText("Working directories")).toBeTruthy();
+  });
+
+  it("Escape goes back from Settings to the workspaces", async () => {
+    render(<App />);
+    FakeSocket.last?.emit(snapshot([], [work]));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull());
   });
 
   it("closes the launch form with Escape", async () => {
